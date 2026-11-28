@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\PushSubscription;
 use App\Models\Reminder;
 use App\Models\ReminderPushLog;
+use App\Support\Security\PushEndpointValidator;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -82,10 +83,7 @@ class ReminderPushService
             ],
         ];
 
-        $webPush = new WebPush($options);
-        $webPush->setAutomaticPadding(0);
-
-        return $webPush;
+        return app(PushEndpointValidator::class)->createWebPush($options);
     }
 
     protected function dueReminders(Carbon $now): Collection
@@ -144,9 +142,18 @@ class ReminderPushService
         ]);
 
         $queued = 0;
+        $endpointValidator = app(PushEndpointValidator::class);
 
         /** @var PushSubscription $subscription */
         foreach ($subscriptions as $subscription) {
+            if (! $endpointValidator->isSafeForDelivery((string) $subscription->endpoint)) {
+                Log::warning('reminder.push.blocked_unsafe_endpoint', [
+                    'subscription_id' => $subscription->id,
+                ]);
+
+                continue;
+            }
+
             try {
                 $webPush->queueNotification(
                     WebPushSubscription::create([

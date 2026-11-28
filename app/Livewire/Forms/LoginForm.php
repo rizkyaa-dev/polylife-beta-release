@@ -2,26 +2,35 @@
 
 namespace App\Livewire\Forms;
 
+use App\Support\Security\EmailValidation;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Livewire\Attributes\Validate;
 use Livewire\Form;
 
 class LoginForm extends Form
 {
-    #[Validate('required|string|email')]
     public string $email = '';
 
-    #[Validate('required|string')]
     public string $password = '';
 
-    #[Validate('boolean')]
     public bool $remember = false;
 
     public int $retryAfterSeconds = 0;
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            'email' => EmailValidation::rules(),
+            'password' => ['required', 'string'],
+            'remember' => ['boolean'],
+        ];
+    }
 
     /**
      * Attempt to authenticate the request's credentials.

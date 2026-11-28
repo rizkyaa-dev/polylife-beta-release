@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Api;
 
 use App\Models\User;
+use App\Support\Security\EmailValidation;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rules;
 
@@ -12,7 +13,7 @@ class RegisterRequest extends FormRequest
     {
         $this->merge([
             'name' => is_string($this->input('name')) ? trim($this->input('name')) : $this->input('name'),
-            'email' => is_string($this->input('email')) ? strtolower(trim($this->input('email'))) : $this->input('email'),
+            'email' => is_string($this->input('email')) ? strtolower(trim($this->input('email'), " \t")) : $this->input('email'),
         ]);
     }
 
@@ -25,7 +26,7 @@ class RegisterRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
+            'email' => EmailValidation::rules(lowercase: true, extraRules: ['unique:'.User::class]),
             'password' => ['required', 'string', 'confirmed', Rules\Password::defaults()],
         ];
     }

@@ -5,12 +5,13 @@ namespace App\Services;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Symfony\Component\Process\Process;
+use Illuminate\Validation\ValidationException;
 
 class BroadcastImageService
 {
+    public const MAX_SOURCE_DIMENSION = 4096;
+    public const MAX_SOURCE_PIXELS = 16777216; // 4096 * 4096
     private const STORAGE_DIR = 'broadcasts';
-    private const NORMALIZED_STORAGE_DIR = 'broadcasts/__normalized';
     private const SCALE_FACTOR = 0.85; // reduce resolution by 15%
     private const QUALITY = 75;
     private const ACCEPTED_UPLOAD_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'];
@@ -29,8 +30,26 @@ class BroadcastImageService
         $mime = strtolower((string) ($file->getMimeType() ?: ''));
         $realPath = $file->getRealPath();
 
-        if ($realPath === false || ! $this->isSupportedMime($mime)) {
-            return $this->storeOriginal($file);
+        if ($realPath === false || ! is_file($realPath)) {
+            $this->invalidBroadcastImage('File gambar broadcast tidak valid atau rusak.');
+        }
+
+        $imageInfo = @getimagesize($realPath);
+        if (is_array($imageInfo)) {
+            [$width, $height] = $imageInfo;
+            if (
+                $width <= 0
+                || $height <= 0
+                || $width > self::MAX_SOURCE_DIMENSION
+                || $height > self::MAX_SOURCE_DIMENSION
+                || ($width * $height) > self::MAX_SOURCE_PIXELS
+            ) {
+                $this->invalidBroadcastImage('Resolusi gambar broadcast terlalu besar atau tidak valid (maksimal 4096 x 4096 piksel).');
+            }
+        }
+
+        if (! $this->isSupportedMime($mime) || ! is_array($imageInfo)) {
+            $this->invalidBroadcastImage('File gambar broadcast tidak valid atau rusak.');
         }
 
         $source = null;
@@ -39,29 +58,27 @@ class BroadcastImageService
         try {
             $source = $this->createSourceImage($realPath, $mime);
             if (! $source) {
-                return $this->storeOriginal($file);
+                $this->invalidBroadcastImage('File gambar broadcast tidak valid atau rusak.');
             }
 
             $source = $this->fixOrientationIfNeeded($source, $realPath, $mime);
             $canvas = $this->resizeImage($source);
             if (! $canvas) {
-                return $this->storeOriginal($file);
+                $this->invalidBroadcastImage('File gambar broadcast tidak valid atau rusak.');
             }
 
             [$binary, $extension] = $this->encodeImage($canvas);
             if ($binary === null || $extension === null) {
-                return $this->storeOriginal($file);
+                $this->invalidBroadcastImage('File gambar broadcast gagal diproses.');
             }
 
             $optimizedPath = $this->buildPath($extension);
             $stored = Storage::disk('public')->put($optimizedPath, $binary, ['visibility' => 'public']);
             if (! $stored) {
-                return $this->storeOriginal($file);
+                $this->invalidBroadcastImage('File gambar broadcast gagal disimpan.');
             }
 
             return $optimizedPath;
-        } catch (\Throwable) {
-            return $this->storeOriginal($file);
         } finally {
             $this->destroyImage($canvas);
             $this->destroyImage($source);
@@ -79,26 +96,6 @@ class BroadcastImageService
 
     public function resolveServingPath(string $path): string
     {
-        $disk = Storage::disk('public');
-
-        if (! $disk->exists($path)) {
-            return $path;
-        }
-
-        $mime = strtolower((string) ($disk->mimeType($path) ?: ''));
-        if (! $this->shouldCreateNormalizedVariant($mime)) {
-            return $path;
-        }
-
-        $normalizedPath = $this->normalizedVariantPath($path, $mime);
-        if ($disk->exists($normalizedPath)) {
-            return $normalizedPath;
-        }
-
-        if ($this->createNormalizedVariant($path, $normalizedPath, $mime)) {
-            return $normalizedPath;
-        }
-
         return $path;
     }
 
@@ -115,7 +112,26 @@ class BroadcastImageService
 
     private function isSupportedMime(string $mime): bool
     {
-        return in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true);
+        if (in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+            return true;
+        }
+
+        if (in_array($mime, ['image/bmp', 'image/x-ms-bmp'], true)) {
+            return function_exists('imagecreatefrombmp');
+        }
+
+        if ($mime === 'image/avif') {
+            return function_exists('imagecreatefromavif');
+        }
+
+        return false;
+    }
+
+    private function invalidBroadcastImage(string $message): never
+    {
+        throw ValidationException::withMessages([
+            'image' => [$message],
+        ]);
     }
 
     public static function supportsUpload(UploadedFile $file): bool
@@ -143,106 +159,6 @@ class BroadcastImageService
         return 'JPG, PNG, WEBP, GIF, BMP, atau AVIF';
     }
 
-    private function storeOriginal(UploadedFile $file): string
-    {
-        return $file->store(self::STORAGE_DIR, 'public');
-    }
-
-    private function shouldCreateNormalizedVariant(string $mime): bool
-    {
-        return in_array($mime, ['image/jpeg', 'image/png', 'image/bmp', 'image/x-ms-bmp'], true);
-    }
-
-    private function normalizedVariantPath(string $path, string $mime): string
-    {
-        $disk = Storage::disk('public');
-        $lastModified = (int) ($disk->lastModified($path) ?: 0);
-        $size = (int) ($disk->size($path) ?: 0);
-        $extension = in_array($mime, ['image/png'], true) ? 'png' : 'jpg';
-        $hash = sha1($path.'|'.$lastModified.'|'.$size.'|'.$mime);
-
-        return sprintf('%s/%s.%s', self::NORMALIZED_STORAGE_DIR, $hash, $extension);
-    }
-
-    private function createNormalizedVariant(string $path, string $normalizedPath, string $mime): bool
-    {
-        if (PHP_OS_FAMILY !== 'Windows') {
-            return false;
-        }
-
-        $disk = Storage::disk('public');
-        $sourcePath = $disk->path($path);
-        $targetPath = $disk->path($normalizedPath);
-        $targetDirectory = dirname($targetPath);
-
-        if (! is_dir($targetDirectory) && ! @mkdir($targetDirectory, 0777, true) && ! is_dir($targetDirectory)) {
-            return false;
-        }
-
-        $format = $mime === 'image/png' ? 'png' : 'jpeg';
-        $script = $this->normalizationPowerShellScript($sourcePath, $targetPath, $format);
-        $process = new Process([
-            'powershell',
-            '-NoProfile',
-            '-NonInteractive',
-            '-ExecutionPolicy',
-            'Bypass',
-            '-Command',
-            $script,
-        ]);
-        $process->setTimeout(20);
-        $process->run();
-
-        return $process->isSuccessful() && is_file($targetPath) && filesize($targetPath) > 0;
-    }
-
-    private function normalizationPowerShellScript(string $sourcePath, string $targetPath, string $format): string
-    {
-        $quotedSource = $this->quotePowerShellString($sourcePath);
-        $quotedTarget = $this->quotePowerShellString($targetPath);
-        $quotedFormat = $this->quotePowerShellString($format);
-
-        return <<<POWERSHELL
-Add-Type -AssemblyName System.Drawing
-\$source = '$quotedSource'
-\$target = '$quotedTarget'
-\$format = '$quotedFormat'
-\$image = \$null
-\$bitmap = \$null
-\$graphics = \$null
-\$encoderParams = \$null
-try {
-    \$image = [System.Drawing.Image]::FromFile(\$source)
-
-    if (\$format -eq 'jpeg') {
-        \$bitmap = New-Object System.Drawing.Bitmap \$image.Width, \$image.Height, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-        \$graphics = [System.Drawing.Graphics]::FromImage(\$bitmap)
-        \$graphics.Clear([System.Drawing.Color]::White)
-        \$graphics.DrawImage(\$image, 0, 0, \$image.Width, \$image.Height)
-
-        \$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { \$_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-        \$encoder = [System.Drawing.Imaging.Encoder]::Quality
-        \$encoderParams = New-Object System.Drawing.Imaging.EncoderParameters 1
-        \$encoderParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter(\$encoder, [long]85)
-        \$bitmap.Save(\$target, \$codec, \$encoderParams)
-    } else {
-        \$bitmap = New-Object System.Drawing.Bitmap \$image
-        \$bitmap.Save(\$target, [System.Drawing.Imaging.ImageFormat]::Png)
-    }
-} finally {
-    if (\$encoderParams -ne \$null) { \$encoderParams.Dispose() }
-    if (\$graphics -ne \$null) { \$graphics.Dispose() }
-    if (\$bitmap -ne \$null) { \$bitmap.Dispose() }
-    if (\$image -ne \$null) { \$image.Dispose() }
-}
-POWERSHELL;
-    }
-
-    private function quotePowerShellString(string $value): string
-    {
-        return str_replace("'", "''", $value);
-    }
-
     private function createSourceImage(string $path, string $mime)
     {
         return match ($mime) {
@@ -250,6 +166,8 @@ POWERSHELL;
             'image/png' => function_exists('imagecreatefrompng') ? @imagecreatefrompng($path) : false,
             'image/webp' => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($path) : false,
             'image/gif' => function_exists('imagecreatefromgif') ? @imagecreatefromgif($path) : false,
+            'image/bmp', 'image/x-ms-bmp' => function_exists('imagecreatefrombmp') ? @imagecreatefrombmp($path) : false,
+            'image/avif' => function_exists('imagecreatefromavif') ? @imagecreatefromavif($path) : false,
             default => false,
         };
     }
@@ -317,8 +235,18 @@ POWERSHELL;
             $ok = imagewebp($canvas, null, self::QUALITY);
             $binary = ob_get_clean();
 
-            if ($ok && $binary !== false) {
+            if ($ok && $binary !== false && $binary !== '') {
                 return [$binary, 'webp'];
+            }
+        }
+
+        if (function_exists('imagejpeg')) {
+            ob_start();
+            $ok = imagejpeg($canvas, null, 85);
+            $binary = ob_get_clean();
+
+            if ($ok && $binary !== false && $binary !== '') {
+                return [$binary, 'jpg'];
             }
         }
 

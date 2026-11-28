@@ -4,6 +4,7 @@ namespace App\Actions\PushSubscription;
 
 use App\Models\PushSubscription;
 use App\Models\User;
+use App\Support\Security\PushEndpointValidator;
 use Illuminate\Validation\ValidationException;
 
 class StorePushSubscriptionAction
@@ -13,6 +14,8 @@ class StorePushSubscriptionAction
      */
     public function __invoke(User $user, array $validated, ?string $userAgent): PushSubscription
     {
+        app(PushEndpointValidator::class)->assertSafeStatic((string) ($validated['endpoint'] ?? ''));
+
         $existing = PushSubscription::query()
             ->where('endpoint', $validated['endpoint'])
             ->first();

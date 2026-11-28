@@ -1,6 +1,10 @@
 <?php
 
+use App\Support\Security\EmailValidation;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Volt\Component;
 
@@ -13,26 +17,43 @@ new #[Layout('layouts.guest')] class extends Component
      */
     public function sendPasswordResetLink(): void
     {
-        $this->validate([
-            'email' => ['required', 'string', 'email'],
-        ]);
+        $normalizedEmail = Str::lower(trim($this->email));
+        $ipKey = Str::transliterate('forgot-password-ip|'.request()->ip());
+        $emailKey = Str::transliterate('forgot-password|'.$normalizedEmail.'|'.request()->ip());
 
-        // We will send the password reset link to this user. Once we have attempted
-        // to send the link, we will examine the response then see the message we
-        // need to show to the user. Finally, we'll send out a proper response.
-        $status = Password::sendResetLink(
-            $this->only('email')
-        );
+        if (RateLimiter::tooManyAttempts($ipKey, 10) || RateLimiter::tooManyAttempts($emailKey, 5)) {
+            $seconds = max(RateLimiter::availableIn($ipKey), RateLimiter::availableIn($emailKey));
 
-        if ($status != Password::RESET_LINK_SENT) {
-            $this->addError('email', __($status));
+            throw ValidationException::withMessages([
+                'email' => trans('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => ceil($seconds / 60),
+                ]),
+            ]);
+        }
 
-            return;
+        try {
+            $this->validate([
+                'email' => EmailValidation::rules(),
+            ]);
+        } catch (ValidationException $e) {
+            RateLimiter::hit($ipKey, 60);
+
+            throw $e;
+        }
+
+        RateLimiter::hit($ipKey, 60);
+        RateLimiter::hit($emailKey, 60);
+
+        try {
+            Password::sendResetLink(['email' => $normalizedEmail]);
+        } catch (\Throwable $e) {
+            report($e);
         }
 
         $this->reset('email');
 
-        session()->flash('status', __($status));
+        session()->flash('status', 'Jika email terdaftar, link reset password akan dikirim ke email tersebut.');
     }
 }; ?>
 

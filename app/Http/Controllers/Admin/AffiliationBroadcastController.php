@@ -150,7 +150,7 @@ class AffiliationBroadcastController extends Controller
     public function publish(Request $request, AffiliationBroadcast $broadcast)
     {
         $this->ensureCanManage($request->user(), $broadcast);
-        ($this->publishAffiliationBroadcastAction)($broadcast);
+        ($this->publishAffiliationBroadcastAction)($broadcast, $request->user());
 
         return back()->with('success', 'Broadcast berhasil dipublish.');
     }

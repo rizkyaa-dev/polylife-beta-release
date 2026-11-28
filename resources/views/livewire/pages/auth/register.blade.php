@@ -1,11 +1,14 @@
 <?php
 
 use App\Models\User;
+use App\Support\Security\EmailValidation;
 use Illuminate\Auth\Events\Registered;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Volt\Component;
 
@@ -15,17 +18,61 @@ new #[Layout('layouts.guest')] class extends Component
     public string $email = '';
     public string $password = '';
     public string $password_confirmation = '';
+    public string $middle_name = '';
 
     /**
      * Handle an incoming registration request.
      */
     public function register(): void
     {
-        $validated = $this->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
-            'password' => ['required', 'string', 'confirmed', Rules\Password::defaults()],
-        ]);
+        $limit = max(1, (int) config('security.rate_limit.attempt_limit', 1));
+        $decay = max(1, (int) config('security.rate_limit.attempt_decay', 60));
+        $throttleKey = Str::transliterate('register|'.request()->ip());
+
+        if (RateLimiter::tooManyAttempts($throttleKey, $limit)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+
+            throw ValidationException::withMessages([
+                'email' => trans('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => ceil($seconds / 60),
+                ]),
+            ]);
+        }
+
+        $userAgent = strtolower((string) request()->userAgent());
+        $blockedAgents = array_filter(array_map('trim', (array) config('security.registration.blocked_agents', [])));
+        foreach ($blockedAgents as $agent) {
+            if ($agent !== '' && str_contains($userAgent, strtolower($agent))) {
+                RateLimiter::hit($throttleKey, $decay);
+
+                throw ValidationException::withMessages([
+                    'email' => 'Permintaan pendaftaran tidak valid.',
+                ]);
+            }
+        }
+
+        if ($this->middle_name !== '') {
+            RateLimiter::hit($throttleKey, $decay);
+
+            throw ValidationException::withMessages([
+                'email' => 'Permintaan pendaftaran tidak valid.',
+            ]);
+        }
+
+        try {
+            $validated = $this->validate([
+                'name' => ['required', 'string', 'max:255'],
+                'email' => EmailValidation::rules(lowercase: true, extraRules: ['unique:'.User::class]),
+                'password' => ['required', 'string', 'confirmed', Rules\Password::defaults()],
+            ]);
+        } catch (ValidationException $e) {
+            RateLimiter::hit($throttleKey, $decay);
+
+            throw $e;
+        }
+
+        RateLimiter::hit($throttleKey, $decay);
 
         $validated['password'] = Hash::make($validated['password']);
         
@@ -63,6 +110,10 @@ new #[Layout('layouts.guest')] class extends Component
     </div>
 
     <form wire:submit="register" class="space-y-6">
+        <div class="hidden" aria-hidden="true">
+            <label for="middle_name">Middle Name</label>
+            <input wire:model="middle_name" id="middle_name" type="text" name="middle_name" tabindex="-1" autocomplete="off" />
+        </div>
         <div class="space-y-2">
             <label for="name" class="text-sm font-semibold text-[#4C4C63] dark:text-[#D7D3FF]">{{ __('Name') }}</label>
             <input

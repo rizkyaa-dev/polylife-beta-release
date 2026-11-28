@@ -4,6 +4,7 @@ namespace App\Services\Ai\Actions;
 
 use App\Actions\Jadwal\StoreJadwalAction;
 use App\Models\User;
+use App\Services\Jadwal\KuliahScheduleService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
@@ -25,8 +26,8 @@ class CreateJadwalAction implements AiWriteAction
         $validator = Validator::make($payload, [
             'title' => ['required', 'string', 'max:180'],
             'jenis' => ['required', 'in:kuliah,libur,uts,uas,lomba,lainnya'],
-            'tanggal_mulai' => ['required', 'date'],
-            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
+            'tanggal_mulai' => ['required', 'date', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31'],
+            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai', 'before_or_equal:2100-12-31'],
             'start_time' => ['required', 'date_format:H:i:s'],
             'end_time' => ['required', 'date_format:H:i:s'],
             'location' => ['nullable', 'string', 'max:180'],
@@ -35,6 +36,14 @@ class CreateJadwalAction implements AiWriteAction
 
         $validator->after(function (LaravelValidator $validator) use ($payload): void {
             if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            $startDate = Carbon::parse($payload['tanggal_mulai'])->startOfDay();
+            $endDate = Carbon::parse($payload['tanggal_selesai'])->startOfDay();
+            if ($startDate->diffInDays($endDate) > KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS) {
+                $validator->errors()->add('tanggal_selesai', 'Rentang tanggal jadwal maksimal '.KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS.' hari.');
+
                 return;
             }
 

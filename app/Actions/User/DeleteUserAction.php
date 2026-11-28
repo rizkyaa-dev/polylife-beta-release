@@ -18,6 +18,10 @@ class DeleteUserAction
             abort(403, 'Tidak bisa menghapus akun sendiri.');
         }
 
+        if ($user->isSuperAdmin()) {
+            abort(403, 'Akun super admin tidak dapat dihapus.');
+        }
+
         $before = ($this->captureUserSnapshotAction)($user);
         $deletedUserId = $user->id;
         $user->delete();

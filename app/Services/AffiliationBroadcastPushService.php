@@ -6,6 +6,7 @@ use App\Models\AffiliationBroadcast;
 use App\Models\AffiliationBroadcastPushLog;
 use App\Models\PushSubscription;
 use App\Models\User;
+use App\Support\Security\PushEndpointValidator;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Minishlink\WebPush\Subscription as WebPushSubscription;
@@ -28,11 +29,12 @@ class AffiliationBroadcastPushService
 
         $query = $this->recipientQuery($broadcast);
         $webPush = $this->buildWebPush();
+        $endpointValidator = app(PushEndpointValidator::class);
 
         $successCount = 0;
         $failedCount = 0;
 
-        $query->chunkById(100, function ($users) use ($broadcast, $webPush, &$successCount, &$failedCount): void {
+        $query->chunkById(100, function ($users) use ($broadcast, $webPush, $endpointValidator, &$successCount, &$failedCount): void {
             $payload = $this->buildPayload($broadcast);
             $endpointUserMap = [];
             $logs = [];
@@ -40,6 +42,22 @@ class AffiliationBroadcastPushService
             /** @var User $user */
             foreach ($users as $user) {
                 foreach ($user->pushSubscriptions as $subscription) {
+                    if (! $endpointValidator->isSafeForDelivery((string) $subscription->endpoint)) {
+                        $failedCount++;
+                        $logs[] = [
+                            'broadcast_id' => $broadcast->id,
+                            'user_id' => $user->id,
+                            'endpoint' => $subscription->endpoint,
+                            'status' => 'failed',
+                            'error_message' => 'Endpoint subscription ditolak oleh kebijakan keamanan.',
+                            'sent_at' => null,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ];
+
+                        continue;
+                    }
+
                     try {
                         $webPush->queueNotification(
                             WebPushSubscription::create([
@@ -182,10 +200,7 @@ class AffiliationBroadcastPushService
             ],
         ];
 
-        $webPush = new WebPush($options);
-        $webPush->setAutomaticPadding(0);
-
-        return $webPush;
+        return app(PushEndpointValidator::class)->createWebPush($options);
     }
 
     protected function buildPayload(AffiliationBroadcast $broadcast): string

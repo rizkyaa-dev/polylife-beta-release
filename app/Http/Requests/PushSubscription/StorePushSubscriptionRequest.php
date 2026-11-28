@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\PushSubscription;
 
+use App\Rules\SafePushEndpoint;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StorePushSubscriptionRequest extends FormRequest
@@ -14,7 +15,7 @@ class StorePushSubscriptionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'endpoint' => ['required', 'url'],
+            'endpoint' => ['required', 'string', 'max:2048', 'url', new SafePushEndpoint],
             'keys.p256dh' => ['required', 'string'],
             'keys.auth' => ['required', 'string'],
             'content_encoding' => ['nullable', 'string', 'max:20'],

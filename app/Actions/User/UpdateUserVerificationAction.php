@@ -2,6 +2,7 @@
 
 namespace App\Actions\User;
 
+use App\Models\AdminAssignment;
 use App\Models\User;
 use App\Support\Endmin\AuditLogger;
 use Illuminate\Validation\ValidationException;
@@ -9,7 +10,8 @@ use Illuminate\Validation\ValidationException;
 class UpdateUserVerificationAction
 {
     public function __construct(
-        private readonly CaptureUserSnapshotAction $captureUserSnapshotAction
+        private readonly CaptureUserSnapshotAction $captureUserSnapshotAction,
+        private readonly UpsertAdminAssignmentAction $upsertAdminAssignmentAction
     ) {
     }
 
@@ -19,6 +21,8 @@ class UpdateUserVerificationAction
     public function __invoke(User $actor, User $user, array $validated, bool $emailVerified): void
     {
         $before = ($this->captureUserSnapshotAction)($user);
+        $oldAdminLevel = $user->adminLevel();
+        $affiliationStatusChanged = $validated['affiliation_status'] !== $user->affiliation_status;
 
         if (
             $validated['affiliation_status'] === 'verified'
@@ -42,6 +46,28 @@ class UpdateUserVerificationAction
         }
 
         $user->save();
+
+        if ($oldAdminLevel === User::ADMIN_LEVEL_ADMIN && $affiliationStatusChanged) {
+            if ($user->affiliation_status !== 'verified' || ! $user->isActiveAccount()) {
+                AdminAssignment::query()
+                    ->where('user_id', $user->id)
+                    ->where('status', 'active')
+                    ->update([
+                        'status' => 'revoked',
+                        'revoked_by' => $actor->id,
+                        'revoked_at' => now(),
+                        'revoke_reason' => 'Afiliasi admin tidak terverifikasi.',
+                        'updated_at' => now(),
+                    ]);
+            }
+
+            ($this->upsertAdminAssignmentAction)(
+                $user,
+                $user->affiliation_status === 'verified' && $user->isActiveAccount() ? 'active' : 'revoked',
+                $user->affiliation_status === 'verified' ? null : 'Afiliasi admin tidak terverifikasi.',
+                $actor->id
+            );
+        }
 
         AuditLogger::log(
             actor: $actor,

@@ -432,8 +432,8 @@ class SyncController extends Controller
             'jadwal' => [
                 'title' => ['required', 'string', 'max:180'],
                 'type' => ['required', 'string', 'in:kuliah,tugas,ujian,rapat,personal'],
-                'start_at' => ['required', 'date'],
-                'end_at' => ['required', 'date', 'after:start_at'],
+                'start_at' => ['required', 'date', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31 23:59:59'],
+                'end_at' => ['required', 'date', 'after:start_at', 'before_or_equal:2100-12-31 23:59:59'],
                 'location' => ['nullable', 'string', 'max:180'],
                 'notes' => ['nullable', 'string'],
                 'completed' => ['nullable', 'boolean'],
@@ -450,7 +450,27 @@ class SyncController extends Controller
             default => abort(422, 'Entity sync tidak valid.'),
         };
 
-        return Validator::make($payload, $rules)->validate();
+        $validator = Validator::make($payload, $rules);
+
+        if ($entityType === 'jadwal') {
+            $validator->after(function ($validator) use ($payload): void {
+                if ($validator->errors()->hasAny(['start_at', 'end_at'])) {
+                    return;
+                }
+
+                $startAt = Carbon::parse((string) $payload['start_at'])->startOfDay();
+                $endAt = Carbon::parse((string) $payload['end_at'])->startOfDay();
+
+                if ($startAt->diffInDays($endAt) > KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS) {
+                    $validator->errors()->add(
+                        'end_at',
+                        'Rentang tanggal jadwal maksimal '.KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS.' hari.'
+                    );
+                }
+            });
+        }
+
+        return $validator->validate();
     }
 
     private function findTargetRecord(string $entityType, int $userId, array $operation): ?Model

@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Volt\Component;
@@ -14,6 +16,19 @@ new #[Layout('layouts.guest')] class extends Component
      */
     public function confirmPassword(): void
     {
+        $throttleKey = Str::transliterate('confirm-password|'.Auth::id().'|'.request()->ip());
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+
+            throw ValidationException::withMessages([
+                'password' => trans('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => ceil($seconds / 60),
+                ]),
+            ]);
+        }
+
         $this->validate([
             'password' => ['required', 'string'],
         ]);
@@ -22,11 +37,14 @@ new #[Layout('layouts.guest')] class extends Component
             'email' => Auth::user()->email,
             'password' => $this->password,
         ])) {
+            RateLimiter::hit($throttleKey, 60);
+
             throw ValidationException::withMessages([
                 'password' => __('auth.password'),
             ]);
         }
 
+        RateLimiter::clear($throttleKey);
         session(['auth.password_confirmed_at' => time()]);
 
         $this->redirectIntended(default: route('workspace.home', absolute: false), navigate: true);

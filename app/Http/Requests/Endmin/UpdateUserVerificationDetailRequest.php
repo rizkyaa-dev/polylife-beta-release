@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Endmin;
 
 use App\Models\User;
+use App\Support\Security\EmailValidation;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -20,7 +21,7 @@ class UpdateUserVerificationDetailRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', Rule::unique('users', 'email')->ignore($user?->id)],
+            'email' => EmailValidation::rules(extraRules: [Rule::unique('users', 'email')->ignore($user?->id)]),
             'email_verified' => ['nullable', 'boolean'],
             'affiliation_type' => ['nullable', 'string', 'max:40'],
             'affiliation_name' => ['nullable', 'string', 'max:160'],

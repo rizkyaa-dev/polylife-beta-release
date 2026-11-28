@@ -27,19 +27,62 @@ class JadwalController extends Controller
     public function index()
     {
         $userId = Auth::id();
-        $selectedDate = request('tanggal')
-            ? Carbon::parse(request('tanggal'))
-            : Carbon::now();
+        $selectedDate = $this->parseDateQuery(request('tanggal')) ?? Carbon::now();
 
-        $calendarMonth = request('bulan')
-            ? Carbon::parse(request('bulan').'-01')
-            : $selectedDate->copy()->startOfMonth();
+        $calendarMonth = $this->parseMonthQuery(request('bulan'))
+            ?? $selectedDate->copy()->startOfMonth();
 
         $viewModel = JadwalIndexViewModel::fromPayload(
             $this->jadwalCalendarQuery->forUser($userId, $selectedDate, $calendarMonth)
         );
 
         return view('jadwal.index', $viewModel->toArray());
+    }
+
+    private function parseDateQuery(mixed $value): ?Carbon
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
+            return null;
+        }
+
+        try {
+            $parsed = Carbon::createFromFormat('Y-m-d', $trimmed);
+            if (! $parsed || $parsed->year < 2000 || $parsed->year > 2100) {
+                return null;
+            }
+
+            return $parsed->startOfDay();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function parseMonthQuery(mixed $value): ?Carbon
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+        if (! preg_match('/^\d{4}-\d{2}$/', $trimmed)) {
+            return null;
+        }
+
+        try {
+            $parsed = Carbon::createFromFormat('Y-m-d', $trimmed.'-01');
+            if (! $parsed || $parsed->year < 2000 || $parsed->year > 2100) {
+                return null;
+            }
+
+            return $parsed->startOfMonth();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function create()

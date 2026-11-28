@@ -2,9 +2,11 @@
 
 namespace App\Http\Requests\Jadwal;
 
+use App\Services\Jadwal\KuliahScheduleService;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 abstract class JadwalRequest extends FormRequest
 {
@@ -17,8 +19,8 @@ abstract class JadwalRequest extends FormRequest
     {
         return [
             'jenis' => ['required', Rule::in(['kuliah', 'libur', 'uts', 'uas', 'lomba', 'lainnya'])],
-            'tanggal_mulai' => ['required', 'date'],
-            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
+            'tanggal_mulai' => ['required', 'date', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31'],
+            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai', 'before_or_equal:2100-12-31'],
             'semester' => ['nullable', 'integer', 'min:1', 'max:14'],
             'catatan_tambahan' => ['nullable', 'string', 'max:500'],
             'matkul_ids' => ['nullable', 'array'],
@@ -31,6 +33,32 @@ abstract class JadwalRequest extends FormRequest
             'matkul_kode' => ['nullable', 'string', 'max:20'],
             'matkul_semester' => ['nullable', 'integer', 'min:1', 'max:14'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            if ($validator->errors()->hasAny(['tanggal_mulai', 'tanggal_selesai'])) {
+                return;
+            }
+
+            $startDate = $this->input('tanggal_mulai');
+            $endDate = $this->input('tanggal_selesai');
+
+            if (! filled($startDate) || ! filled($endDate)) {
+                return;
+            }
+
+            $span = Carbon::parse((string) $startDate)->startOfDay()
+                ->diffInDays(Carbon::parse((string) $endDate)->startOfDay());
+
+            if ($span > KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS) {
+                $validator->errors()->add(
+                    'tanggal_selesai',
+                    'Rentang tanggal jadwal maksimal '.KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS.' hari.'
+                );
+            }
+        });
     }
 
     public function jadwalData(): array

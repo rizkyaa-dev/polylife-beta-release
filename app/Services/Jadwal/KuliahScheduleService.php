@@ -10,6 +10,8 @@ use Illuminate\Support\Str;
 
 class KuliahScheduleService
 {
+    public const MAX_SCHEDULE_SPAN_DAYS = 366;
+
     public function appendMatkulDetailsForUser(iterable $jadwals, int $userId, ?Collection $matkuls = null): Collection
     {
         $matkulCollection = $matkuls ?: Matkul::ownedBy($userId)
@@ -46,24 +48,28 @@ class KuliahScheduleService
         $map = [];
 
         foreach ($jadwals as $jadwal) {
-            $start = Carbon::parse($jadwal->tanggal_mulai);
-            $end = Carbon::parse($jadwal->tanggal_selesai);
-            $cursor = $start->copy();
+            $start = Carbon::parse($jadwal->tanggal_mulai)->startOfDay();
+            $end = Carbon::parse($jadwal->tanggal_selesai)->startOfDay();
 
-            while ($cursor->lte($end)) {
+            $effectiveStart = $startLimit
+                ? ($start->lt($startLimit->copy()->startOfDay()) ? $startLimit->copy()->startOfDay() : $start)
+                : $start;
+            $effectiveEnd = $endLimit
+                ? ($end->gt($endLimit->copy()->startOfDay()) ? $endLimit->copy()->startOfDay() : $end)
+                : $end;
+
+            if ($effectiveStart->gt($effectiveEnd)) {
+                continue;
+            }
+
+            if ($effectiveStart->diffInDays($effectiveEnd) > self::MAX_SCHEDULE_SPAN_DAYS) {
+                $effectiveEnd = $effectiveStart->copy()->addDays(self::MAX_SCHEDULE_SPAN_DAYS);
+            }
+
+            $cursor = $effectiveStart->copy();
+
+            while ($cursor->lte($effectiveEnd)) {
                 if (($jadwal->jenis ?? null) === 'kuliah' && in_array($cursor->dayOfWeek, $offDays, true)) {
-                    $cursor->addDay();
-
-                    continue;
-                }
-
-                if ($startLimit && $cursor->lt($startLimit)) {
-                    $cursor->addDay();
-
-                    continue;
-                }
-
-                if ($endLimit && $cursor->gt($endLimit)) {
                     $cursor->addDay();
 
                     continue;

@@ -7,9 +7,11 @@ use App\Actions\Kegiatan\SaveKegiatanAction;
 use App\Models\Jadwal;
 use App\Models\User;
 use App\Services\Ai\ProposalFreshnessGuard;
+use App\Services\Jadwal\KuliahScheduleService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Validator as LaravelValidator;
 
 final class DuplicateScheduleAction implements AiWriteAction
 {
@@ -26,14 +28,29 @@ final class DuplicateScheduleAction implements AiWriteAction
 
     public function validatePayload(array $payload): array
     {
-        return Validator::make($payload, [
+        $validator = Validator::make($payload, [
             'source_jadwal_id' => ['required', 'integer'],
             'expected_record_hash' => ProposalFreshnessGuard::validationRules(),
             'title' => ['nullable', 'string', 'max:255'],
-            'tanggal_mulai' => ['required', 'date_format:Y-m-d'],
-            'tanggal_selesai' => ['required', 'date_format:Y-m-d', 'after_or_equal:tanggal_mulai'],
+            'tanggal_mulai' => ['required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31'],
+            'tanggal_selesai' => ['required', 'date_format:Y-m-d', 'after_or_equal:tanggal_mulai', 'before_or_equal:2100-12-31'],
             'copy_activities' => ['required', 'boolean'],
-        ])->validate();
+        ]);
+
+        $validator->after(function (LaravelValidator $validator) use ($payload): void {
+            if ($validator->errors()->hasAny(['tanggal_mulai', 'tanggal_selesai'])) {
+                return;
+            }
+
+            $span = Carbon::parse($payload['tanggal_mulai'])->startOfDay()
+                ->diffInDays(Carbon::parse($payload['tanggal_selesai'])->startOfDay());
+
+            if ($span > KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS) {
+                $validator->errors()->add('tanggal_selesai', 'Rentang tanggal jadwal maksimal '.KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS.' hari.');
+            }
+        });
+
+        return $validator->validate();
     }
 
     public function execute(User $user, array $payload): Model

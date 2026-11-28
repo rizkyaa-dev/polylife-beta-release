@@ -2,6 +2,7 @@
 
 namespace App\Actions\User;
 
+use App\Models\AdminAssignment;
 use App\Models\User;
 use App\Support\Endmin\AuditLogger;
 use Illuminate\Support\Collection;
@@ -81,6 +82,19 @@ class BulkProcessUsersAction
                             'ban_reason_text' => $banReason,
                             'updated_at' => $now,
                         ]);
+
+                    if ($eligibleIds->isNotEmpty()) {
+                        AdminAssignment::query()
+                            ->whereIn('user_id', $eligibleIds)
+                            ->where('status', 'active')
+                            ->update([
+                                'status' => 'revoked',
+                                'revoked_by' => $actorId,
+                                'revoked_at' => $now,
+                                'revoke_reason' => $banReason,
+                                'updated_at' => $now,
+                            ]);
+                    }
                     break;
 
                 case 'delete_accounts':
@@ -126,6 +140,19 @@ class BulkProcessUsersAction
                             'role' => 'user',
                             'updated_at' => $now,
                         ]);
+
+                    if ($eligibleIds->isNotEmpty()) {
+                        AdminAssignment::query()
+                            ->whereIn('user_id', $eligibleIds)
+                            ->where('status', 'active')
+                            ->update([
+                                'status' => 'revoked',
+                                'revoked_by' => $actorId,
+                                'revoked_at' => $now,
+                                'revoke_reason' => $reason !== '' ? $reason : 'Role admin dicabut melalui bulk action.',
+                                'updated_at' => $now,
+                            ]);
+                    }
                     break;
             }
         });

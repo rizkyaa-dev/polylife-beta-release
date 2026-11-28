@@ -27,6 +27,13 @@ class UpdateManagedUserAction
         $isSelf = (int) $actor->id === (int) $user->id;
         $targetIsSuperAdmin = $user->isSuperAdmin();
         $password = (string) ($validated['password'] ?? '');
+        $peerEmailChanged = mb_strtolower(trim((string) $validated['email'])) !== mb_strtolower(trim((string) $user->email));
+
+        if ($targetIsSuperAdmin && ! $isSelf && $peerEmailChanged) {
+            throw ValidationException::withMessages([
+                'email' => 'Email super admin lain tidak dapat diubah.',
+            ]);
+        }
 
         if ($targetIsSuperAdmin && ! $isSelf && $password !== '') {
             throw ValidationException::withMessages([
@@ -106,6 +113,17 @@ class UpdateManagedUserAction
                         'revoked_by' => $actor->id,
                         'revoked_at' => now(),
                         'revoke_reason' => 'Afiliasi admin dipindahkan.',
+                        'updated_at' => now(),
+                    ]);
+            } else {
+                AdminAssignment::query()
+                    ->where('user_id', $user->id)
+                    ->where('status', 'active')
+                    ->update([
+                        'status' => 'revoked',
+                        'revoked_by' => $actor->id,
+                        'revoked_at' => now(),
+                        'revoke_reason' => 'Afiliasi admin tidak terverifikasi.',
                         'updated_at' => now(),
                     ]);
             }

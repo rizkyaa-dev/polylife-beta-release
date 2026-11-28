@@ -185,4 +185,17 @@ MARKDOWN);
         $this->assertStringContainsString('0,002 mg/L', $html);
         $this->assertStringContainsString('18,312 menit', $html);
     }
+
+    public function test_adversarial_pipe_table_input_renders_within_linear_time_budget(): void
+    {
+        $pipes = str_repeat('| a ', 400)."|\n";
+        $payload = $pipes.str_repeat(':', 10)."\n".str_repeat($pipes, 5);
+
+        $startedAt = microtime(true);
+        $html = app(AiMarkdownRenderer::class)->render($payload);
+        $elapsed = microtime(true) - $startedAt;
+
+        $this->assertIsString($html);
+        $this->assertLessThan(1.0, $elapsed);
+    }
 }

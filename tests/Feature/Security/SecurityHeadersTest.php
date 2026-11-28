@@ -30,3 +30,10 @@ test('local vite stylesheets are allowed by content security policy', function (
         ->toMatch('/style-src[^;]*http:\/\/localhost:5173/')
         ->toMatch('/script-src[^;]*http:\/\/localhost:5173/');
 });
+
+test('content security policy blocks plugin objects', function () {
+    $response = $this->get('/');
+
+    expect($response->headers->get('Content-Security-Policy'))
+        ->toContain("object-src 'none'");
+});

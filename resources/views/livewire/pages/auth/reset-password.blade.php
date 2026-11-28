@@ -1,11 +1,14 @@
 <?php
 
+use App\Support\Security\EmailValidation;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Volt\Component;
@@ -33,17 +36,46 @@ new #[Layout('layouts.guest')] class extends Component
      */
     public function resetPassword(): void
     {
-        $this->validate([
-            'token' => ['required'],
-            'email' => ['required', 'string', 'email'],
-            'password' => ['required', 'string', 'confirmed', Rules\Password::defaults()],
-        ]);
+        $normalizedEmail = Str::lower(trim($this->email));
+        $ipKey = Str::transliterate('reset-password-ip|'.request()->ip());
+        $emailKey = Str::transliterate('reset-password|'.$normalizedEmail.'|'.request()->ip());
+
+        if (RateLimiter::tooManyAttempts($ipKey, 10) || RateLimiter::tooManyAttempts($emailKey, 5)) {
+            $seconds = max(RateLimiter::availableIn($ipKey), RateLimiter::availableIn($emailKey));
+
+            throw ValidationException::withMessages([
+                'email' => trans('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => ceil($seconds / 60),
+                ]),
+            ]);
+        }
+
+        try {
+            $this->validate([
+                'token' => ['required'],
+                'email' => EmailValidation::rules(),
+                'password' => ['required', 'string', 'confirmed', Rules\Password::defaults()],
+            ]);
+        } catch (ValidationException $e) {
+            RateLimiter::hit($ipKey, 60);
+
+            throw $e;
+        }
+
+        RateLimiter::hit($ipKey, 60);
+        RateLimiter::hit($emailKey, 60);
 
         // Here we will attempt to reset the user's password. If it is successful we
         // will update the password on an actual user model and persist it to the
         // database. Otherwise we will parse the error and return the response.
         $status = Password::reset(
-            $this->only('email', 'password', 'password_confirmation', 'token'),
+            [
+                'email' => $normalizedEmail,
+                'password' => $this->password,
+                'password_confirmation' => $this->password_confirmation,
+                'token' => $this->token,
+            ],
             function ($user) {
                 $user->forceFill([
                     'password' => Hash::make($this->password),
@@ -58,11 +90,16 @@ new #[Layout('layouts.guest')] class extends Component
         // the application's home authenticated view. If there is an error we can
         // redirect them back to where they came from with their error message.
         if ($status != Password::PASSWORD_RESET) {
+            if ($status === Password::INVALID_USER) {
+                $status = Password::INVALID_TOKEN;
+            }
+
             $this->addError('email', __($status));
 
             return;
         }
 
+        RateLimiter::clear($emailKey);
         Session::flash('status', __($status));
 
         $this->redirectRoute('login', navigate: true);

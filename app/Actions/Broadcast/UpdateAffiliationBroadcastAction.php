@@ -31,6 +31,12 @@ class UpdateAffiliationBroadcastAction
         bool $publishNow
     ): AffiliationBroadcast {
         $targetContext = $this->broadcastTargetOptionsQuery->forActor($actor);
+        if ($targetContext['creationBlocked']) {
+            throw ValidationException::withMessages([
+                'targets' => 'Akun admin belum memiliki assignment afiliasi aktif. Hubungi super admin untuk menetapkan afiliasi.',
+            ]);
+        }
+
         $targetMode = $this->broadcastTargetOptionsQuery->resolveTargetMode(
             $actor,
             (string) ($validated['target_mode'] ?? AffiliationBroadcast::TARGET_MODE_AFFILIATION),
