@@ -72,10 +72,18 @@ class OpenAiLlmClient implements LlmClientInterface
         }
 
         $payload = $this->preparePayload($payload, $options, ! empty($tools));
+        $streaming = $options->replyObserver !== null;
+        $httpOptions = [];
+        if ($streaming) {
+            $payload['stream'] = true;
+            $payload['stream_options'] = ['include_usage' => true];
+            $httpOptions = ['stream' => true, 'read_timeout' => $options->timeoutSeconds ?? $this->timeoutSeconds];
+        }
 
         try {
             $response = Http::connectTimeout(5)
                 ->timeout($options->timeoutSeconds ?? $this->timeoutSeconds)
+                ->withOptions($httpOptions)
                 ->withHeaders([
                     'Authorization' => 'Bearer '.$key,
                     'Content-Type' => 'application/json',
@@ -89,7 +97,9 @@ class OpenAiLlmClient implements LlmClientInterface
             throw AiProviderException::forStatus($response->status());
         }
 
-        $data = LlmResponseValidator::object($response->json());
+        $data = $streaming
+            ? ChatCompletionStream::read($response->toPsrResponse()->getBody(), $options)
+            : LlmResponseValidator::object($response->json());
         $usage = LlmTokenUsageParser::openAi($data['usage'] ?? null);
         $options->usageObserver?->__invoke($usage);
         $choices = LlmResponseValidator::list($data['choices'] ?? null);

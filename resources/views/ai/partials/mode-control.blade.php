@@ -1,3 +1,3 @@
-<button type="button" class="ai-eco-toggle" data-ai-eco-toggle aria-label="Mode Eco" aria-pressed="true" title="Mode Eco · Gunakan Default">
+<button type="button" class="ai-eco-toggle" data-ai-eco-toggle aria-label="Mode Eco" aria-pressed="false" title="Mode Default · Aktifkan Eco">
     <x-ai.icon name="leaf" />
 </button>

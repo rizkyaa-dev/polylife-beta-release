@@ -48,60 +48,60 @@ function harness(storage = new Map(), scope = '7', hasToggle = true) {
 
 test('leaf toggles the selection and restores it after reinitialization', () => {
     const ui = harness();
-    assert.equal(ui.root.dataset.aiResponseMode, 'eco');
-    assert.equal(ui.toggle.attributes['aria-pressed'], 'true');
-    assert.equal(ui.slider.value, '1');
-    assert.equal(ui.label.textContent, 'Eco');
-    assert.equal(ui.storage.size, 0);
-    ui.toggle.emit('click');
+    assert.equal(ui.root.dataset.aiResponseMode, 'default');
     assert.equal(ui.toggle.attributes['aria-pressed'], 'false');
     assert.equal(ui.slider.value, '0');
     assert.equal(ui.label.textContent, 'Default');
+    assert.equal(ui.storage.size, 0);
+    ui.toggle.emit('click');
+    assert.equal(ui.toggle.attributes['aria-pressed'], 'true');
+    assert.equal(ui.slider.value, '1');
+    assert.equal(ui.label.textContent, 'Eco');
     const restored = harness(ui.storage);
-    assert.equal(restored.root.dataset.aiResponseMode, 'default');
+    assert.equal(restored.root.dataset.aiResponseMode, 'eco');
     restored.toggle.emit('click');
-    assert.equal(restored.slider.attributes['aria-valuetext'], 'Eco');
-    assert.equal(ui.storage.get('polylife.ai.mode.7'), 'eco');
+    assert.equal(restored.slider.attributes['aria-valuetext'], 'Default');
+    assert.equal(ui.storage.get('polylife.ai.mode.7'), 'default');
 });
 
 test('settings preview is discarded when the dialog is cancelled', () => {
     const ui = harness();
     assert.equal(ui.slider.classList.contains('ai-effort-sliding'), false);
-    ui.slider.value = '0';
+    ui.slider.value = '1';
     ui.slider.emit('input');
-    assert.equal(ui.label.textContent, 'Default');
+    assert.equal(ui.label.textContent, 'Eco');
     assert.equal(ui.slider.classList.contains('ai-effort-sliding'), true);
-    assert.equal(ui.slider.style.values['--ai-effort-slide-offset'], '212px');
-    assert.equal(ui.toggle.attributes['aria-pressed'], 'true');
+    assert.equal(ui.slider.style.values['--ai-effort-slide-offset'], '-212px');
+    assert.equal(ui.toggle.attributes['aria-pressed'], 'false');
     assert.equal(ui.storage.size, 0);
     ui.dialog.emit('close');
-    assert.equal(ui.slider.value, '1');
-    assert.equal(ui.label.textContent, 'Eco');
-    assert.equal(ui.slider.style.values['--ai-effort-slide-offset'], '-212px');
+    assert.equal(ui.slider.value, '0');
+    assert.equal(ui.label.textContent, 'Default');
+    assert.equal(ui.slider.style.values['--ai-effort-slide-offset'], '212px');
 });
 
 test('saving settings synchronizes the leaf and persists the selected mode', () => {
     const ui = harness();
-    ui.slider.value = '0';
+    ui.slider.value = '1';
     ui.slider.emit('input');
     ui.form.emit('submit');
     ui.dialog.emit('close');
-    assert.equal(ui.toggle.attributes['aria-pressed'], 'false');
-    assert.equal(ui.storage.get('polylife.ai.mode.7'), 'default');
-    assert.equal(ui.slider.attributes['aria-valuetext'], 'Default');
+    assert.equal(ui.toggle.attributes['aria-pressed'], 'true');
+    assert.equal(ui.storage.get('polylife.ai.mode.7'), 'eco');
+    assert.equal(ui.slider.attributes['aria-valuetext'], 'Eco');
 });
 
 test('preferences stay separate for different accounts in the same browser', () => {
     const storage = new Map();
     harness(storage, '7').toggle.emit('click');
-    assert.equal(harness(storage, '8').label.textContent, 'Eco');
-    assert.equal(harness(storage, '7').label.textContent, 'Default');
+    assert.equal(harness(storage, '8').label.textContent, 'Default');
+    assert.equal(harness(storage, '7').label.textContent, 'Eco');
 });
 
-test('unrecognized stored values safely fall back to Eco', () => {
+test('unrecognized stored values safely fall back to Default', () => {
     const ui = harness(new Map([['polylife.ai.mode.7', 'invalid']]));
-    assert.equal(ui.label.textContent, 'Eco');
-    assert.equal(ui.slider.attributes['aria-valuetext'], 'Eco');
+    assert.equal(ui.label.textContent, 'Default');
+    assert.equal(ui.slider.attributes['aria-valuetext'], 'Default');
 });
 
 test('blocked browser storage does not prevent controls from working', () => {
@@ -109,12 +109,12 @@ test('blocked browser storage does not prevent controls from working', () => {
         getItem() { throw new Error('Storage unavailable'); },
         setItem() { throw new Error('Storage unavailable'); },
     });
-    assert.equal(ui.root.dataset.aiResponseMode, 'eco');
+    assert.equal(ui.root.dataset.aiResponseMode, 'default');
     assert.doesNotThrow(() => ui.toggle.emit('click'));
-    assert.equal(ui.label.textContent, 'Default');
-    ui.slider.value = '1';
+    assert.equal(ui.label.textContent, 'Eco');
+    ui.slider.value = '0';
     assert.doesNotThrow(() => ui.form.emit('submit'));
-    assert.equal(ui.toggle.attributes['aria-pressed'], 'true');
+    assert.equal(ui.toggle.attributes['aria-pressed'], 'false');
 });
 
 test('the optional module is safe when its controls are absent', () => {
@@ -123,9 +123,9 @@ test('the optional module is safe when its controls are absent', () => {
 
 test('settings remain usable when the provider has no reasoning popover', () => {
     const ui = harness(new Map(), '7', false);
-    ui.slider.value = '0';
+    ui.slider.value = '1';
     ui.slider.emit('input');
-    assert.equal(ui.label.textContent, 'Default');
+    assert.equal(ui.label.textContent, 'Eco');
     assert.doesNotThrow(() => ui.form.emit('submit'));
-    assert.equal(ui.storage.get('polylife.ai.mode.7'), 'default');
+    assert.equal(ui.storage.get('polylife.ai.mode.7'), 'eco');
 });

@@ -21,7 +21,7 @@ final class ScienceE2eClient implements LlmClientInterface
         DB::table('science_e2e_calls')->insert(['stage' => $stage, 'run_id' => $run->id, 'effort' => $options?->thinkingEffort?->value]);
         if ($stage === 'planner') {
             $envelope = json_decode($messages[0]->content, true, flags: JSON_THROW_ON_ERROR);
-            $problem = $envelope['request']['problem'];
+            $problem = $envelope['request']['original_problem'] ?? $envelope['request']['problem'];
             $fixtures = json_decode(file_get_contents(__DIR__.'/../Fixtures/science-kernel.json'), true, flags: JSON_THROW_ON_ERROR);
             $name = str_contains($problem, 'kerja') ? 'work-integral' : (str_contains($problem, 'pegas') ? 'spring-equilibrium' : 'damped-oscillator');
             $fixture = collect($fixtures)->firstWhere('name', $name);
@@ -50,7 +50,12 @@ final class ScienceE2eClient implements LlmClientInterface
         $prompt = collect($messages)->last(fn ($message) => $message->role === 'user')->content;
         $science = collect($messages)->last(fn ($message) => ($message->toolResult['tool_name'] ?? null) === 'delegate_science_problem');
         if (! $science) {
-            return new LlmResponse(null, [new LlmToolCall('science-e2e-'.$run->id, 'delegate_science_problem', ['problem' => $prompt])]);
+            $arguments = ['problem' => $prompt];
+            if (str_contains($prompt, 'Buat kalkulator HTML standalone')) {
+                $arguments['software_request'] = 'Buat kalkulator HTML standalone';
+            }
+
+            return new LlmResponse(null, [new LlmToolCall('science-e2e-'.$run->id, 'delegate_science_problem', $arguments)]);
         }
         $result = $science->toolResult['result'];
         if (str_contains($prompt, 'kalkulator')) {

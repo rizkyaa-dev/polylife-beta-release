@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Ai\AiChatController;
+use App\Http\Controllers\Api\AiConversationController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CatatanController;
 use App\Http\Controllers\Api\JadwalController;
@@ -44,6 +46,18 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
         Route::post('sync/push', [SyncController::class, 'push'])
             ->middleware('throttle:api-write')
             ->name('api.v1.sync.push');
+
+        Route::prefix('ai')->name('api.v1.ai.')->group(function () {
+            Route::middleware(['throttle:90,1,ai-mobile-read', 'cache.headers:private;no_store'])->group(function () {
+                Route::get('sessions', [AiConversationController::class, 'index'])->name('sessions.index');
+                Route::get('sessions/{session}', [AiConversationController::class, 'show'])->whereNumber('session')->name('sessions.show');
+                Route::get('runs/{run}', [AiChatController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');
+            });
+
+            Route::post('chat', [AiChatController::class, 'sendMobileMessage'])
+                ->middleware(['throttle:api-write', 'throttle:ai-chat'])
+                ->name('chat');
+        });
 
         Route::get('catatan', [CatatanController::class, 'index'])->name('api.v1.catatan.index');
         Route::post('catatan', [CatatanController::class, 'store'])->middleware($userWriteMiddleware)->name('api.v1.catatan.store');

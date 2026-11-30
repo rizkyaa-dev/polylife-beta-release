@@ -10,6 +10,7 @@ use App\Services\Ai\AiConversationBranchService;
 use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\DTOs\LlmResponse;
+use App\Services\Ai\Eco\EcoContextPolicy;
 use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Exceptions\AiEcoUnavailableException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -86,12 +87,55 @@ class AiEcoModeReadinessTest extends TestCase
         ])->assertAccepted();
         $run = AiChatRun::findOrFail($response->json('run_id'));
         $this->assertSame('eco', $run->response_mode);
+        $this->assertSame(EcoContextPolicy::COMPACT_INSTRUCTIONS, $run->context_policy['instruction_profile']);
         config(['ai_eco.enabled' => false]);
         $result = app(AiAgentOrchestrator::class)->processRun($run->id);
         $this->assertSame('completed', $result['run']->status);
         $this->assertStringContainsString('[KONTEKS ECO]', $client->requests[0]['systemInstruction']);
+        $this->assertStringContainsString('[EKSEKUSI ECO]', $client->requests[0]['systemInstruction']);
         $this->assertCount(4, $client->requests[0]['tools']);
         $this->assertSame('eco', $result['run']->steps->first()->public_metadata['context']['mode']);
+    }
+
+    public function test_default_freezes_the_promoted_policy_and_reuses_the_same_run_on_retry(): void
+    {
+        $client = $this->client();
+        config(['ai_eco.enabled' => false, 'ai_eco.context_token_budget' => 6000]);
+        $payload = ['message' => 'Jelaskan dependency injection.', 'request_id' => (string) Str::uuid()];
+        $runId = $this->actingAs($this->user())->postJson(route('ai.chat'), $payload)->assertAccepted()->json('run_id');
+        $this->postJson(route('ai.chat'), [...$payload, 'response_mode' => 'default'])
+            ->assertAccepted()->assertJsonPath('run_id', $runId);
+        $this->assertDatabaseCount('ai_chat_runs', 1);
+        Queue::assertPushed(ProcessAiChatRun::class, 1);
+
+        $run = AiChatRun::findOrFail($runId);
+        $this->assertSame('default', $run->response_mode);
+        $this->assertSame(6000, $run->context_policy['token_budget']);
+        config(['ai_eco.context_token_budget' => 2000]);
+
+        $result = app(AiAgentOrchestrator::class)->processRun($run->id);
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertStringContainsString('[KONTEKS ECO]', $client->requests[0]['systemInstruction']);
+        $this->assertContains('recall_conversation', array_column($client->requests[0]['tools'], 'name'));
+        $this->assertContains('discover_workspace_tools', array_column($client->requests[0]['tools'], 'name'));
+        $context = $result['run']->steps->first()->public_metadata['context'];
+        $this->assertSame('default', $context['mode']);
+        $this->assertSame(EcoContextPolicy::BASELINE_INSTRUCTIONS, $context['instruction_profile']);
+        $this->assertSame(6000, $context['target_input_tokens']);
+    }
+
+    public function test_queued_eco_from_before_the_prompt_change_uses_the_original_profile(): void
+    {
+        $client = $this->client();
+        $turn = app(AiConversationBranchService::class)->beginTurn($this->user(), 'Jelaskan arsitektur.', responseMode: ResponseMode::Eco);
+        $policy = $turn['run']->context_policy;
+        unset($policy['instruction_profile']);
+        $turn['run']->update(['context_policy' => $policy]);
+
+        $result = app(AiAgentOrchestrator::class)->processRun($turn['run']->id);
+
+        $this->assertStringContainsString('[PERCAKAPAN DAN EKSEKUSI ECO]', $client->requests[0]['systemInstruction']);
+        $this->assertSame(EcoContextPolicy::BASELINE_INSTRUCTIONS, $result['run']->steps->first()->public_metadata['context']['instruction_profile']);
     }
 
     public function test_invalid_frozen_eco_policy_fails_without_a_default_model_call(): void

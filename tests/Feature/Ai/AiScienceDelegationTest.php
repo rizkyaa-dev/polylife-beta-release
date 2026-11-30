@@ -102,7 +102,7 @@ class AiScienceDelegationTest extends TestCase
     public function test_same_turn_scientific_calculator_gets_backend_contract_not_main_copy(): void
     {
         $client = $this->client([
-            new LlmResponse(null, [new LlmToolCall('science', 'delegate_science_problem', ['problem' => 'Solve linear equations.'])]),
+            new LlmResponse(null, [new LlmToolCall('science', 'delegate_science_problem', ['problem' => 'Solve linear equations.', 'software_request' => 'Make a scientific calculator'])]),
             $this->sciencePlan(),
             fn () => $this->codingCall(AiChatRunStep::where('tool_name', 'delegate_science_problem')->firstOrFail()->id),
             new LlmResponse("```html\n<html><body>Calculator</body></html>\n```"),

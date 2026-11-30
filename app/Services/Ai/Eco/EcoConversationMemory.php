@@ -64,7 +64,6 @@ final class EcoConversationMemory
     {
         $run = AiChatRun::query()->where('status', 'completed')->with(['session', 'branch', 'assistantMessage'])->find($runId);
         if (! $run?->branch || ! $run->assistantMessage || ! $run->session
-            || $run->response_mode !== 'eco'
             || EcoContextPolicy::fromArray($run->context_policy) === null
             || $run->branch->head_message_id !== $run->assistant_message_id) {
             return;

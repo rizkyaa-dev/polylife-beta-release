@@ -2,7 +2,7 @@ import { animateEffortSlider } from './effort-slider.js';
 
 const MODES = ['default', 'eco'];
 const LABELS = { default: 'Default', eco: 'Eco' };
-const INITIAL_MODE = 'eco';
+const INITIAL_MODE = 'default';
 
 const normalizeMode = value => MODES.includes(value) ? value : INITIAL_MODE;
 

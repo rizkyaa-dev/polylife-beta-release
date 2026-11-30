@@ -1,0 +1,129 @@
+<?php
+
+use App\Http\Controllers\Api\AuthController;
+use App\Jobs\ProcessAiChatRun;
+use App\Models\AiChatRun;
+use App\Models\User;
+use App\Services\Ai\AiAgentOrchestrator;
+use App\Services\Ai\AiReplyPreview;
+use App\Services\Ai\Contracts\LlmClientInterface;
+use App\Services\Ai\DTOs\LlmResponse;
+use App\Services\Ai\Providers\MockLlmClient;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+
+function aiMobileToken(User $user): string
+{
+    return $user->createToken('flutter-ai-test', [AuthController::MOBILE_API_ABILITY], now()->addDay())->plainTextToken;
+}
+
+test('mobile ai endpoints require a valid mobile token', function () {
+    $this->getJson('/api/v1/ai/sessions')->assertUnauthorized();
+    $this->getJson('/api/v1/ai/sessions/1')->assertUnauthorized();
+    $this->postJson('/api/v1/ai/chat')->assertUnauthorized();
+    $this->getJson('/api/v1/ai/runs/1')->assertUnauthorized();
+
+    $token = User::factory()->create()->createToken('other', ['other'], now()->addDay())->plainTextToken;
+    $this->withToken($token)->getJson('/api/v1/ai/sessions')->assertUnauthorized();
+});
+
+test('a mobile turn is queued once and its reply is available in the session history', function () {
+    Queue::fake();
+    $client = new MockLlmClient;
+    $client->queueResponse(new LlmResponse(content: 'Halo dari PolyBot.', toolCalls: []));
+    $this->app->instance(LlmClientInterface::class, $client);
+
+    $user = User::factory()->create();
+    $this->withToken(aiMobileToken($user));
+    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertExactJson(['sessions' => []]);
+
+    $payload = ['message' => 'Halo PolyBot', 'request_id' => (string) Str::uuid()];
+    $accepted = $this->postJson('/api/v1/ai/chat', $payload)->assertAccepted()->assertJsonPath('status', 'accepted');
+    $runId = $accepted->json('run_id');
+    $sessionId = $accepted->json('session_id');
+
+    $this->postJson('/api/v1/ai/chat', $payload)->assertAccepted()->assertJsonPath('run_id', $runId);
+    Queue::assertPushed(ProcessAiChatRun::class, 1);
+
+    $this->getJson('/api/v1/ai/runs/'.$runId)->assertAccepted()->assertExactJson([
+        'status' => 'running', 'run_id' => $runId,
+    ]);
+
+    (new ProcessAiChatRun($runId))->handle(app(AiAgentOrchestrator::class));
+
+    $this->getJson('/api/v1/ai/runs/'.$runId)->assertOk()->assertExactJson([
+        'status' => 'success', 'run_id' => $runId, 'reply' => 'Halo dari PolyBot.',
+    ]);
+    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertJsonPath('sessions.0.id', $sessionId);
+    $this->getJson('/api/v1/ai/sessions/'.$sessionId)->assertOk()->assertExactJson([
+        'messages' => [
+            ['role' => 'user', 'content' => 'Halo PolyBot'],
+            ['role' => 'assistant', 'content' => 'Halo dari PolyBot.'],
+        ],
+    ]);
+
+    Auth::forgetGuards();
+    $this->withToken(aiMobileToken(User::factory()->create()));
+    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertExactJson(['sessions' => []]);
+    $this->getJson('/api/v1/ai/sessions/'.$sessionId)->assertNotFound();
+    $this->getJson('/api/v1/ai/runs/'.$runId)->assertNotFound();
+    $this->postJson('/api/v1/ai/chat', [
+        ...$payload, 'request_id' => (string) Str::uuid(), 'session_id' => $sessionId,
+    ])->assertUnprocessable()->assertJsonValidationErrors('session_id');
+    Queue::assertPushed(ProcessAiChatRun::class, 1);
+});
+
+test('mobile ai rejects requests without a uuid or claiming browser computation', function () {
+    Queue::fake();
+    $this->withToken(aiMobileToken(User::factory()->create()));
+
+    $this->postJson('/api/v1/ai/chat', ['message' => 'Halo'])
+        ->assertUnprocessable()->assertJsonValidationErrors('request_id');
+    $this->postJson('/api/v1/ai/chat', [
+        'message' => 'Halo', 'request_id' => (string) Str::uuid(), 'science_client' => true,
+    ])->assertUnprocessable()->assertJsonValidationErrors('science_client');
+
+    Queue::assertNothingPushed();
+});
+
+test('a running mobile stream returns a transient preview only to its owner', function () {
+    Queue::fake();
+    $owner = User::factory()->create();
+    $ownerToken = aiMobileToken($owner);
+    $accepted = $this->withToken($ownerToken)->postJson('/api/v1/ai/chat', [
+        'message' => 'Halo', 'request_id' => (string) Str::uuid(), 'stream_reply' => true,
+    ])->assertAccepted();
+    $run = AiChatRun::query()->findOrFail($accepted->json('run_id'));
+    expect($run->stream_reply)->toBeTrue();
+
+    $preview = AiReplyPreview::observer($run, $run->attempts);
+    $preview("Ini jawaban.\n```php\nBelum lolos validasi.");
+
+    $url = '/api/v1/ai/runs/'.$run->id;
+    $this->getJson($url)->assertAccepted()->assertJsonPath('partial_reply', "Ini jawaban.\n");
+    Auth::forgetGuards();
+    $this->withToken(aiMobileToken(User::factory()->create()))->getJson($url)->assertNotFound();
+
+    $preview(null);
+    Auth::forgetGuards();
+    $this->withToken($ownerToken)->getJson($url)->assertAccepted()->assertJsonMissingPath('partial_reply');
+});
+
+test('web chat can opt in and keeps streaming previews private and out of cache', function () {
+    Queue::fake();
+    $owner = User::factory()->create();
+    $accepted = $this->actingAs($owner)->postJson(route('ai.chat'), [
+        'message' => 'Halo', 'request_id' => (string) Str::uuid(), 'stream_reply' => true,
+    ])->assertAccepted();
+    $run = AiChatRun::query()->findOrFail($accepted->json('run_id'));
+    expect($run->stream_reply)->toBeTrue();
+
+    $preview = AiReplyPreview::observer($run, $run->attempts);
+    $preview('Jawaban sedang ditulis');
+
+    $url = route('ai.runs.show', $run->id);
+    $response = $this->getJson($url)->assertAccepted()->assertJsonPath('partial_reply', 'Jawaban sedang ditulis');
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+    $this->actingAs(User::factory()->create())->getJson($url)->assertNotFound();
+});

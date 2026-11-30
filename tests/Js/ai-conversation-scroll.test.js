@@ -173,10 +173,11 @@ function workspaceHarness(t, responseMode = 'default') {
     const items = [];
     const requests = [];
     let resolveCompletion;
+    let observeStatus;
     const createMessage = (role, height) => {
         const text = { textContent: '' };
         const node = {
-            role, height, dataset: {}, isConnected: false,
+            role, height, text, dataset: {}, isConnected: false,
             querySelector: selector => selector === '[data-message-text]' ? text : null,
             remove() { const index = items.indexOf(node); if (index >= 0) { items.splice(index, 1); ui.viewport.scrollHeight -= height; } node.isConnected = false; },
         };
@@ -215,14 +216,18 @@ function workspaceHarness(t, responseMode = 'default') {
         initMessageInteractions() {}, initEarlierMessages() {}, initProposals() {}, initCodeArtifacts() {}, appendProcess() {},
         createRequestId: () => 'scroll-test', setMessageIdentity() {},
         postJson: async (url, payload) => { requests.push({url, payload}); return { run_id: 7, session_id: 3 }; },
-        waitForRun: () => new Promise(resolve => { resolveCompletion = resolve; }),
+        waitForRun: (root, runId, onStatus) => new Promise(resolve => { observeStatus = onStatus; resolveCompletion = resolve; }),
     });
     vm.runInContext(workspace + '\ninitWorkspace(root);', context);
     ui.flush();
     return {
         ...ui, items, requests,
         submit: () => handlers.get('submit')({ preventDefault() {} }),
-        complete: data => resolveCompletion(data),
+        progress: data => observeStatus({ status: 'running', run_id: 7, ...data }),
+        complete: data => {
+            observeStatus({ status: 'success', ...data });
+            resolveCompletion(data);
+        },
     };
 }
 
@@ -233,6 +238,7 @@ for (const mode of ['default', 'eco']) {
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(ui.requests[0].payload.response_mode, mode === 'eco' ? 'eco' : undefined);
         assert.equal(ui.requests[0].payload.message, 'Pesan baru');
+        assert.equal(ui.requests[0].payload.stream_reply, true);
         ui.complete({reply: 'Jawaban', session_id: 3, proposals: []});
         await sending;
     });
@@ -248,6 +254,34 @@ test('actual composer reveals the thinking indicator before the server finishes'
     ui.complete({ reply: 'Jawaban', session_id: 3, proposals: [] });
     await sending;
     ui.flush();
+});
+
+test('actual composer shows one text-only preview then replaces it with the final reply', async t => {
+    const ui = workspaceHarness(t);
+    const sending = ui.submit();
+    await new Promise(resolve => setImmediate(resolve));
+
+    ui.progress({ partial_reply: 'Halo' });
+    const preview = ui.items.at(-1);
+    assert.equal(preview.dataset.aiReplyPreview, '');
+    assert.equal(preview.text.textContent, 'Halo');
+    assert.equal(ui.items.some(item => item.role === 'thinking'), false);
+
+    ui.progress({ partial_reply: 'Halo <img src=x onerror=alert(1)>' });
+    assert.equal(ui.items.at(-1), preview);
+    assert.equal(preview.text.textContent, 'Halo <img src=x onerror=alert(1)>');
+    assert.equal(preview.text.innerHTML, undefined);
+
+    ui.progress({});
+    assert.equal(preview.isConnected, false);
+    assert.equal(ui.items.at(-1).role, 'thinking');
+    ui.progress({ partial_reply: 'Jawaban' });
+
+    ui.complete({ reply: 'Jawaban akhir', reply_html: '<p>Jawaban akhir</p>', session_id: 3, proposals: [] });
+    await sending;
+    assert.deepEqual(ui.items.map(item => item.role), ['user', 'assistant']);
+    assert.equal(ui.items.at(-1).dataset.aiReplyPreview, undefined);
+    assert.equal(ui.items.at(-1).text.innerHTML, '<p>Jawaban akhir</p>');
 });
 
 test('actual composer does not pull the reader down when the assistant reply arrives', async t => {

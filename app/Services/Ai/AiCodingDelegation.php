@@ -21,7 +21,7 @@ final class AiCodingDelegation
 
 [DELEGASI CODING WAJIB]
 Anda menangani percakapan, klarifikasi, dan spesifikasi; coding agent menangani implementasi.
-Untuk membuat, mengubah, memperbaiki/debug, atau refactor kode dalam bahasa APAPUN, panggil delegate_code_generation. Jangan menulis implementasi sendiri.
+Untuk membuat, mengubah, memperbaiki/debug, atau refactor artefak perangkat lunak yang diminta pengguna, panggil delegate_code_generation. Skrip untuk menjalankan perhitungan atau simulasi dan melaporkan hasilnya ditangani delegate_science_problem.
 Putuskan berdasarkan MAKNA pesan dan konteks percakapan, bukan keyword. Contoh: "pengen bikin web statis buat porto" dan follow-up "stand alone aja gasi" merupakan permintaan implementasi.
 Gabungkan kebutuhan relevan yang telah disepakati dari percakapan pada cabang ini ke brief lengkap. Follow-up pendek tetap mengacu pada proyek terkait; perpindahan topik eksplisit tidak mewarisi kebutuhan proyek lama.
 Untuk pertanyaan konsep, diskusi ide, struktur folder, atau penjelasan kode tanpa permintaan implementasi, jawab biasa. Klarifikasi hanya jika informasi penting benar-benar kurang; gunakan asumsi wajar untuk detail opsional.
@@ -46,19 +46,30 @@ PROMPT;
     {
         return <<<'PROMPT'
 [DELEGASI CODING WAJIB]
-Semua permintaan membuat/mengubah/debug/refactor kode dalam bahasa apa pun WAJIB delegate_code_generation; jangan implementasikan sendiri. Tentukan dari makna, termasuk follow-up implementasi. Konsep/ide/penjelasan tanpa implementasi dapat dijawab langsung. Gabungkan kebutuhan yang disepakati pada cabang ini; perpindahan topik tidak mewarisi proyek lama. Klarifikasi hanya kebutuhan penting, gunakan asumsi berlabel untuk detail opsional. Brief berisi spesifikasi, bukan source code/secret/data workspace yang tidak diperlukan.
+Permintaan membuat/mengubah/debug/refactor artefak perangkat lunak WAJIB delegate_code_generation. Skrip untuk menghitung atau menyimulasikan lalu melaporkan hasil adalah tugas delegate_science_problem. Tentukan dari makna, termasuk follow-up implementasi. Konsep/ide/penjelasan tanpa implementasi dapat dijawab langsung. Gabungkan kebutuhan yang disepakati pada cabang ini; perpindahan topik tidak mewarisi proyek lama. Klarifikasi hanya kebutuhan penting, gunakan asumsi berlabel untuk detail opsional. Brief berisi spesifikasi, bukan source code/secret/data workspace yang tidak diperlukan.
 Pertahankan scope, fakta/brand eksplisit dan desain sumber pada revisi kecil. Requirements dan acceptance_criteria berasal dari kebutuhan pengguna serta kualitas dasar (responsif, terbaca, keyboard/focus, feedback), bukan wishlist/dependency/workflow baru. Fakta bisnis/pengguna yang belum diketahui memakai placeholder/contoh berlabel; jangan buat kontak aktif rekaan. Theme switch/filter/fitur baru hanya jika diminta; unknown color_mode bukan theme switching.
 Untuk UI, design_intent menyatakan tujuan, tugas, audiens/perangkat/session yang diketahui; unknown sah, pilihan kreatif yang koheren dicatat sebagai assumptions, bukan preferensi pengguna. visual_direction konkret (hierarki, komposisi, tipografi, aksen), hanya style/colors/layout masing-masing <=300 karakter; accent_hex hanya warna konkret enam digit. Setiap requirements/acceptance_criteria <=500 karakter. Refinement presentasi boleh tanpa memperluas kemampuan produk; jangan wajibkan animasi atau formula desain.
 Revisi memakai source_message_id dari ID artefak cabang yang diberikan, tidak menyalin sumber ke brief dan tidak menebak ID. Implementasi berbasis hasil science memakai science_step_id dari kontrak tool/cabang; backend memasok sumber dan kontrak asli. Selesaikan tool workspace lain dahulu. Delegasi coding harus satu-satunya call dalam respons dan hasil akhir turn, tanpa rewrite.
 PROMPT;
     }
 
-    /** Enforce the boundary for substantial implementations, not folder trees or short examples. */
-    public function containsImplementation(?string $content): bool
+    public function containsImplementation(?string $content, bool $scienceAnswerOnly = false): bool
     {
+        $dataFormats = ['text', 'txt', 'plaintext', 'markdown', 'md', 'log', 'json', 'yaml'];
+        if ($scienceAnswerOnly) {
+            $dataFormats = [...$dataFormats, '', 'csv', 'tsv', 'math', 'latex', 'tex'];
+            foreach ((new AiCodeFenceParser)->parse($content ?? '')['blocks'] as $block) {
+                if (! in_array($block['language'], $dataFormats, true)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         preg_match_all('/```([a-zA-Z0-9_+#-]+)[^\r\n]*\R(.*?)```/s', $content ?? '', $blocks, PREG_SET_ORDER);
         foreach ($blocks as $block) {
-            if (in_array(strtolower($block[1]), ['text', 'txt', 'plaintext', 'markdown', 'md', 'log', 'json', 'yaml'], true)) {
+            if (in_array(strtolower($block[1]), $dataFormats, true)) {
                 continue;
             }
             if (mb_strlen($block[2]) >= 800 || preg_match('/<!doctype\s+html|<html\b/i', $block[2]) === 1) {
@@ -78,7 +89,7 @@ PROMPT;
 
         return [
             'name' => self::TOOL_NAME,
-            'description' => 'Delegate any code creation, modification, debugging or refactoring to an isolated coding agent. Include a complete contextual implementation brief.',
+            'description' => 'Create or revise software the user requests as a deliverable. Scripts used to compute a requested numerical answer belong to delegate_science_problem.',
             'parameters' => [
                 'type' => 'object',
                 'properties' => [

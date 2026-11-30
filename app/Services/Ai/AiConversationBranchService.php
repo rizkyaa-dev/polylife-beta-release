@@ -38,7 +38,8 @@ class AiConversationBranchService
         ?int $editedMessageId = null,
         ?string $requestId = null,
         bool $scienceClient = false,
-        ResponseMode $responseMode = ResponseMode::Default
+        ResponseMode $responseMode = ResponseMode::Default,
+        bool $streamReply = false
     ): array {
         if ($requestId && $existing = $this->existingTurn($user, $requestId, $prompt, $sessionId, $editedMessageId, $responseMode)) {
             return $existing;
@@ -46,7 +47,7 @@ class AiConversationBranchService
         $modeAttributes = $this->modeAttributes($responseMode);
 
         try {
-            return DB::transaction(function () use ($user, $prompt, $sessionId, $editedMessageId, $requestId, $scienceClient, $responseMode, $modeAttributes): array {
+            return DB::transaction(function () use ($user, $prompt, $sessionId, $editedMessageId, $requestId, $scienceClient, $responseMode, $streamReply, $modeAttributes): array {
                 // Lock order: global admission, session, user, then recoverable runs.
                 $this->admission->acquire();
                 $session = $sessionId
@@ -123,6 +124,7 @@ class AiConversationBranchService
                     'status' => 'running',
                     'started_at' => now(),
                     'lease_expires_at' => now()->addMinutes(10),
+                    ...($streamReply ? ['stream_reply' => true] : []),
                     ...$modeAttributes,
                 ]);
 
@@ -184,18 +186,23 @@ class AiConversationBranchService
 
     private function modeAttributes(ResponseMode $responseMode): array
     {
-        if ($responseMode === ResponseMode::Default) {
-            return [];
-        }
-        if (! config('ai_eco.enabled', true)) {
+        if ($responseMode === ResponseMode::Eco && ! config('ai_eco.enabled', true)) {
             throw new AiEcoUnavailableException('disabled');
         }
         if (! Schema::hasColumns('ai_chat_runs', ['response_mode', 'context_policy'])
             || ! Schema::hasColumns('ai_chat_branches', ['eco_context_memory', 'eco_memory_refreshed_at'])) {
+            if ($responseMode === ResponseMode::Default) {
+                return [];
+            }
+
             throw new AiEcoUnavailableException('schema_unavailable');
         }
 
-        return ['response_mode' => $responseMode->value, 'context_policy' => EcoContextPolicy::configured()->toArray()];
+        $instructionProfile = $responseMode === ResponseMode::Eco
+            ? EcoContextPolicy::COMPACT_INSTRUCTIONS
+            : EcoContextPolicy::BASELINE_INSTRUCTIONS;
+
+        return ['response_mode' => $responseMode->value, 'context_policy' => EcoContextPolicy::configured($instructionProfile)->toArray()];
     }
 
     private function requestFingerprint(string $prompt, ?int $sessionId, ?int $editedMessageId, ResponseMode $responseMode): string

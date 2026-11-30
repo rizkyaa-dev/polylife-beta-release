@@ -104,7 +104,7 @@ class AiEcoModeTest extends TestCase
                 + mb_strlen(json_encode($message->toolResult, JSON_THROW_ON_ERROR)), $request['messages']));
     }
 
-    public function test_default_uses_the_exact_legacy_prompt_history_tools_and_fingerprint(): void
+    public function test_persisted_legacy_default_keeps_its_prompt_history_tools_and_fingerprint(): void
     {
         $this->freezeTime();
         $user = $this->user();
@@ -118,7 +118,9 @@ class AiEcoModeTest extends TestCase
         $expectedInstruction = app(AiSystemInstructionBuilder::class)->build($user, $assistant)
             .app(AiCodingDelegation::class)->instruction().app(AiScienceDelegation::class)->instruction();
         $client = $this->client([new LlmResponse('Dependency injection memasukkan dependensi dari luar.')]);
-        $result = app(AiAgentOrchestrator::class)->handle($user, $prompt, $session->id);
+        $turn = app(AiConversationBranchService::class)->beginTurn($user, $prompt, $session->id);
+        $turn['run']->update(['context_policy' => null]);
+        $result = app(AiAgentOrchestrator::class)->processRun($turn['run']->id);
         $request = $client->requests[0];
 
         $this->assertEquals($expectedHistory, $request['messages']);
@@ -130,7 +132,7 @@ class AiEcoModeTest extends TestCase
         $this->assertSame(['version' => 999], $branch->fresh()->eco_context_memory);
     }
 
-    public function test_long_history_eco_request_is_smaller_without_changing_effort_or_default_digest(): void
+    public function test_long_history_default_request_is_smaller_than_legacy_at_the_same_effort(): void
     {
         $user = $this->user();
         UserAiAssistant::create(['user_id' => $user->id, 'assistant_name' => 'Test', 'personality_tone' => 'casual', 'thinking_effort' => 'high']);
@@ -139,18 +141,21 @@ class AiEcoModeTest extends TestCase
             'assistant' => str_repeat('older explanation ', 160), 'reasoning' => str_repeat('older reasoning ', 35),
         ]));
         $client = $this->client([new LlmResponse('Penjelasan.'), new LlmResponse('Penjelasan.')]);
-        app(AiAgentOrchestrator::class)->handle($user, 'Jelaskan dependency injection.', $session->id);
+        $prompt = 'Jelaskan dependency injection.';
+        $legacyTurn = app(AiConversationBranchService::class)->beginTurn($user, $prompt, $session->id);
+        $legacyTurn['run']->update(['context_policy' => null]);
+        app(AiAgentOrchestrator::class)->processRun($legacyTurn['run']->id);
         $digest = $branch->fresh()->context_digest;
-        $ecoBranch = $session->branches()->create(['head_message_id' => $messages->last()->id, 'forked_from_message_id' => $messages->last()->id]);
-        $session->update(['active_branch_id' => $ecoBranch->id]);
-        $eco = app(AiAgentOrchestrator::class)->handle($user, 'Jelaskan dependency injection.', $session->id, ResponseMode::Eco);
+        $defaultBranch = $session->branches()->create(['head_message_id' => $messages->last()->id, 'forked_from_message_id' => $messages->last()->id]);
+        $session->update(['active_branch_id' => $defaultBranch->id]);
+        $default = app(AiAgentOrchestrator::class)->handle($user, $prompt, $session->id);
 
         $this->assertLessThan($this->requestCharacters($client->requests[0]) * 0.5, $this->requestCharacters($client->requests[1]));
         $this->assertCount(4, $client->requests[1]['tools']);
         $this->assertSame($client->requests[0]['options']->thinkingEffort, $client->requests[1]['options']->thinkingEffort);
         $this->assertSame($digest, $branch->fresh()->context_digest);
-        $this->assertNull($ecoBranch->fresh()->context_digest);
-        $this->assertTrue($eco['run']->steps->first()->public_metadata['context']['source_messages'] > 20);
+        $this->assertNull($defaultBranch->fresh()->context_digest);
+        $this->assertTrue($default['run']->steps->first()->public_metadata['context']['source_messages'] > 20);
         $this->assertCount(2, $client->requests); // Memory refresh has no inference.
     }
 
@@ -282,7 +287,7 @@ class AiEcoModeTest extends TestCase
         $this->assertSame([], $client->requests[5]['tools']);
     }
 
-    public function test_recall_tool_uses_original_evidence_in_the_next_model_round(): void
+    public function test_default_recall_uses_original_evidence_in_the_next_model_round(): void
     {
         $user = $this->user();
         [$session, , $messages] = $this->conversation($user, array_merge([
@@ -292,7 +297,7 @@ class AiEcoModeTest extends TestCase
             new LlmResponse(null, [new LlmToolCall('recall', EcoToolSelector::RECALL, ['message_ids' => [$messages[0]->id]])]),
             new LlmResponse('Timeout 37 detik.'),
         ]);
-        app(AiAgentOrchestrator::class)->handle($user, 'Apa timeout yang dulu?', $session->id, ResponseMode::Eco);
+        app(AiAgentOrchestrator::class)->handle($user, 'Apa timeout yang dulu?', $session->id);
         $tool = collect($client->requests[1]['messages'])->firstWhere('role', 'tool');
 
         $this->assertSame($messages[0]->content, $tool->toolResult['result']['messages'][0]['content']);
@@ -348,11 +353,11 @@ class AiEcoModeTest extends TestCase
         $this->assertStringContainsString($critical, $text);
     }
 
-    public function test_memory_is_encrypted_incremental_and_separate_from_default_digest(): void
+    public function test_default_and_eco_share_encrypted_incremental_branch_memory(): void
     {
         $user = $this->user();
         $client = $this->client([new LlmResponse('First answer'), new LlmResponse('Second answer')]);
-        $first = app(AiAgentOrchestrator::class)->handle($user, 'PRIVATE_USER_DETAIL', responseMode: ResponseMode::Eco);
+        $first = app(AiAgentOrchestrator::class)->handle($user, 'PRIVATE_USER_DETAIL');
         $branch = $first['branch']->fresh();
         $this->assertStringNotContainsString('PRIVATE_USER_DETAIL', $branch->getRawOriginal('eco_context_memory'));
         $this->assertSame($first['assistant_message']->id, $branch->eco_context_memory['through_message_id']);
@@ -440,7 +445,7 @@ class AiEcoModeTest extends TestCase
         $this->assertFalse(app(AiConversationBranchService::class)->recentLineage($session, $messages->last()->id)->contains('id', $sourceId));
         $client = $this->client([
             new LlmResponse(null, [new LlmToolCall('recall', EcoToolSelector::RECALL, ['message_ids' => [$sourceId]])]),
-            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, ['problem' => 'Solve equations.'])]),
+            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, ['problem' => 'Solve equations.', 'software_request' => 'Revisi halaman lama'])]),
             new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
                 'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
             fn () => new LlmResponse(null, [new LlmToolCall('code', AiCodingDelegation::TOOL_NAME, [

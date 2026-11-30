@@ -33,6 +33,7 @@ use App\Services\Ai\Science\Client\ScienceCapabilityTelemetry;
 use App\Services\Ai\Science\ScienceCheckpoint;
 use App\Services\Ai\Science\ScienceContractStore;
 use App\Services\Ai\Science\ScienceExecutionBroker;
+use App\Services\Ai\Science\ScienceTaskPolicy;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -87,9 +88,9 @@ class AiAgentOrchestrator
     }
 
     /** @return array{session: AiChatSession, branch: AiChatBranch, user_message: AiChatMessage, run: AiChatRun} */
-    public function enqueue(User $user, string $userPrompt, ?int $sessionId = null, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default): array
+    public function enqueue(User $user, string $userPrompt, ?int $sessionId = null, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, bool $streamReply = false): array
     {
-        $turn = $this->branchService->beginTurn($user, $userPrompt, $sessionId, requestId: $requestId, scienceClient: $scienceClient, responseMode: $responseMode);
+        $turn = $this->branchService->beginTurn($user, $userPrompt, $sessionId, requestId: $requestId, scienceClient: $scienceClient, responseMode: $responseMode, streamReply: $streamReply);
         if ($turn['is_new'] ?? true) {
             $this->dispatchTurn($turn['run'], $user);
         }
@@ -208,15 +209,22 @@ class AiAgentOrchestrator
             ]
         );
 
-        $ecoPolicy = ($run->response_mode ?? 'default') === ResponseMode::Eco->value ? EcoContextPolicy::fromArray($run->context_policy) : null;
-        if (($run->response_mode ?? 'default') === ResponseMode::Eco->value && $ecoPolicy === null) {
+        $ecoPolicy = EcoContextPolicy::fromArray($run->context_policy);
+        $isExplicitEco = $run->response_mode === ResponseMode::Eco->value;
+        // Default runs admitted before the promotion have no compact context policy.
+        if ($ecoPolicy === null && ($isExplicitEco || $run->context_policy !== null)) {
             Log::warning('ai.eco.policy_unsupported', ['run_id' => $run->id, 'request_id' => $run->request_id]);
-            $this->runStateManager->fail($run, 'eco_unavailable', false, $this->elapsedMilliseconds($startedAt), $expectedAttempt);
+            $this->runStateManager->fail($run, $isExplicitEco ? 'eco_unavailable' : 'run_failed', false, $this->elapsedMilliseconds($startedAt), $expectedAttempt);
             throw new AiEcoUnavailableException('persisted_policy_unavailable');
         }
         $systemInstruction = $ecoPolicy === null
             ? $this->instructionBuilder->build($user, $assistant).$this->codingDelegation->instruction().$this->scienceDelegation->instruction()
-            : $this->instructionBuilder->buildEco($user, $assistant, $this->codingDelegation->ecoInstruction().$this->scienceDelegation->ecoInstruction());
+            : $this->instructionBuilder->buildEco(
+                $user,
+                $assistant,
+                $this->codingDelegation->ecoInstruction().$this->scienceDelegation->ecoInstruction(),
+                compact: $ecoPolicy->instructionProfile === EcoContextPolicy::COMPACT_INSTRUCTIONS,
+            );
         $minimumOutputTokens = 0;
         $thinkingEffort = $assistant->thinking_effort ?? ThinkingEffort::High;
         $runStartedAt = hrtime(true) / 1_000_000_000;
@@ -250,7 +258,8 @@ class AiAgentOrchestrator
             $prepared = $this->ecoContext->assemble($lineage, $branch, $userPrompt, $systemInstruction, $tools, $ecoPolicy);
             $messageHistory = [...$prepared['history'], new LlmMessage('user', $userPrompt)];
             $contextMetadata = [...$prepared['metadata'],
-                'instruction_profile' => AiSystemInstructionBuilder::ECO_PROFILE_VERSION,
+                'mode' => $run->response_mode,
+                'instruction_profile' => $ecoPolicy->instructionProfile,
                 'science_evidence_loaded' => $ecoScienceEvidenceLoaded,
             ];
             Log::info('ai.eco.context_prepared', ['run_id' => $run->id, 'request_id' => $run->request_id, ...$contextMetadata]);
@@ -270,12 +279,15 @@ class AiAgentOrchestrator
         $stepSequence = 0;
         $totalToolCalls = 0;
         $delegationBoundaryEnforced = false;
+        $scienceAnswerOnly = null;
 
         if ($resume !== null) {
             $saved = ScienceCheckpoint::decode($resume->private_payload['checkpoint']);
             $messageHistory = $saved['history'];
             $systemInstruction = $saved['system_instruction'];
             $tools = $saved['tools'];
+            // The admitted tool set also preserves the contract of older in-flight runs.
+            $scienceAnswerOnly = ! in_array(AiCodingDelegation::TOOL_NAME, array_column($tools, 'name'), true);
             $thinkingEffort = ThinkingEffort::from($saved['thinking_effort']);
             $iterations = $saved['iterations'];
             $ecoContextRoundCredit = $ecoPolicy === null ? 0 : min(1, max(0, (int) ($saved['eco_context_round_credit'] ?? 0)));
@@ -302,6 +314,8 @@ class AiAgentOrchestrator
             $this->heartbeat($run, $deadlineAt);
         }
 
+        $replyObserver = $run->stream_reply ? AiReplyPreview::observer($run, $expectedAttempt) : null;
+
         try {
             while ($iterations < self::MAX_TOOL_ROUNDS + $ecoContextRoundCredit) {
                 $iterations++;
@@ -320,7 +334,7 @@ class AiAgentOrchestrator
                         $messageHistory,
                         $tools,
                         $systemInstruction,
-                        $this->observedOptions($this->requestOptions($thinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt)
+                        $this->observedOptions($this->requestOptions($thinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt, $replyObserver)
                     )
                 );
                 $this->ensureRunIsActive($run, $expectedAttempt);
@@ -329,14 +343,20 @@ class AiAgentOrchestrator
                 }
 
                 if (! $response->hasToolCalls()) {
-                    if ($this->codingDelegation->containsImplementation($response->content)) {
+                    if ($this->codingDelegation->containsImplementation($response->content, $scienceAnswerOnly === true)) {
                         if ($delegationBoundaryEnforced || $iterations >= self::MAX_TOOL_ROUNDS + $ecoContextRoundCredit) {
                             throw AiProviderException::invalidCodingResponse();
                         }
                         // Discard bypassed source code; never feed it back as authoritative context.
                         $delegationBoundaryEnforced = true;
-                        $tools = [$this->codingDelegation->declaration()];
-                        $systemInstruction .= "\nImplementasi Anda tidak diterima: gunakan delegate_code_generation dengan brief lengkap untuk permintaan ini. Jangan keluarkan source code sendiri.";
+                        if ($scienceAnswerOnly) {
+                            $systemInstruction .= "\n".ScienceTaskPolicy::ANSWER_INSTRUCTION;
+                        } else {
+                            $tools = [$this->codingDelegation->declaration()];
+                            $systemInstruction .= "\nImplementasi Anda tidak diterima: gunakan delegate_code_generation dengan brief lengkap untuk permintaan ini. Jangan keluarkan source code sendiri.";
+                        }
+
+                        $replyObserver?->__invoke(null);
 
                         continue;
                     }
@@ -406,6 +426,8 @@ class AiAgentOrchestrator
                                 $result = ['status' => 'invalid_arguments', 'errors' => $exception->errors()];
                             }
                         }
+                    } elseif ($call->name === AiCodingDelegation::TOOL_NAME && $scienceAnswerOnly) {
+                        $result = ['status' => 'invalid_arguments', 'message' => ScienceTaskPolicy::ANSWER_INSTRUCTION];
                     } elseif ($call->name === AiCodingDelegation::TOOL_NAME) {
                         try {
                             if ($roundToolCalls !== 1) {
@@ -481,6 +503,12 @@ class AiAgentOrchestrator
                                     $lineage->where('role', 'user')->where('status', 'completed')->pluck('content')->values()->all());
                                 if ($roundToolCalls !== 1) {
                                     throw ValidationException::withMessages(['delegation' => 'Scientific delegation must be called alone after collecting required facts.']);
+                                }
+                                if ($scienceAnswerOnly === null) {
+                                    $scienceAnswerOnly = ! isset($scienceRequest['software_request']);
+                                    if ($scienceAnswerOnly) {
+                                        $tools = array_values(array_filter($tools, fn (array $tool) => $tool['name'] !== AiCodingDelegation::TOOL_NAME));
+                                    }
                                 }
                                 $deadlineAt = max($deadlineAt, $runStartedAt + $this->inferencePolicy->scienceRunTimeoutSeconds($thinkingEffort));
                                 $this->heartbeat($run, $deadlineAt);
@@ -629,7 +657,7 @@ class AiAgentOrchestrator
                         $messageHistory,
                         [],
                         $this->instructionBuilder->forFinalAnswer($systemInstruction),
-                        $this->observedOptions($this->requestOptions($thinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt)
+                        $this->observedOptions($this->requestOptions($thinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt, $replyObserver)
                     )
                 );
                 $this->ensureRunIsActive($run, $expectedAttempt);
@@ -638,7 +666,7 @@ class AiAgentOrchestrator
                 }
 
                 if (! $finalResponse->hasToolCalls() && filled($finalResponse->content)) {
-                    if ($this->codingDelegation->containsImplementation($finalResponse->content)) {
+                    if ($this->codingDelegation->containsImplementation($finalResponse->content, $scienceAnswerOnly === true)) {
                         throw AiProviderException::invalidCodingResponse();
                     }
                     $finalReply = (string) $finalResponse->content;
@@ -709,6 +737,8 @@ class AiAgentOrchestrator
             );
 
             throw $exception;
+        } finally {
+            $replyObserver?->__invoke(null);
         }
 
         $run->refresh()->load('steps');
@@ -840,8 +870,12 @@ class AiAgentOrchestrator
         }
     }
 
-    private function observedOptions(LlmRequestOptions $options, AiChatRun $run, AiChatRunStep $step, int $attempt): LlmRequestOptions
+    private function observedOptions(LlmRequestOptions $options, AiChatRun $run, AiChatRunStep $step, int $attempt, ?\Closure $replyObserver = null): LlmRequestOptions
     {
+        if ($replyObserver !== null) {
+            $options = $options->withReplyObserver($replyObserver);
+        }
+
         return $options->withGuard(fn () => $this->ensureRunIsActive($run, $attempt))
             ->withUsageObserver(fn (?LlmTokenUsage $usage) => $this->tokenAccounting->record($run->id, $step->id, $attempt, $usage));
     }
