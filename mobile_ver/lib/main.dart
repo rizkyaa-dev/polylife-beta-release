@@ -11,6 +11,7 @@ import 'features/auth/views/login_screen.dart';
 import 'features/auth/views/register_screen.dart';
 import 'features/dashboard/views/main_layout.dart';
 import 'features/dashboard/views/home_screen.dart';
+import 'features/ai/views/ai_chat_screen.dart';
 import 'features/catatan/views/catatan_list_screen.dart';
 import 'features/pengumuman/views/pengumuman_list_screen.dart';
 import 'features/keuangan/views/keuangan_screen.dart';
@@ -113,6 +114,10 @@ class _MyAppState extends ConsumerState<MyApp> {
         ShellRoute(
           builder: (context, state, child) => MainLayout(child: child),
           routes: [
+            GoRoute(
+              path: '/ai',
+              builder: (context, state) => const AiChatScreen(),
+            ),
             GoRoute(
               path: '/keuangan',
               builder: (context, state) => const KeuanganScreen(),

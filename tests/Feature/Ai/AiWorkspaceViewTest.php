@@ -247,6 +247,8 @@ class AiWorkspaceViewTest extends TestCase
 
         $this->actingAs($user)->get(route('ai.workspace', ['session' => $session->id]))
             ->assertOk()
+            ->assertSee('data-ai-response-mode="default"', false)
+            ->assertSee('value="0" aria-valuetext="Default" data-ai-mode-slider', false)
             ->assertSee('data-active-run-id="'.$run->id.'"', false)
             ->assertSee('Besok ngapain ya?')
             ->assertSee('data-ai-thinking-indicator', false)

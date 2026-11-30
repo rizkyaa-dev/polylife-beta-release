@@ -9,6 +9,7 @@ use App\Services\Ai\AiActionReceiptPresenter;
 use App\Services\Ai\AiAgentOrchestrator;
 use App\Services\Ai\AiChatResponseFactory;
 use App\Services\Ai\AiMessageLimits;
+use App\Services\Ai\AiReplyPreview;
 use App\Services\Ai\AiRunErrorPresenter;
 use App\Services\Ai\AiRunStateManager;
 use App\Services\Ai\AiTokenUsageSummary;
@@ -41,10 +42,21 @@ class AiChatController extends Controller
 
     public function sendMessage(Request $request): JsonResponse
     {
+        return $this->enqueueMessage($request, mobile: false);
+    }
+
+    public function sendMobileMessage(Request $request): JsonResponse
+    {
+        return $this->enqueueMessage($request, mobile: true);
+    }
+
+    private function enqueueMessage(Request $request, bool $mobile): JsonResponse
+    {
         $validated = $request->validate([
             'message' => ['required', 'string', 'max:'.AiMessageLimits::MAX_CHARACTERS],
-            'request_id' => ['nullable', 'uuid'],
-            'science_client' => ['sometimes', 'boolean'],
+            'request_id' => [$mobile ? 'required' : 'nullable', 'uuid'],
+            'science_client' => $mobile ? ['prohibited'] : ['sometimes', 'boolean'],
+            'stream_reply' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
             'session_id' => [
                 'nullable',
@@ -59,8 +71,9 @@ class AiChatController extends Controller
                 $validated['message'],
                 $validated['session_id'] ?? null,
                 $validated['request_id'] ?? null,
-                (bool) ($validated['science_client'] ?? false),
-                ResponseMode::from($validated['response_mode'] ?? 'default')
+                ! $mobile && (bool) ($validated['science_client'] ?? false),
+                ResponseMode::from($validated['response_mode'] ?? 'default'),
+                streamReply: (bool) ($validated['stream_reply'] ?? false)
             );
 
             return response()->json($this->acceptedResponse($result), 202);
@@ -150,20 +163,7 @@ class AiChatController extends Controller
 
     public function runStatus(Request $request, int $run): JsonResponse
     {
-        $chatRun = AiChatRun::query()
-            ->whereKey($run)
-            ->whereHas('session', fn ($query) => $query->where('user_id', $request->user()->id))
-            ->firstOrFail();
-
-        if ($chatRun->status === 'running' && $chatRun->heartbeat_at === null) {
-            $this->runStateManager->failIfWorkerDidNotStart($chatRun);
-            $chatRun->refresh();
-        }
-
-        if ($chatRun->status === 'running' && $chatRun->lease_expires_at?->isPast()) {
-            $this->runStateManager->expire($chatRun);
-            $chatRun->refresh();
-        }
+        $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
 
         if ($chatRun->status === 'completed') {
             return response()->json($this->responseFactory->completed($chatRun));
@@ -193,10 +193,12 @@ class AiChatController extends Controller
 
         $steps = $chatRun->steps()->get();
         $stepLabels = ClientComputationPresenter::labels($steps);
+        $preview = $chatRun->stream_reply ? AiReplyPreview::read($chatRun) : null;
 
         return response()->json([
             'status' => 'running',
             'run_id' => $chatRun->id,
+            ...($preview !== null ? ['partial_reply' => $preview] : []),
             'phase' => $chatRun->heartbeat_at === null ? 'queued' : 'processing',
             'science_execution' => $this->scienceBroker->offer($chatRun),
             'steps' => $steps->map(fn ($step) => [
@@ -205,7 +207,61 @@ class AiChatController extends Controller
                 'label' => $stepLabels[$step->id],
                 'execution_mode' => $step->public_metadata['execution_mode'] ?? null,
             ])->values(),
+        ], 202, ['Cache-Control' => 'no-store, private']);
+    }
+
+    public function mobileRunStatus(Request $request, int $run): JsonResponse
+    {
+        $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
+
+        if ($chatRun->status === 'completed') {
+            $assistantMessage = $chatRun->assistantMessage;
+            if ($assistantMessage !== null) {
+                return response()->json(['status' => 'success', 'run_id' => $chatRun->id, 'reply' => $assistantMessage->content]);
+            }
+
+            report(new \LogicException('Run AI selesai tanpa pesan asisten.'));
+
+            return response()->json([
+                'status' => 'failed', 'run_id' => $chatRun->id,
+                'message' => $this->errorPresenter->message('run_failed'),
+            ]);
+        }
+
+        if ($chatRun->status === 'failed') {
+            return response()->json([
+                'status' => $chatRun->error_code === 'user_cancelled' ? 'cancelled' : 'failed',
+                'run_id' => $chatRun->id,
+                'message' => $this->errorPresenter->message($chatRun->error_code),
+            ]);
+        }
+
+        $preview = $chatRun->stream_reply ? AiReplyPreview::read($chatRun) : null;
+
+        return response()->json([
+            'status' => 'running', 'run_id' => $chatRun->id,
+            ...($preview !== null ? ['partial_reply' => $preview] : []),
         ], 202);
+    }
+
+    private function ownedRunWithCurrentStatus(Request $request, int $run): AiChatRun
+    {
+        $chatRun = AiChatRun::query()
+            ->whereKey($run)
+            ->whereHas('session', fn ($query) => $query->where('user_id', $request->user()->id))
+            ->firstOrFail();
+
+        if ($chatRun->status === 'running' && $chatRun->heartbeat_at === null) {
+            $this->runStateManager->failIfWorkerDidNotStart($chatRun);
+            $chatRun->refresh();
+        }
+
+        if ($chatRun->status === 'running' && $chatRun->lease_expires_at?->isPast()) {
+            $this->runStateManager->expire($chatRun);
+            $chatRun->refresh();
+        }
+
+        return $chatRun;
     }
 
     public function cancelRun(Request $request, int $run): JsonResponse

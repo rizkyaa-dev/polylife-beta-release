@@ -7,11 +7,13 @@ use App\Models\Catatan;
 use App\Models\User;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\AiAgentOrchestrator;
+use App\Services\Ai\AiConversationBranchService;
 use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\DTOs\LlmResponse;
 use App\Services\Ai\DTOs\LlmTokenUsage;
 use App\Services\Ai\DTOs\LlmToolCall;
+use App\Services\Ai\Eco\EcoContextPolicy;
 use App\Services\Ai\Eco\EcoToolSelector;
 use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Providers\DeepSeekLlmClient;
@@ -23,7 +25,7 @@ class AiEcoEfficiencyTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function runFixture(User $user, string $prompt, ResponseMode $mode, array $responses): array
+    private function runFixture(User $user, string $prompt, ResponseMode $mode, array $responses, bool $legacy = false): array
     {
         $client = new class($responses) extends DeepSeekLlmClient implements LlmClientInterface
         {
@@ -46,28 +48,40 @@ class AiEcoEfficiencyTest extends TestCase
             }
         };
         $this->app->instance(LlmClientInterface::class, $client);
-        $result = app(AiAgentOrchestrator::class)->handle($user, $prompt, responseMode: $mode);
+        $orchestrator = app(AiAgentOrchestrator::class);
+        if ($legacy) {
+            $turn = app(AiConversationBranchService::class)->beginTurn($user, $prompt);
+            $turn['run']->update(['context_policy' => null]);
+            $result = $orchestrator->processRun($turn['run']->id);
+        } else {
+            $result = $orchestrator->handle($user, $prompt, responseMode: $mode);
+        }
 
         return ['inputs' => $client->inputs, 'run' => $result['run'], 'reply' => $result['reply']];
     }
 
-    private function compare(string $scenario, string $prompt, array $defaultResponses, ?array $ecoResponses = null): array
+    private function compare(string $scenario, string $prompt, array $defaultResponses, ?array $ecoResponses = null, bool $legacyDefault = false): array
     {
         $this->travelTo(Carbon::parse('2026-10-11 10:00:00', 'Asia/Jakarta'));
         config(['ai_eco.enabled' => true, 'services.ai_queue_connection' => 'sync']);
         $user = User::factory()->create(['name' => 'Fixture User', 'account_status' => 'active', 'email_verified_at' => now()]);
         UserAiAssistant::create(['user_id' => $user->id, 'assistant_name' => 'Test', 'thinking_effort' => 'high']);
-        $default = $this->runFixture($user, $prompt, ResponseMode::Default, $defaultResponses);
+        $default = $this->runFixture($user, $prompt, ResponseMode::Default, $defaultResponses, legacy: $legacyDefault);
         $eco = $this->runFixture($user, $prompt, ResponseMode::Eco, $ecoResponses ?? $defaultResponses);
         $size = fn ($inputs) => array_sum(array_map(fn ($input) => mb_strlen(json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), $inputs));
-        $metrics = ['scenario' => $scenario, 'default_characters' => $size($default['inputs']), 'eco_characters' => $size($eco['inputs']),
+        $metrics = ['scenario' => $scenario, 'baseline' => $legacyDefault ? 'legacy_default' : 'promoted_default',
+            'default_characters' => $size($default['inputs']), 'eco_characters' => $size($eco['inputs']),
             'default_calls' => count($default['inputs']), 'eco_calls' => count($eco['inputs'])];
         if ($path = getenv('AI_ECO_BENCHMARK_FILE')) {
             file_put_contents($path, json_encode($metrics, JSON_THROW_ON_ERROR).PHP_EOL, FILE_APPEND | LOCK_EX);
         }
         $this->assertSame($default['reply'], $eco['reply']);
         $this->assertSame($default['inputs'][0]['effort'], $eco['inputs'][0]['effort']);
-        $this->assertLessThan($metrics['default_characters'] * 0.75, $metrics['eco_characters'], json_encode($metrics));
+        if (! $legacyDefault) {
+            $this->assertCount($metrics['default_calls'], $eco['inputs']);
+            $this->assertSame(array_column($default['inputs'], 'tools'), array_column($eco['inputs'], 'tools'));
+        }
+        $this->assertLessThan($metrics['default_characters'] * ($legacyDefault ? 0.75 : 1), $metrics['eco_characters'], json_encode($metrics));
 
         return [$default, $eco];
     }
@@ -84,7 +98,7 @@ class AiEcoEfficiencyTest extends TestCase
         $this->assertSame(20, $eco['run']->completion_tokens);
         $this->assertSame(2, $eco['run']->model_calls);
         $this->assertStringNotContainsString('[SCIENCE EVIDENCE ECO]', $eco['inputs'][1]['system']);
-        $this->assertSame(2, $eco['run']->steps->first()->public_metadata['context']['instruction_profile']);
+        $this->assertSame(EcoContextPolicy::COMPACT_INSTRUCTIONS, $eco['run']->steps->first()->public_metadata['context']['instruction_profile']);
         $this->assertFalse($eco['run']->steps->first()->public_metadata['context']['science_evidence_loaded']);
     }
 
@@ -95,7 +109,7 @@ class AiEcoEfficiencyTest extends TestCase
         [, $eco] = $this->compare('discovery_three_vs_two_calls', 'Temukan informasi arsitektur.', [$read, $answer], [
             new LlmResponse(null, [new LlmToolCall('discover', EcoToolSelector::DISCOVER, ['domains' => ['notes']])], reasoningContent: 'Expose only the required tools.'),
             $read, $answer,
-        ]);
+        ], legacyDefault: true);
         $this->assertContains('search_catatan', array_column($eco['inputs'][1]['tools'], 'name'));
         $this->assertCount(3, $eco['inputs']);
     }

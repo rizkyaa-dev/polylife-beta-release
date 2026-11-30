@@ -150,12 +150,46 @@ function initWorkspace(root) {
         }
         if (metadata.id) setMessageIdentity(message, metadata.id);
         if (metadata.branchId) message.dataset.branchId = metadata.branchId;
+        if (metadata.preview) message.dataset.aiReplyPreview = '';
         if (role === 'assistant' && metadata.run) appendProcess(message, metadata.run);
         proposals.forEach(proposal => message.querySelector('[data-message-proposals]').append(createProposal(root, proposal)));
         list.append(message);
-        if (role === 'assistant') void renderMessageMath(message).then(scroller.refresh);
+        if (role === 'assistant' && !metadata.preview) void renderMessageMath(message).then(scroller.refresh);
         scroller.refresh();
         return message;
+    };
+
+    let replyPreview = null;
+    const clearReplyPreview = () => {
+        replyPreview?.remove();
+        replyPreview = null;
+    };
+    const onComposerRunStatus = data => {
+        onRunStatus(data);
+        if (data.status !== 'running' || data.run_id !== pendingTurns.activeRunId) {
+            clearReplyPreview();
+            return;
+        }
+
+        if (typeof data.partial_reply !== 'string' || !data.partial_reply) {
+            if (replyPreview) {
+                clearReplyPreview();
+                showThinking();
+            }
+            return;
+        }
+
+        if (!replyPreview) {
+            removeThinking();
+            replyPreview = appendMessage('assistant', data.partial_reply, [], null, { preview: true });
+            return;
+        }
+
+        const text = replyPreview.querySelector('[data-message-text]');
+        if (text.textContent !== data.partial_reply) {
+            text.textContent = data.partial_reply;
+            scroller.refresh();
+        }
     };
 
     form.addEventListener('submit', async event => {
@@ -189,7 +223,7 @@ function initWorkspace(root) {
         scrollToLatest();
         try {
             const data = await retryRequest.reconcile(payload => postJson(root.dataset.chatUrl,
-                { ...payload, science_client: typeof Worker === 'function' && Boolean(globalThis.crypto?.randomUUID) }));
+                { ...payload, stream_reply: true, science_client: typeof Worker === 'function' && Boolean(globalThis.crypto?.randomUUID) }));
             sessionId = data.session_id;
             root.dataset.sessionId = sessionId;
             history.update(sessionId, prompt.slice(0, 60));
@@ -201,7 +235,7 @@ function initWorkspace(root) {
                 userMessage.dataset.branchId = data.user_message.branch_id;
             }
             resize();
-            const completed = await waitForRun(root, data.run_id, onRunStatus);
+            const completed = await waitForRun(root, data.run_id, onComposerRunStatus);
             removeThinking();
             appendMessage('assistant', completed.reply, completed.proposals ?? [], completed.reply_html ?? null, {
                 id: completed.assistant_message?.id,
@@ -214,6 +248,7 @@ function initWorkspace(root) {
             window.history.replaceState(null, '', url);
             pendingTurns.delete(form);
         } catch (exception) {
+            clearReplyPreview();
             removeThinking();
             if (isDefinitiveFailure(exception, Boolean(retryRequest?.accepted || retryRequest?.uncertain))) {
                 pendingTurns.delete(form);
@@ -301,7 +336,7 @@ function initWorkspace(root) {
         scrollToLatest();
 
         try {
-            const completed = await waitForRun(root, runId, onRunStatus);
+            const completed = await waitForRun(root, runId, onComposerRunStatus);
             removeThinking();
             appendMessage('assistant', completed.reply, completed.proposals ?? [], completed.reply_html ?? null, {
                 id: completed.assistant_message?.id,
@@ -310,6 +345,7 @@ function initWorkspace(root) {
             });
             pendingTurns.delete(form);
         } catch (exception) {
+            clearReplyPreview();
             removeThinking();
             if (isDefinitiveFailure(exception, true)) {
                 pendingTurns.delete(form);

@@ -8,6 +8,7 @@ use App\Models\AiChatRun;
 use App\Models\AiChatSession;
 use App\Models\User;
 use App\Services\Ai\AiAgentOrchestrator;
+use App\Services\Ai\AiConversationBranchService;
 use App\Services\Ai\AiRunDispatcher;
 use App\Services\Ai\AiRunStateManager;
 use App\Services\Ai\Contracts\LlmClientInterface;
@@ -474,7 +475,7 @@ class AiConversationBranchTest extends TestCase
         ]);
     }
 
-    public function test_context_assembler_keeps_history_older_than_ten_messages(): void
+    public function test_legacy_default_keeps_history_older_than_ten_messages(): void
     {
         $user = $this->activeUser();
         $session = AiChatSession::create(['user_id' => $user->id, 'title' => 'Riwayat']);
@@ -498,7 +499,9 @@ class AiConversationBranchTest extends TestCase
         };
         $this->app->instance(LlmClientInterface::class, $client);
 
-        app(AiAgentOrchestrator::class)->handle($user, 'Pesan ke-13', $session->id);
+        $turn = app(AiConversationBranchService::class)->beginTurn($user, 'Pesan ke-13', $session->id);
+        $turn['run']->update(['context_policy' => null]);
+        app(AiAgentOrchestrator::class)->processRun($turn['run']->id);
 
         $this->assertSame('Pesan lama 0', $client->messages[0]->content);
         $this->assertCount(13, $client->messages);

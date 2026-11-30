@@ -28,7 +28,7 @@ class AiClientComputationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function scenario(bool $enabled = true, string $kernelStatus = 'unsupported', string $clientStatus = 'ready', bool $localOnly = false, bool $browser = true, ResponseMode $responseMode = ResponseMode::Default): array
+    private function scenario(bool $enabled = true, string $kernelStatus = 'unsupported', string $clientStatus = 'ready', bool $localOnly = false, bool $browser = true, ResponseMode $responseMode = ResponseMode::Default, string $prompt = 'Compute reactor volume with D=0.08 m, L=6 m.'): array
     {
         Queue::fake();
         config(['services.ai_science_browser_enabled' => true, 'services.ai_science_dynamic_enabled' => $enabled,
@@ -40,11 +40,13 @@ class AiClientComputationTest extends TestCase
         {
             public array $requests = [];
 
+            public array $resumeResponses = [];
+
             public function __construct(private bool $enabled, private string $kernelStatus, private string $clientStatus, private bool $localOnly) {}
 
             public function chat(array $messages, array $tools = [], ?string $systemInstruction = null, ?LlmRequestOptions $options = null): LlmResponse
             {
-                $this->requests[] = compact('messages', 'systemInstruction');
+                $this->requests[] = compact('messages', 'tools', 'systemInstruction');
                 $call = count($this->requests);
                 $respond = fn ($content, $calls = []) => new LlmResponse($content, $calls, usage: new LlmTokenUsage(100, 10, 110));
                 if ($call === 1) {
@@ -60,12 +62,12 @@ class AiClientComputationTest extends TestCase
                             'inputs' => ['D' => .08, 'L' => 6], 'checks' => ['positive volume']]] : ['question' => 'Please supply transport data.'])]));
                 }
 
-                return $respond('Result is client-reported and not independently verified.');
+                return array_shift($this->resumeResponses) ?? $respond('Result is client-reported and not independently verified.');
             }
         };
         $this->app->instance(LlmClientInterface::class, $client);
         $orchestrator = app(AiAgentOrchestrator::class);
-        $turn = $orchestrator->enqueue($user, 'Compute reactor volume with D=0.08 m, L=6 m.', requestId: (string) Str::uuid(), scienceClient: $browser, responseMode: $responseMode);
+        $turn = $orchestrator->enqueue($user, $prompt, requestId: (string) Str::uuid(), scienceClient: $browser, responseMode: $responseMode);
         $processed = $orchestrator->processRun($turn['run']->id);
 
         return compact('user', 'client', 'orchestrator', 'turn', 'processed');
@@ -268,16 +270,65 @@ class AiClientComputationTest extends TestCase
 
     }
 
-    public function test_partial_science_can_continue_without_forcing_a_count_or_renewing_deadline(): void
+    public static function scienceModes(): array
+    {
+        return ['Default' => [ResponseMode::Default], 'Eco' => [ResponseMode::Eco]];
+    }
+
+    #[DataProvider('scienceModes')]
+    public function test_completed_science_answers_from_the_receipt_even_if_the_model_attempts_python(ResponseMode $mode): void
+    {
+        $s = $this->scenario(localOnly: true, responseMode: $mode, prompt: 'Tulis dan jalankan skrip untuk menghitung volume tabung D=0.08 m, L=6 m. Tampilkan volumenya.');
+        $ticket = AiScienceExecution::firstOrFail();
+        $broker = app(ScienceExecutionBroker::class);
+        $claim = $broker->claim($ticket, (string) Str::uuid());
+        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'],
+            'result' => ['values' => ['V' => .030159], 'checks' => [['name' => 'positive volume', 'passed' => true]]]]);
+        $broker->execute($ticket->id);
+
+        $answer = 'Volume yang dilaporkan browser adalah 0,030159 m³.';
+        $s['client']->resumeResponses = [
+            new LlmResponse(null, [new LlmToolCall('unexpected-code', 'delegate_code_generation', [
+                'language' => 'python', 'runtime' => 'cli', 'files' => ['volume.py'],
+                'requirements' => ['Print the volume'], 'acceptance_criteria' => ['Runs from the CLI'],
+            ])]),
+            new LlmResponse("```python\nprint(0.030159)\n```"),
+            new LlmResponse($answer),
+        ];
+        $result = $s['orchestrator']->processRun($s['turn']['run']->id);
+        $this->assertSame($answer, $result['reply']);
+        $this->assertSame($answer, $result['assistant_message']->content);
+        $this->assertDatabaseCount('ai_science_executions', 1);
+        $this->assertDatabaseMissing('ai_chat_run_steps', ['tool_name' => 'delegate_code_generation', 'status' => 'completed']);
+        foreach (array_slice($s['client']->requests, 2) as $request) {
+            $this->assertNotContains('delegate_code_generation', array_column($request['tools'], 'name'));
+            $this->assertContains('delegate_science_problem', array_column($request['tools'], 'name'));
+            $evidence = collect($request['messages'])->first(fn ($m) => ($m->toolResult['tool_name'] ?? null) === 'delegate_science_problem');
+            $this->assertSame(.030159, $evidence->toolResult['result']['result']['values']['V']);
+        }
+    }
+
+    public static function partialScienceStages(): array
+    {
+        return [
+            'Default, two scripts' => [ResponseMode::Default, 2], 'Eco, two scripts' => [ResponseMode::Eco, 2],
+            'Default, three scripts' => [ResponseMode::Default, 3], 'Eco, three scripts' => [ResponseMode::Eco, 3],
+        ];
+    }
+
+    #[DataProvider('partialScienceStages')]
+    public function test_partial_science_can_continue_without_forcing_a_count_or_renewing_deadline(ResponseMode $mode, int $stageCount): void
     {
         // Small arithmetic isolates continuation; this does not assert that a real planner should split it.
         Queue::fake();
         config(['services.ai_science_kernel_enabled' => false, 'services.ai_science_browser_enabled' => true,
             'services.ai_science_dynamic_enabled' => true, 'services.ai_queue_connection' => 'database']);
         $user = User::factory()->create(['account_status' => 'active', 'role' => 'user', 'email_verified_at' => now()]);
-        $client = new class implements LlmClientInterface
+        $client = new class($stageCount) implements LlmClientInterface
         {
             public array $requests = [];
+
+            public function __construct(private int $stageCount) {}
 
             public function chat(array $messages, array $tools = [], ?string $systemInstruction = null, ?LlmRequestOptions $options = null): LlmResponse
             {
@@ -292,9 +343,18 @@ class AiClientComputationTest extends TestCase
                     3 => new LlmResponse(null, [new LlmToolCall('second', 'delegate_science_problem', ['problem' => 'Only square the previously computed mean.',
                         'context' => 'Prior mean=3, dimensionless; bounds check passed; client-reported only, not independently verified.', 'output_names' => []])]),
                     4 => new LlmResponse(json_encode(['status' => 'ready', 'task_label' => 'Menghitung kuadrat rerata', 'model' => 'Square the supplied prior mean; do not recompute its source stage.',
+                        ...($this->stageCount === 3 ? ['coverage' => 'partial', 'partial_scope' => [
+                            'completed_tasks' => ['Square the mean'], 'deferred_tasks' => ['Add one'], 'outputs' => ['squared_mean'], 'reason' => 'The last stage uses the reported square.',
+                        ]] : []),
                         'assumptions' => [], 'units' => ['dimensionless'], 'program' => ['source' => 'function compute(i){const x=i.mean*i.mean;return {values:{squared_mean:x},checks:[{name:"nonnegative",passed:x>=0}]}}',
                             'inputs' => ['mean' => 3], 'checks' => ['nonnegative']]])),
-                    5 => new LlmResponse('Rerata 3 dan kuadratnya 9; hasil klien belum terverifikasi independen.'),
+                    5 => $this->stageCount === 2 ? new LlmResponse('Rerata 3 dan kuadratnya 9; hasil klien belum terverifikasi independen.')
+                        : new LlmResponse(null, [new LlmToolCall('third', 'delegate_science_problem', ['problem' => 'Add one to the reported square.',
+                            'context' => 'Prior squared_mean=9, dimensionless, client-reported only.', 'output_names' => []])]),
+                    6 => new LlmResponse(json_encode(['status' => 'ready', 'task_label' => 'Menambahkan satu', 'model' => 'Add one to the reported square.',
+                        'assumptions' => [], 'units' => ['dimensionless'], 'program' => ['source' => 'function compute(i){const y=i.square+1;return {values:{total:y},checks:[{name:"inverse",passed:y-1===i.square}]}}',
+                            'inputs' => ['square' => 9], 'checks' => ['inverse']]])),
+                    7 => new LlmResponse('Rerata 3, kuadrat 9, ditambah satu menjadi 10 menurut hasil klien.'),
                     default => throw new \LogicException('Unexpected planning round.'),
                 };
             }
@@ -302,11 +362,16 @@ class AiClientComputationTest extends TestCase
         $this->app->instance(LlmClientInterface::class, $client);
         $orchestrator = app(AiAgentOrchestrator::class);
         $original = 'Hitung rerata data 2 dan 4, lalu kuadratkan reratanya.';
-        $turn = $orchestrator->enqueue($user, $original, requestId: (string) Str::uuid(), scienceClient: true, responseMode: ResponseMode::Eco);
+        $stages = ['mean' => 3, 'squared_mean' => 9];
+        if ($stageCount === 3) {
+            $original .= ' Tambahkan satu ke hasil kuadrat itu.';
+            $stages['total'] = 10;
+        }
+        $turn = $orchestrator->enqueue($user, $original, requestId: (string) Str::uuid(), scienceClient: true, responseMode: $mode);
         $orchestrator->processRun($turn['run']->id);
         $broker = app(ScienceExecutionBroker::class);
         $deadline = null;
-        foreach ([['mean', 3], ['squared_mean', 9]] as [$key,$value]) {
+        foreach ($stages as $key => $value) {
             $ticket = AiScienceExecution::where('run_id', $turn['run']->id)->latest('id')->firstOrFail();
             if ($deadline !== null) {
                 $this->assertEqualsWithDelta(0, $deadline->diffInSeconds($ticket->deadline_at, false), 1);
@@ -318,10 +383,15 @@ class AiClientComputationTest extends TestCase
             $broker->execute($ticket->id);
             $orchestrator->processRun($turn['run']->id);
         }
-        $this->assertCount(5, $client->requests);
+        $this->assertCount(2 * $stageCount + 1, $client->requests);
         $this->assertSame('completed', $turn['run']->fresh()->status);
-        $this->assertDatabaseCount('ai_science_executions', 2);
-        foreach ([1, 3] as $index) {
+        $this->assertDatabaseCount('ai_science_executions', $stageCount);
+        foreach (range(2, 2 * $stageCount, 2) as $index) {
+            $tools = array_column($client->requests[$index]['tools'], 'name');
+            $this->assertContains('delegate_science_problem', $tools);
+            $this->assertNotContains('delegate_code_generation', $tools);
+        }
+        foreach (range(1, 2 * $stageCount - 1, 2) as $index) {
             $envelope = json_decode($client->requests[$index]['messages'][0]->content, true);
             $this->assertSame($original, $envelope['request']['original_problem']);
             $this->assertSame([], $client->requests[$index]['tools']);

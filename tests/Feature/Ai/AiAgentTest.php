@@ -931,11 +931,11 @@ class AiAgentTest extends TestCase
         $this->assertSame(1, $client->calls);
         $this->assertSame([], $result['proposals']);
         $this->assertStringContainsString('Fullmetal Alchemist', $result['reply']);
-        $this->assertStringContainsString('Jawab pertanyaan umum yang aman secara natural', $client->systemInstruction);
-        $this->assertStringContainsString('data pribadi pengguna yang tersimpan, wajib panggil read tool', $client->systemInstruction);
-        $this->assertStringContainsString('Jangan memilih tool hanya karena menemukan kata', $client->systemInstruction);
-        $this->assertStringContainsString('hasil tool terbaru lebih dipercaya daripada jawaban lama', $client->systemInstruction);
-        $this->assertStringContainsString('Setelah tool terakhir selesai, berikan jawaban substantif', $client->systemInstruction);
+        $this->assertStringContainsString('Jawab topik umum yang aman tanpa tool', $client->systemInstruction);
+        $this->assertStringContainsString('Klaim keadaan workspace/pribadi terbaru wajib didukung read tool', $client->systemInstruction);
+        $this->assertStringContainsString('makna pesan dan konteks menentukan intent, bukan keyword', $client->systemInstruction);
+        $this->assertStringContainsString('Koreksi pengguna terbaru dan hasil read baru mendahului arsip', $client->systemInstruction);
+        $this->assertStringContainsString('Setelah memperoleh bukti, jawab substansi permintaan', $client->systemInstruction);
         $this->assertDatabaseMissing('ai_action_proposals', ['user_id' => $user->id]);
     }
 

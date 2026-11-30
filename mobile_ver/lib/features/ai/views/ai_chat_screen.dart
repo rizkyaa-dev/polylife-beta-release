@@ -1,0 +1,346 @@
+import 'package:flutter/material.dart';
+import 'package:mobile_ver/core/theme/app_theme_tokens.dart';
+import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
+
+import 'package:mobile_ver/features/ai/widgets/ai_chat_widgets.dart';
+
+class AiChatScreen extends StatefulWidget {
+  const AiChatScreen({super.key, this.service});
+
+  final AiChatService? service;
+
+  @override
+  State<AiChatScreen> createState() => _AiChatScreenState();
+}
+
+class _AiChatScreenState extends State<AiChatScreen> {
+  late final _service = widget.service ?? AiChatService();
+  final _focus = FocusNode();
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final List<_ChatMessage> _messages = [];
+  List<Map<String, dynamic>> _sessions = [];
+  int? _sessionId;
+  bool _loading = true;
+  bool _sending = false;
+  String? _error;
+  String? _partialReply;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSessions();
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSessions() async {
+    try {
+      final sessions = await _service.sessions();
+      if (!mounted) return;
+      setState(() {
+        _sessions = sessions;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _messageFor(error);
+      });
+    }
+  }
+
+  Future<void> _openSession(Map<String, dynamic> session) async {
+    final id = (session['id'] as num?)?.toInt();
+    if (id == null || _sending || _loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await _service.messages(id);
+      final rows = (result['messages'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (row) => _ChatMessage(
+              role: row['role']?.toString() ?? 'assistant',
+              content: row['content']?.toString() ?? '',
+            ),
+          )
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _sessionId = id;
+        _messages
+          ..clear()
+          ..addAll(rows);
+        _loading = false;
+      });
+      _scrollToEnd();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _messageFor(error);
+      });
+    }
+  }
+
+  void _newConversation() {
+    setState(() {
+      _sessionId = null;
+      _messages.clear();
+      _error = null;
+    });
+  }
+
+  Future<void> _send() async {
+    final prompt = _input.text.trim();
+    if (prompt.isEmpty || _sending || _loading) return;
+    _input.clear();
+    setState(() {
+      _sending = true;
+      _error = null;
+      _partialReply = null;
+      _messages.add(_ChatMessage(role: 'user', content: prompt));
+    });
+    _scrollToEnd();
+    try {
+      final accepted = await _service.send(prompt, sessionId: _sessionId);
+      if (!mounted) return;
+      _sessionId = (accepted['session_id'] as num?)?.toInt();
+      final runId = (accepted['run_id'] as num?)?.toInt();
+      if (runId == null) {
+        throw Exception('AI tidak mengembalikan status proses.');
+      }
+      Map<String, dynamic> result = const {};
+      for (var attempt = 0; attempt < 360; attempt++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted) return;
+        result = await _service.run(runId);
+        if (!mounted) return;
+        if (result['status'] == 'success') break;
+        if (result['status'] == 'failed' || result['status'] == 'cancelled') {
+          throw Exception(
+            result['message']?.toString() ?? 'AI gagal menjawab.',
+          );
+        }
+        final partial = result['partial_reply'];
+        final preview = partial is String ? partial : null;
+        if (preview != _partialReply) {
+          final follow = _nearEnd;
+          setState(() => _partialReply = preview);
+          if (follow) _scrollToEnd();
+        }
+      }
+      if (result['status'] != 'success') {
+        throw Exception('Respons AI belum selesai. Coba buka percakapan lagi.');
+      }
+      if (!mounted) return;
+      final follow = _nearEnd;
+      setState(() {
+        _partialReply = null;
+        _messages.add(
+          _ChatMessage(
+            role: 'assistant',
+            content:
+                result['reply']?.toString() ?? 'AI tidak memberikan jawaban.',
+          ),
+        );
+      });
+      if (follow) _scrollToEnd();
+      await _loadSessions();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = _messageFor(error));
+    } finally {
+      if (mounted && _sending) {
+        setState(() {
+          _partialReply = null;
+          _sending = false;
+        });
+      }
+    }
+  }
+
+  String _messageFor(Object error) =>
+      error.toString().replaceFirst('Exception: ', '');
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  bool get _nearEnd => !_scroll.hasClients || _scroll.position.extentAfter < 96;
+
+  Future<void> _history() async {
+    _focus.unfocus();
+    final selected = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AiHistorySheet(sessions: _sessions, activeId: _sessionId),
+    );
+    if (mounted && selected != null) await _openSession(selected);
+  }
+
+  void _useSuggestion(String text) {
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _focus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _loading || _sending;
+    final waiting =
+        _sending && _messages.isNotEmpty && _messages.last.role == 'user';
+    return Scaffold(
+      backgroundColor: context.appBackground,
+      appBar: AppBar(
+        centerTitle: false,
+        titleSpacing: 0,
+        backgroundColor: context.appSurface,
+        surfaceTintColor: Colors.transparent,
+        toolbarHeight: 64,
+        title: Row(
+          children: [
+            const PolyBotMark(size: 34),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                'PolyBot',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: context.appText,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Riwayat percakapan',
+            icon: const Icon(Icons.history_rounded),
+            onPressed: busy ? null : _history,
+          ),
+          IconButton(
+            tooltip: 'Percakapan baru',
+            icon: const Icon(Icons.edit_square),
+            onPressed: busy ? null : _newConversation,
+          ),
+          const SizedBox(width: 4),
+        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, thickness: 1, color: context.appBorder),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        semanticsLabel: 'Memuat percakapan',
+                      ),
+                    )
+                  : _messages.isEmpty
+                  ? AiChatWelcome(onSelect: _useSuggestion)
+                  : Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: ListView.builder(
+                          controller: _scroll,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(18, 20, 18, 12),
+                          itemCount: _messages.length + (waiting ? 1 : 0),
+                          itemBuilder: (_, index) {
+                            if (index == _messages.length) {
+                              return AiChatReply(text: _partialReply);
+                            }
+                            final message = _messages[index];
+                            return message.role == 'user'
+                                ? AiUserMessage(text: message.content)
+                                : AiChatReply(text: message.content);
+                          },
+                        ),
+                      ),
+                    ),
+            ),
+            if (_error != null)
+              Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .14,
+                  maxWidth: 720,
+                ),
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: context.appDangerSoft,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.error_outline,
+                      color: context.appDanger,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: Text(
+                          _error!,
+                          style: TextStyle(color: context.appText),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            AiChatComposer(
+              controller: _input,
+              focus: _focus,
+              enabled: !busy,
+              onSend: _send,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatMessage {
+  final String role;
+  final String content;
+  const _ChatMessage({required this.role, required this.content});
+}

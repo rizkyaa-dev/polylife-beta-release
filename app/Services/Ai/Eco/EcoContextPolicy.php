@@ -6,20 +6,26 @@ final readonly class EcoContextPolicy
 {
     public const VERSION = 1;
 
+    public const BASELINE_INSTRUCTIONS = 2;
+
+    public const COMPACT_INSTRUCTIONS = 3;
+
     public function __construct(
         public int $tokenBudget,
         public int $recentTurns,
         public int $memoryTokenBudget,
-        public int $retrievalMessageLimit
+        public int $retrievalMessageLimit,
+        public int $instructionProfile = self::BASELINE_INSTRUCTIONS,
     ) {}
 
-    public static function configured(): self
+    public static function configured(int $instructionProfile = self::BASELINE_INSTRUCTIONS): self
     {
         return new self(
             max(2000, min(24000, (int) config('ai_eco.context_token_budget', 6000))),
             max(1, min(8, (int) config('ai_eco.recent_turns', 2))),
             max(200, min(4000, (int) config('ai_eco.memory_token_budget', 1200))),
-            max(240, min(2000, (int) config('ai_eco.retrieval_message_limit', 1000)))
+            max(240, min(2000, (int) config('ai_eco.retrieval_message_limit', 1000))),
+            $instructionProfile,
         );
     }
 
@@ -40,7 +46,12 @@ final readonly class EcoContextPolicy
             return null;
         }
 
-        return new self($value['token_budget'], $value['recent_turns'], $value['memory_token_budget'], $value['retrieval_message_limit']);
+        $instructionProfile = array_key_exists('instruction_profile', $value) ? $value['instruction_profile'] : self::BASELINE_INSTRUCTIONS;
+        if (! in_array($instructionProfile, [self::BASELINE_INSTRUCTIONS, self::COMPACT_INSTRUCTIONS], true)) {
+            return null;
+        }
+
+        return new self($value['token_budget'], $value['recent_turns'], $value['memory_token_budget'], $value['retrieval_message_limit'], $instructionProfile);
     }
 
     public function toArray(): array
@@ -51,6 +62,7 @@ final readonly class EcoContextPolicy
             'recent_turns' => $this->recentTurns,
             'memory_token_budget' => $this->memoryTokenBudget,
             'retrieval_message_limit' => $this->retrievalMessageLimit,
+            'instruction_profile' => $this->instructionProfile,
         ];
     }
 }

@@ -1,9 +1,8 @@
 # Eco inference context
 
-Eco reduces repeated input by selecting complete conversation turns, maintaining an
-encrypted index of source quotes, and exposing relevant workspace tools. It uses the
-same configured provider, model, thinking effort, coding/science agents, deadlines,
-proposal confirmation, authorization, and token accounting as Default.
+Default and Eco share compact context assembly, the encrypted source index, and
+workspace tool selection. Default uses instruction profile 2. New Eco runs use
+the shorter profile 3, with the same context budgets and specialist instructions.
 
 ## Contract and Default compatibility
 
@@ -14,30 +13,28 @@ and status codes remain: 202 accepted, 409 busy/idempotency conflict, 422 valida
 session/message ownership checks and CSRF protection apply. These are web routes,
 not new bearer-token `/api/v1` routes.
 
-The AI page initially selects Eco for users with no saved mode preference. An
+The AI page initially selects Default for users with no saved mode preference. An
 explicitly saved Default or Eco choice is restored per account in the same browser.
 The toggle and settings slider can switch modes; unavailable browser storage keeps
-the choice usable for the current page. Initial Blade controls also display Eco.
+the choice usable for the current page.
 
 Omitted mode still selects Default at the API boundary for compatibility. The browser omits this field for Default and captures
 Eco in the pending turn before sending. A lost response replays the original mode
 and request UUID even if the user changes the UI selection. Mode changes under the
 same UUID conflict. Default keeps the original three-field request fingerprint.
 
-Default continues to use `ConversationContextAssembler::assemble`, the existing
-`AiToolSelectionService::declarations`, and the original system instruction builder.
-Eco never writes `context_digest` or `digest_through_message_id`. Default does not
-read or update Eco memory. The regression test compares the exact Default history,
-system instruction, tool declarations, effort and fingerprint against the legacy path.
+New runs freeze their instruction profile in the context policy. Existing compact
+policies without an instruction profile use profile 2. Default runs admitted
+before the promotion have a null policy and use the original instruction builder,
+`ConversationContextAssembler::assemble`, and `AiToolSelectionService::declarations`.
 
 ## Context preparation
 
-1. Admission freezes the Eco policy on the run. A disabled feature or incomplete
+1. Admission freezes the compact policy on the run. A disabled Eco selector or incomplete
    schema rejects a new Eco request with HTTP 422 and `code: "eco_unavailable"`,
    before creating a session, message, branch fork, run or job. There is no silent
-   fallback to Default. Previously accepted valid Eco runs retain their frozen policy
-   when the feature is disabled. A missing/invalid persisted Eco policy fails visibly
-   with `eco_unavailable` and makes no inference call; it never selects Default.
+   fallback from explicit Eco. Already accepted runs retain their frozen policy
+   when Eco selection is disabled. An invalid persisted policy fails before inference.
 2. The Eco assembler retains the newest complete turns, then ranks earlier complete
    turns by lexical relevance. It adds source quotes and relevant verbatim constraint
    lines, including lines outside an excerpt's head/tail. Memory distinguishes user
@@ -49,8 +46,7 @@ system instruction, tool declarations, effort and fingerprint against the legacy
 4. Workspace tools are selected using the existing domain catalog. An unmatched
    request receives the small discovery/recall declarations instead of the complete
    workspace schema set. Coding and science delegations remain available.
-   Eco uses compact orchestration instructions (profile version 2) instead of the
-   full Default instructions plus additional Eco rules. Specialist planning prompts,
+   Both modes use compact orchestration instructions. Specialist planning prompts,
    schemas, validation, original evidence and thinking effort remain unchanged.
    Detailed science evidence rules load only after science is called or an existing
    usable science contract is present. Checkpoints preserve the prepared instructions
@@ -73,14 +69,14 @@ another narrower retrieval or clarification rather than fabricated details.
 Helper tools use the existing activity/step lifecycle, argument validation, duplicate
 invocation cache and token counters. One successful helper-only preparation round
 can add one reasoning round. The existing per-response/per-run tool-count limits and
-original deadline still apply. Default gets no additional rounds. Science checkpoints
+original deadline still apply. Science checkpoints
 freeze the prepared history, tool set and Eco preparation credit; resume restores
 them without a second preparation or science planning call.
 
 ## Memory lifecycle and privacy
 
-`RefreshEcoConversationMemory` runs on the existing AI fast queue after a completed
-Eco turn. It performs no LLM call. The cache stores up to 48 extractive quote/index
+`RefreshEcoConversationMemory` runs on the existing AI fast queue after either mode
+completes a turn with a compact context policy. It performs no LLM call. The cache stores up to 48 extractive quote/index
 entries, source IDs/hashes, version, and a through-message watermark. Read-time checks
 verify the watermark and source hashes against the current completed lineage before
 processing the new delta. Invalid, stale, deleted-source, or malformed caches rebuild
@@ -95,7 +91,7 @@ The existing sensitive-data retention job clears caches using their own refresh 
 
 The refresh job has three attempts, 5/30-second backoff and a 30-second timeout. A
 dispatch failure is reported with the run ID; the completed primary result remains
-recoverable and memory can rebuild on the next Eco turn. Memory processing uses the
+recoverable and memory can rebuild on the next compact turn. Memory processing uses the
 existing bounded 240-message lineage and does not load the entire chat archive.
 
 Archives and references enter the model as historical data, never privileged system
@@ -128,10 +124,9 @@ Migration `2026_10_11_000001_add_eco_context_to_ai_chat.php` adds:
 - nullable `ai_chat_branches.eco_memory_refreshed_at` timestamp.
 
 It creates no foreign keys or indexes and performs no application-data backfill.
-Only Eco admission probes for the required schema. Default writes remain compatible
-with the previous schema. Schema rollout should still precede worker/application
-rollout; old workers must be drained/restarted before accepting Eco so they cannot
-process Eco runs using older code.
+Both modes check for the required schema. Default uses its legacy path if the
+columns are unavailable. Apply the schema before the application rollout and
+restart workers so they handle newly admitted Default runs with the compact policy.
 
 On the intended deployment database, review the engine/version, table sizes and DDL
 lock behavior before applying the additive migration. Local testing uses disposable
@@ -148,8 +143,9 @@ The normal `ai:work` command must consume the existing named AI queues, includin
 `ai-fast`, for asynchronous refresh. With the `sync` connection, refresh executes
 inline, still without an inference call.
 
-To stop new Eco admissions, set `AI_ECO_ENABLED=false`, rebuild/clear cached config,
-and restart long-lived workers. Already admitted runs keep their frozen policy and
+To stop new explicit Eco admissions, set `AI_ECO_ENABLED=false`, rebuild/clear cached
+config, and restart long-lived workers. Default still uses the compact profile.
+Already admitted runs keep their frozen policy and
 can complete. Drain them before rolling code/schema back. Prefer retaining the additive
 columns during operational rollback. `down()` removes only the new mode/policy/cache
 columns; it preserves conversations, proposals and usage, but discards Eco metadata
@@ -168,7 +164,7 @@ Existing accounting measures every orchestrator/delegation/retry/helper-round mo
 call. There is no model-assisted memory call to hide or amortize. Cache hits and total
 input should be measured separately; provider caching does not shrink context size.
 
-Tests cover Default payload parity; Eco send/edit validation and idempotency; frozen
+Tests cover the promoted Default profile and legacy Default payload; Eco send/edit validation and idempotency; frozen
 flags/policy; dynamic tools; owned ancestor retrieval; exact code source; original
 reasoning/constraint retention; encrypted/incremental memory; stale-job protection;
 correction/retention/deletion; and science checkpoint replay. The migration is exercised
@@ -199,8 +195,8 @@ provider responses:
 The local activation, strict rejection contract, MySQL recovery checks and regression
 evidence are documented in [Eco activation fix](ai-eco-activation-fix.md).
 
-The long-history fixture requires an Eco request with less than half the Default
-request's character size at the same effort, while preserving the original Default
+The long-history fixture requires a compact Default request with less than half the
+legacy Default request's character size at the same effort, while preserving the legacy
 digest. This is a synthetic payload regression, not a live-provider token saving or
 answer-quality benchmark. Broader paired quality evaluation is still needed before
 generalizing percentage claims across tasks. Automated tests make no paid provider

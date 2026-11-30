@@ -32,7 +32,8 @@ export async function observeAiRun(url, {
         if (data?.status === 'cancelled') throw terminalRunError(data.message || 'Proses AI dihentikan.', true);
         if (data?.status === 'running') onProgress(data);
         const elapsed = now() - startedAt;
-        const delay = hidden() ? 15_000 : elapsed < 5_000 ? 1_000 : elapsed < 20_000 ? 2_000 : elapsed < 60_000 ? 4_000 : 8_000;
+        const receivingReply = data?.status === 'running' && Boolean(data.partial_reply);
+        const delay = hidden() ? 15_000 : receivingReply || elapsed < 5_000 ? 1_000 : elapsed < 20_000 ? 2_000 : elapsed < 60_000 ? 4_000 : 8_000;
         await sleep(Math.min(delay + Math.floor(delay * (random() * 0.2 - 0.1)), Math.max(0, timeoutMs - elapsed)));
     }
     throw new Error('Pemantauan terhenti setelah beberapa menit. Coba lagi untuk memeriksa proses yang sama.');

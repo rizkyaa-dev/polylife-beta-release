@@ -83,4 +83,12 @@ class ScienceDelegationContractTest extends TestCase
         (new AiScienceDelegation)->request(['problem' => 'Calculate the result.', 'context' => 'User asked for invented_name.',
             'output_names' => ['invented_name']], 'Calculate the result.');
     }
+
+    public function test_a_separate_software_request_must_come_from_the_current_user_message(): void
+    {
+        $this->expectException(ValidationException::class);
+        (new AiScienceDelegation)->request([
+            'problem' => 'Compute the volume.', 'context' => 'Build a Python CLI', 'software_request' => 'Build a Python CLI',
+        ], 'Tulis dan jalankan skrip untuk menghitung volume.', ['Build a Python CLI']);
+    }
 }
