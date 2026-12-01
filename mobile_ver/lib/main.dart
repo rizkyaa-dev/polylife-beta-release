@@ -15,14 +15,25 @@ import 'features/ai/views/ai_chat_screen.dart';
 import 'features/catatan/views/catatan_list_screen.dart';
 import 'features/pengumuman/views/pengumuman_list_screen.dart';
 import 'features/keuangan/views/keuangan_screen.dart';
+import 'features/keuangan/views/keuangan_statistics_screen.dart';
+import 'features/keuangan/views/keuangan_budget_screen.dart';
 import 'features/jadwal/views/jadwal_screen.dart';
 import 'features/profile/views/profile_screen.dart';
 import 'features/reminder/views/reminder_create_screen.dart';
 import 'features/reminder/views/reminder_screen.dart';
 import 'features/todo/views/todo_screen.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:sqflite/sqflite.dart' show databaseFactory;
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart'
+    show databaseFactoryFfiWeb;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  if (kIsWeb) {
+    databaseFactory = databaseFactoryFfiWeb;
+  }
+
   await initializeDateFormatting('id_ID', null);
   await ReminderNotificationService.instance.initialize();
 
@@ -103,17 +114,17 @@ class _MyAppState extends ConsumerState<MyApp> {
           path: '/forgot-password',
           builder: (context, state) => const ForgotPasswordScreen(),
         ),
-        GoRoute(
-          path: '/reminder',
-          builder: (context, state) => const ReminderScreen(),
-        ),
-        GoRoute(
-          path: '/reminder/new',
-          builder: (context, state) => const ReminderCreateScreen(),
-        ),
         ShellRoute(
           builder: (context, state, child) => MainLayout(child: child),
           routes: [
+            GoRoute(
+              path: '/reminder',
+              builder: (context, state) => const ReminderScreen(),
+            ),
+            GoRoute(
+              path: '/reminder/new',
+              builder: (context, state) => const ReminderCreateScreen(),
+            ),
             GoRoute(
               path: '/ai',
               builder: (context, state) => const AiChatScreen(),
@@ -121,6 +132,14 @@ class _MyAppState extends ConsumerState<MyApp> {
             GoRoute(
               path: '/keuangan',
               builder: (context, state) => const KeuanganScreen(),
+            ),
+            GoRoute(
+              path: '/keuangan/statistik',
+              builder: (context, state) => const KeuanganStatisticsScreen(),
+            ),
+            GoRoute(
+              path: '/keuangan/anggaran',
+              builder: (context, state) => const KeuanganBudgetScreen(),
             ),
             GoRoute(
               path: '/jadwal',
