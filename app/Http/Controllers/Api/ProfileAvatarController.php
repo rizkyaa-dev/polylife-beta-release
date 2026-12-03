@@ -16,6 +16,7 @@ class ProfileAvatarController extends Controller
         return response($avatar->image)
             ->header('Content-Type', $avatar->mime_type)
             ->header('Content-Length', (string) $avatar->size)
+            ->header('Vary', 'Authorization')
             ->header('Cache-Control', 'private, max-age=3600');
     }
 }

@@ -70,7 +70,8 @@ test('mobile user can upload and fetch profile avatar without loading image in a
 
     $this->withToken($token)->get(route('api.v1.profile.avatar'))
         ->assertOk()
-        ->assertHeader('Content-Type', 'image/webp');
+        ->assertHeader('Content-Type', 'image/webp')
+        ->assertHeader('Vary', 'Authorization');
 
     $this->withToken($token)->getJson(route('api.v1.auth.me'))
         ->assertOk()

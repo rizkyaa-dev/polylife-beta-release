@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:mobile_ver/core/theme/app_theme_tokens.dart';
 import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
@@ -157,6 +159,12 @@ class _AiChatScreenState extends State<AiChatScreen> {
       });
       if (follow) _scrollToEnd();
       await _loadSessions();
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _error =
+            'Koneksi ke PolyBot terlalu lama. Buka Riwayat untuk memeriksa jawaban.';
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = _messageFor(error));
@@ -170,8 +178,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
     }
   }
 
-  String _messageFor(Object error) =>
-      error.toString().replaceFirst('Exception: ', '');
+  String _messageFor(Object error) => error is TimeoutException
+      ? 'Percakapan belum bisa dimuat. Coba lagi sebentar.'
+      : error.toString().replaceFirst('Exception: ', '');
 
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {

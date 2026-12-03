@@ -1,5 +1,6 @@
 import 'package:path/path.dart' as p;
 import 'package:mobile_ver/core/security/local_data_crypto.dart';
+import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -61,7 +62,7 @@ class AppDatabase {
       await txn.delete(
         'sync_metadata',
         where: 'key = ?',
-        whereArgs: ['sync_cursor'],
+        whereArgs: [syncCursorKey(userId)],
       );
     });
 
@@ -298,8 +299,8 @@ class AppDatabase {
       );
       await db.delete(
         'sync_metadata',
-        where: 'key = ?',
-        whereArgs: ['sync_cursor'],
+        where: 'key = ? OR key LIKE ?',
+        whereArgs: ['sync_cursor', 'sync_cursor:%'],
       );
     }
   }
