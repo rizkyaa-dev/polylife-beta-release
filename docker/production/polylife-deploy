@@ -1,0 +1,4 @@
+#!/bin/sh
+# sudo enters through this root-owned wrapper with a clean environment.
+exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+    /usr/bin/python3 -I /usr/local/libexec/polylife-deploy.py "$@"
