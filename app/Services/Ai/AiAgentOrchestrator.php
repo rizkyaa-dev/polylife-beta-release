@@ -743,7 +743,7 @@ class AiAgentOrchestrator
         if ($ecoPolicy !== null) {
             try {
                 RefreshEcoConversationMemory::dispatch($run->id)
-                    ->onConnection(config('services.ai_queue_connection') ?: config('queue.default'))
+                    ->onConnection($this->runDispatcher->connection())
                     ->onQueue(config('services.ai_fast_queue', 'ai-fast'));
             } catch (Throwable $exception) {
                 // Derived memory can be rebuilt from source on the next turn. The

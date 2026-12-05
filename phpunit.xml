@@ -19,6 +19,8 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <server name="AI_QUEUE_CONNECTION" value="sync"/>
+        <env name="AI_QUEUE_CONNECTION" value="sync" force="true"/>
         <env name="AI_SCIENCE_KERNEL_ENABLED" value="true" force="true"/>
         <env name="AI_SCIENCE_BROWSER_ENABLED" value="false" force="true"/>
         <env name="AI_SCIENCE_DYNAMIC_ENABLED" value="false" force="true"/>

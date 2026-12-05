@@ -3,11 +3,19 @@
 namespace Tests\Unit\Ai;
 
 use App\Jobs\ProcessAiChatRun;
+use App\Jobs\RefreshEcoConversationMemory;
+use App\Models\User;
+use App\Services\Ai\AiAgentOrchestrator;
 use App\Services\Ai\AiRunDispatcher;
+use App\Services\Ai\Contracts\LlmClientInterface;
+use App\Services\Ai\DTOs\LlmResponse;
+use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Enums\ThinkingEffort;
+use App\Services\Ai\Providers\MockLlmClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use InvalidArgumentException;
+use SimpleXMLElement;
 use Tests\TestCase;
 
 class AiRunDispatcherTest extends TestCase
@@ -74,5 +82,47 @@ class AiRunDispatcherTest extends TestCase
         } finally {
             app()->detectEnvironment(fn (): string => $previousEnvironment);
         }
+    }
+
+    public function test_testing_environment_pins_ai_queue_connection_to_sync(): void
+    {
+        $this->assertSame('sync', config('services.ai_queue_connection'));
+        $this->assertSame('sync', app(AiRunDispatcher::class)->connection());
+
+        $xml = new SimpleXMLElement((string) file_get_contents(base_path('phpunit.xml')));
+        $nodes = $xml->xpath('//php/env[@name="AI_QUEUE_CONNECTION"]');
+
+        $this->assertIsArray($nodes);
+        $this->assertNotEmpty($nodes);
+        $this->assertSame('sync', (string) ($nodes[0]['value'] ?? ''));
+        $this->assertSame('true', (string) ($nodes[0]['force'] ?? ''));
+
+        $serverNodes = $xml->xpath('//php/server[@name="AI_QUEUE_CONNECTION"]');
+        $this->assertIsArray($serverNodes);
+        $this->assertNotEmpty($serverNodes);
+        $this->assertSame('sync', (string) ($serverNodes[0]['value'] ?? ''));
+    }
+
+    public function test_eco_memory_refresh_dispatches_via_canonical_ai_queue_connection(): void
+    {
+        Queue::fake();
+        config(['ai_eco.enabled' => true, 'services.ai_queue_connection' => '  database  ']);
+
+        $user = User::factory()->create([
+            'account_status' => 'active',
+            'email_verified_at' => now(),
+        ]);
+
+        $client = new MockLlmClient;
+        $client->queueResponse(new LlmResponse('Ringkasan eco.'));
+        $this->app->instance(LlmClientInterface::class, $client);
+
+        app(AiAgentOrchestrator::class)->handle($user, 'Halo Eco', responseMode: ResponseMode::Eco);
+
+        Queue::assertPushedOn(
+            (string) config('services.ai_fast_queue', 'ai-fast'),
+            RefreshEcoConversationMemory::class,
+            fn (RefreshEcoConversationMemory $job): bool => $job->connection === 'database'
+        );
     }
 }
