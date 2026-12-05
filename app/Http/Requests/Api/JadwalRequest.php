@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Api;
 
 use App\Services\Jadwal\KuliahScheduleService;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Validator;
@@ -22,7 +23,7 @@ abstract class JadwalRequest extends FormRequest
             'start_at' => ['required', 'date', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31 23:59:59'],
             'end_at' => ['required', 'date', 'after:start_at', 'before_or_equal:2100-12-31 23:59:59'],
             'location' => ['nullable', 'string', 'max:180'],
-            'notes' => ['nullable', 'string'],
+            'notes' => WorkspacePayloadLimits::mysqlTextRules(),
             'completed' => ['nullable', 'boolean'],
         ];
     }

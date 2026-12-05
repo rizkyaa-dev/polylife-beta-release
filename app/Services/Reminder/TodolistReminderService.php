@@ -4,7 +4,8 @@ namespace App\Services\Reminder;
 
 use App\Models\Reminder;
 use App\Models\Todolist;
-use Carbon\Carbon;
+use App\Models\User;
+use App\Support\Time\WorkspaceClock;
 
 class TodolistReminderService
 {
@@ -13,7 +14,10 @@ class TodolistReminderService
         $existingReminder = $todolist->reminders()->first();
 
         if ($enabled) {
-            $reminderDateTime = Carbon::parse($date . ' ' . ($time ?: '00:00'));
+            $owner = User::query()->with('profile')->find($userId);
+            $reminderDateTime = app(WorkspaceClock::class)
+                ->parseInputToWallClock($date . ' ' . ($time ?: '00:00'), $owner)
+                ->format('Y-m-d H:i:s');
 
             if ($existingReminder) {
                 $existingReminder->update([

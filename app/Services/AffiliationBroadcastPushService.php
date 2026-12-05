@@ -142,6 +142,7 @@ class AffiliationBroadcastPushService
     {
         $query = User::query()
             ->where('account_status', 'active')
+            ->whereNull('banned_at')
             ->with('pushSubscriptions')
             ->whereHas('pushSubscriptions');
 
@@ -154,17 +155,26 @@ class AffiliationBroadcastPushService
                 return $query->whereRaw('1 = 0');
             }
 
+            $query->where('affiliation_status', 'verified');
+
             $query->where(function ($outerQuery) use ($targets): void {
                 foreach ($targets as $target) {
-                    $outerQuery->orWhere(function ($matchQuery) use ($target): void {
-                        $matchQuery->where(function ($targetQuery) use ($target): void {
-                            if (filled($target->affiliation_template_id)) {
-                                $targetQuery->where('affiliation_template_id', (int) $target->affiliation_template_id);
+                    $targetTemplateId = filled($target->affiliation_template_id) ? (int) $target->affiliation_template_id : null;
+                    $targetName = trim((string) ($target->affiliation_name ?? ''));
+
+                    $outerQuery->orWhere(function ($matchQuery) use ($target, $targetTemplateId, $targetName): void {
+                        $matchQuery->where(function ($targetQuery) use ($target, $targetTemplateId, $targetName): void {
+                            if ($targetTemplateId !== null) {
+                                $targetQuery->where('affiliation_template_id', $targetTemplateId);
                             }
 
-                            if (filled($target->affiliation_name)) {
-                                $targetQuery->orWhere(function ($legacyQuery) use ($target): void {
-                                    $legacyQuery->where('affiliation_name', $target->affiliation_name);
+                            if ($targetName !== '') {
+                                $legacyClosure = function ($legacyQuery) use ($target, $targetTemplateId, $targetName): void {
+                                    if ($targetTemplateId !== null) {
+                                        $legacyQuery->whereNull('affiliation_template_id');
+                                    }
+
+                                    $legacyQuery->where('affiliation_name', $targetName);
 
                                     if (filled($target->affiliation_type)) {
                                         $legacyQuery->where(function ($typeQuery) use ($target): void {
@@ -172,7 +182,13 @@ class AffiliationBroadcastPushService
                                                 ->orWhere('affiliation_type', $target->affiliation_type);
                                         });
                                     }
-                                });
+                                };
+
+                                if ($targetTemplateId !== null) {
+                                    $targetQuery->orWhere($legacyClosure);
+                                } else {
+                                    $targetQuery->where($legacyClosure);
+                                }
                             }
                         });
                     });

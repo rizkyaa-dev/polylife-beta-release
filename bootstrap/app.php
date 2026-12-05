@@ -45,6 +45,7 @@ return Application::configure(basePath: dirname(__DIR__))
             EnsureWebUserIsActive::class,
             SecurityHeaders::class,
         ]);
+        $middleware->authenticateSessions();
         $middleware->trustProxies(
             at: ProxyTrustSettings::trustedProxies(),
             headers: ProxyTrustSettings::trustedHeaders()

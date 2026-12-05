@@ -22,6 +22,50 @@ The existing per-user theme preference remains authoritative. See the
 [UI rework report](ai-ui-rework-2026-10-01.md) for component ownership and
 validation limits.
 
+## Local model providers
+
+Set `AI_PROVIDER` and `AI_LOCAL_MODEL` in the Laravel environment shared by the
+web app and its AI workers. Use the exact model ID returned by the server's
+`GET /v1/models` endpoint.
+
+```dotenv
+AI_PROVIDER=lmstudio
+AI_LOCAL_MODEL=your-served-model-id
+```
+
+With LM Studio, `AI_LOCAL_MODEL=auto` follows the only chat model currently
+loaded in LM Studio. Load the model you want before sending a message. If zero
+or multiple chat models are loaded, PolyLife asks you to choose one without
+sending a generation request. Use an explicit ID to select a model when keeping
+multiple models loaded. LM Studio can load that explicit model on demand if its
+Just in Time Model Loading setting is enabled.
+
+| `AI_PROVIDER` | Default API base URL |
+| --- | --- |
+| `lmstudio` | `http://127.0.0.1:1234/v1` |
+| `vllm` | `http://127.0.0.1:8000/v1` |
+| `ollama` | `http://127.0.0.1:11434/v1` |
+| `openai-compatible` | Set `AI_LOCAL_BASE_URL` to the server's OpenAI-compatible API base |
+
+Use `AI_LOCAL_BASE_URL` to override the address or port for any of these providers.
+The address is resolved from the Laravel worker. With Docker, use the inference
+service hostname on the same network, or the host address reachable from that
+container. Use the base URL ending in `/v1` for the servers above. PolyLife adds
+`/chat/completions` itself.
+
+Set `AI_LOCAL_API_KEY` only when the server requires a Bearer token. Set
+`AI_LOCAL_STREAMING=false` if a compatible endpoint only returns complete JSON
+responses. After changing configuration, rebuild Laravel's config cache if used
+and restart the AI workers. For local development, run `php artisan ai:work`.
+
+Choose a model and chat template that support tool calling for PolyBot's
+workspace and specialist features. vLLM needs automatic tool choice enabled
+with `--enable-auto-tool-choice` and a `--tool-call-parser` appropriate for the
+served model. See the official documentation for
+[LM Studio](https://lmstudio.ai/docs/developer/openai-compat/tools),
+[vLLM](https://docs.vllm.ai/en/latest/features/tool_calling/), and
+[Ollama](https://docs.ollama.com/api/openai-compatibility).
+
 ## Production configuration
 
 ```dotenv

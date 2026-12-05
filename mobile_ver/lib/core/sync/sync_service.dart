@@ -1,23 +1,48 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/network/api_client.dart';
 import 'package:mobile_ver/core/security/local_data_crypto.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
+import 'package:mobile_ver/core/sync/sync_uuid.dart';
 import 'package:sqflite/sqflite.dart';
+
+typedef SyncAuthRequiredCallback =
+    Future<void> Function(int userId, int statusCode, String message);
+
+enum _BatchOutcome {
+  progressed,
+  halted,
+}
 
 class SyncService {
   const SyncService({
     HttpApiClient client = const StaticApiClientAdapter(),
     Database? database,
+    SyncAuthRequiredCallback? onAuthRequired,
   }) : _client = client,
-       _databaseOverride = database;
+       _databaseOverride = database,
+       _onAuthRequiredOverride = onAuthRequired;
 
   final HttpApiClient _client;
   final Database? _databaseOverride;
+  final SyncAuthRequiredCallback? _onAuthRequiredOverride;
+
   static final Map<int, Future<void>> _pendingSyncs = {};
   static final Map<int, Future<void>> _refreshes = {};
+  static final Set<String> _inFlightOperationIds = <String>{};
+  static SyncAuthRequiredCallback? _globalAuthRequiredCallback;
+
   static const int _pushBatchSize = 25;
+  static const int _maxDrainPasses = 8;
+
+  static void setOnAuthRequired(SyncAuthRequiredCallback? callback) {
+    _globalAuthRequiredCallback = callback;
+  }
+
+  static bool isOperationInFlight(String operationId) =>
+      _inFlightOperationIds.contains(operationId);
 
   Future<Database> get _database async =>
       _databaseOverride ?? await AppDatabase.instance.database;
@@ -40,6 +65,85 @@ class SyncService {
 
   Future<void> pullChanges(int userId) =>
       _serialize(userId, () => _pullChanges(userId));
+
+  Future<void> recoverAuthRequiredOperations(int userId) async {
+    if (userId <= 0) return;
+    final db = await _database;
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      'sync_outbox',
+      {
+        'status': 'pending',
+        'locked_until': null,
+        'error_message': null,
+        'updated_at': now,
+      },
+      where: 'user_id = ? AND status = ?',
+      whereArgs: [userId, SyncStatus.authRequired.wireName],
+    );
+  }
+
+  Future<void> resolveConflictAcceptServer(
+    int userId,
+    String entityType,
+    String localUuid,
+  ) async {
+    if (userId <= 0 || localUuid.isEmpty) return;
+    final db = await _database;
+    final table = _tableForEntity(entityType);
+    await db.transaction((txn) async {
+      await txn.delete(
+        'sync_outbox',
+        where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+        whereArgs: [userId, entityType, localUuid],
+      );
+      if (table != null) {
+        await txn.update(
+          table,
+          {
+            'sync_status': SyncStatus.synced.wireName,
+            'dirty_at': null,
+          },
+          where: 'user_id = ? AND local_uuid = ?',
+          whereArgs: [userId, localUuid],
+        );
+      }
+    });
+    await _pullChanges(userId);
+  }
+
+  Future<void> resolveConflictKeepLocal(
+    int userId,
+    String entityType,
+    String localUuid,
+  ) async {
+    if (userId <= 0 || localUuid.isEmpty) return;
+    final db = await _database;
+    final table = _tableForEntity(entityType);
+    if (table == null) return;
+    final rows = await db.query(
+      table,
+      where: 'user_id = ? AND local_uuid = ?',
+      whereArgs: [userId, localUuid],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final latestVersion = _toInt(rows.first['server_version'], fallback: 1);
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      'sync_outbox',
+      {
+        'base_server_version': latestVersion > 0 ? latestVersion : null,
+        'status': 'pending',
+        'locked_until': null,
+        'error_message': null,
+        'updated_at': now,
+      },
+      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+      whereArgs: [userId, entityType, localUuid],
+    );
+    await _pushPending(userId);
+  }
 
   Future<void> _serialize(int userId, Future<void> Function() action) {
     if (userId <= 0) return Future<void>.value();
@@ -64,40 +168,119 @@ class SyncService {
 
   Future<void> _pushPending(int userId) async {
     final db = await _database;
-    final rows = await db.query(
-      'sync_outbox',
-      where: 'user_id = ? AND status IN (?, ?)',
-      whereArgs: [userId, 'pending', 'failed'],
-      orderBy: 'created_at ASC',
-    );
 
-    // Snapshot the queue so a failed operation cannot starve later batches.
-    for (var offset = 0; offset < rows.length; offset += _pushBatchSize) {
-      final end = offset + _pushBatchSize < rows.length
-          ? offset + _pushBatchSize
-          : rows.length;
-      if (!await _pushBatch(userId, rows.sublist(offset, end))) break;
+    for (var pass = 0; pass < _maxDrainPasses; pass++) {
+      final rows = await db.query(
+        'sync_outbox',
+        where: 'user_id = ? AND status IN (?, ?)',
+        whereArgs: [userId, 'pending', 'failed'],
+        orderBy: 'created_at ASC',
+      );
+
+      if (rows.isEmpty) {
+        return;
+      }
+
+      final pendingOpIds = rows
+          .map((row) => row['operation_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      final now = DateTime.now();
+      final eligible = <Map<String, Object?>>[];
+      final seenEntities = <String>{};
+
+      for (final row in rows) {
+        final opId = row['operation_id']?.toString() ?? '';
+        if (opId.isEmpty) continue;
+
+        final dependsOn = row['depends_on_operation_id']?.toString() ?? '';
+        if (dependsOn.isNotEmpty &&
+            (pendingOpIds.contains(dependsOn) ||
+                _inFlightOperationIds.contains(dependsOn))) {
+          continue;
+        }
+
+        final lockedUntilRaw = row['locked_until']?.toString() ?? '';
+        if (lockedUntilRaw.isNotEmpty) {
+          final lockedUntil = DateTime.tryParse(lockedUntilRaw);
+          if (lockedUntil != null && lockedUntil.isAfter(now)) {
+            continue;
+          }
+        }
+
+        final entityKey =
+            '${row['entity_type'] ?? ''}:${row['entity_local_uuid'] ?? opId}';
+        if (!seenEntities.add(entityKey)) {
+          continue;
+        }
+
+        eligible.add(row);
+      }
+
+      if (eligible.isEmpty) {
+        return;
+      }
+
+      var madeProgress = false;
+      var halted = false;
+
+      for (var offset = 0; offset < eligible.length; offset += _pushBatchSize) {
+        final end = offset + _pushBatchSize < eligible.length
+            ? offset + _pushBatchSize
+            : eligible.length;
+        final result = await _pushBatch(userId, eligible.sublist(offset, end));
+        if (result == _BatchOutcome.halted) {
+          halted = true;
+          break;
+        }
+        madeProgress = true;
+      }
+
+      if (halted || !madeProgress) {
+        return;
+      }
+
+      // Continue only if remaining outbox rows (e.g. second op on same entity) exist.
+      final remaining = await db.query(
+        'sync_outbox',
+        where: 'user_id = ? AND status IN (?, ?)',
+        whereArgs: [userId, 'pending', 'failed'],
+        limit: 1,
+      );
+      if (remaining.isEmpty) {
+        return;
+      }
     }
   }
 
-  Future<bool> _pushBatch(int userId, List<Map<String, Object?>> rows) async {
+  Future<_BatchOutcome> _pushBatch(
+    int userId,
+    List<Map<String, Object?>> rows,
+  ) async {
     final operations = <SyncOutboxOperation>[];
+    final rowByOpId = <String, Map<String, Object?>>{};
+
     for (final row in rows) {
       final operation = await _outboxFromRow(row);
       if (operation == null) {
-        await _markBatch(
+        await _markRowsFailedWithBackoff(
           [row],
-          'failed',
+          SyncStatus.rejected.wireName,
           'Cache lokal terenkripsi tidak bisa dibuka.',
         );
         continue;
       }
       operations.add(operation);
+      rowByOpId[operation.operationId] = row;
     }
 
     if (operations.isEmpty) {
-      return true;
+      return _BatchOutcome.progressed;
     }
+
+    final batchOpIds = operations.map((op) => op.operationId).toList();
+    _inFlightOperationIds.addAll(batchOpIds);
 
     try {
       final response = await _client.post('/sync/push', {
@@ -105,13 +288,26 @@ class SyncService {
       });
 
       if (response.statusCode == 401 || response.statusCode == 403) {
-        await _markBatch(rows, 'auth_required', 'Sesi perlu login ulang.');
-        return false;
+        await _markRowsAuthRequired(rows, 'Sesi perlu login ulang.');
+        await _notifyAuthRequired(
+          userId,
+          response.statusCode,
+          'Sesi berakhir. Silakan login kembali.',
+        );
+        return _BatchOutcome.halted;
+      }
+
+      if (response.statusCode == 422) {
+        return await _handle422Batch(userId, rows, operations, response.body);
       }
 
       if (response.statusCode != 200) {
-        await _markBatch(rows, 'failed', 'Server menolak sinkronisasi.');
-        return false;
+        await _markRowsFailedWithBackoff(
+          rows,
+          SyncStatus.failed.wireName,
+          'Server menolak sinkronisasi.',
+        );
+        return _BatchOutcome.halted;
       }
 
       final decoded = _decodeMap(response.body);
@@ -130,51 +326,413 @@ class SyncService {
             continue;
           }
 
+          final sentRow = rowByOpId[operationId];
+          final sentAction = sentRow?['action']?.toString() ?? '';
+          final sentEntityType =
+              sentRow?['entity_type']?.toString() ??
+              result['entity_type']?.toString() ??
+              '';
+          final sentLocalUuid = sentRow?['entity_local_uuid']?.toString() ?? '';
+          final currentAttempts = _toInt(sentRow?['attempt_count']);
+
           final status = result['status']?.toString() ?? 'failed';
           if (status == 'synced') {
-            final rawRecord = result['record'];
-            final entityType = result['entity_type']?.toString() ?? '';
-            if (rawRecord is Map) {
-              await _applyServerRecord(
-                txn,
-                userId,
-                entityType,
-                Map<String, dynamic>.from(rawRecord),
-                force: true,
-              );
-            }
-            await txn.delete(
-              'sync_outbox',
-              where: 'operation_id = ?',
-              whereArgs: [operationId],
+            await _handleSyncedOperationResult(
+              txn,
+              userId: userId,
+              operationId: operationId,
+              entityType: sentEntityType,
+              sentLocalUuid: sentLocalUuid,
+              sentAction: sentAction,
+              result: result,
             );
           } else if (status == 'conflict') {
-            await _markOperationInTransaction(
+            await _handleConflictOperationResult(
               txn,
-              operationId,
-              'conflict',
-              result['error'] is Map
-                  ? result['error']['message']?.toString()
-                  : 'Konflik data.',
+              userId: userId,
+              operationId: operationId,
+              entityType: sentEntityType,
+              sentLocalUuid: sentLocalUuid,
+              sentAction: sentAction,
+              currentAttempts: currentAttempts,
+              result: result,
             );
-            await _markEntityConflict(txn, result);
+          } else if (status == 'not_found') {
+            if (sentAction == 'delete') {
+              await txn.delete(
+                'sync_outbox',
+                where: 'operation_id = ?',
+                whereArgs: [operationId],
+              );
+            } else {
+              await _markOperationInTransaction(
+                txn,
+                operationId,
+                SyncStatus.rejected.wireName,
+                _extractErrorMessage(result, 'Record target tidak ditemukan.'),
+                currentAttempts: currentAttempts,
+                applyBackoff: false,
+              );
+            }
           } else {
-            await _markOperationInTransaction(
-              txn,
-              operationId,
-              'failed',
-              result['error'] is Map
-                  ? result['error']['message']?.toString()
-                  : 'Sync gagal.',
-            );
+            final retryable = result['retryable'] != false;
+            if (!retryable) {
+              final promoted = await _tryPromoteDependentAfterFailedCreate(
+                txn,
+                userId: userId,
+                failedOperationId: operationId,
+                entityType: sentEntityType,
+                localUuid: sentLocalUuid,
+                sentAction: sentAction,
+              );
+              if (!promoted) {
+                await _markOperationInTransaction(
+                  txn,
+                  operationId,
+                  SyncStatus.rejected.wireName,
+                  _extractErrorMessage(result, 'Sync ditolak server.'),
+                  currentAttempts: currentAttempts,
+                  applyBackoff: false,
+                );
+              }
+            } else {
+              await _markOperationInTransaction(
+                txn,
+                operationId,
+                SyncStatus.failed.wireName,
+                _extractErrorMessage(result, 'Sync gagal.'),
+                currentAttempts: currentAttempts,
+                applyBackoff: true,
+              );
+            }
           }
         }
       });
-      return true;
+      return _BatchOutcome.progressed;
     } catch (_) {
-      await _markBatch(rows, 'failed', 'Koneksi belum tersedia.');
+      await _markRowsFailedWithBackoff(
+        rows,
+        SyncStatus.failed.wireName,
+        'Koneksi belum tersedia.',
+      );
+      return _BatchOutcome.halted;
+    } finally {
+      _inFlightOperationIds.removeAll(batchOpIds);
+    }
+  }
+
+  Future<_BatchOutcome> _handle422Batch(
+    int userId,
+    List<Map<String, Object?>> rows,
+    List<SyncOutboxOperation> operations,
+    String responseBody,
+  ) async {
+    final decoded = _decodeMap(responseBody);
+    final errors = decoded['errors'];
+    final offendingIndices = <int>{};
+
+    if (errors is Map) {
+      final pattern = RegExp(r'^operations\.(\d+)(?:\.|$)');
+      for (final key in errors.keys) {
+        final match = pattern.firstMatch(key.toString());
+        if (match != null) {
+          final index = int.tryParse(match.group(1)!);
+          if (index != null && index >= 0 && index < operations.length) {
+            offendingIndices.add(index);
+          }
+        }
+      }
+    }
+
+    if (operations.length == 1) {
+      await _markRowsFailedWithBackoff(
+        rows,
+        SyncStatus.rejected.wireName,
+        _messageFrom422(decoded),
+        applyBackoff: false,
+      );
+      return _BatchOutcome.progressed;
+    }
+
+    if (offendingIndices.isNotEmpty) {
+      final badRows = <Map<String, Object?>>[];
+      final goodRows = <Map<String, Object?>>[];
+      for (var i = 0; i < rows.length; i++) {
+        if (offendingIndices.contains(i)) {
+          badRows.add(rows[i]);
+        } else {
+          goodRows.add(rows[i]);
+        }
+      }
+      if (badRows.isNotEmpty) {
+        await _markRowsFailedWithBackoff(
+          badRows,
+          SyncStatus.rejected.wireName,
+          _messageFrom422(decoded),
+          applyBackoff: false,
+        );
+      }
+      if (goodRows.isEmpty) {
+        return _BatchOutcome.progressed;
+      }
+      return _pushBatch(userId, goodRows);
+    }
+
+    // Bisect batch when 422 errors do not carry per-index keys.
+    final mid = rows.length ~/ 2;
+    final leftOutcome = await _pushBatch(userId, rows.sublist(0, mid));
+    if (leftOutcome == _BatchOutcome.halted) {
+      return _BatchOutcome.halted;
+    }
+    return _pushBatch(userId, rows.sublist(mid));
+  }
+
+  Future<void> _handleSyncedOperationResult(
+    Transaction txn, {
+    required int userId,
+    required String operationId,
+    required String entityType,
+    required String sentLocalUuid,
+    required String sentAction,
+    required Map<String, dynamic> result,
+  }) async {
+    final deletedCount = await txn.delete(
+      'sync_outbox',
+      where: 'operation_id = ?',
+      whereArgs: [operationId],
+    );
+
+    final rawRecord = result['record'];
+    final record = rawRecord is Map
+        ? Map<String, dynamic>.from(rawRecord)
+        : null;
+    final resolvedLocalUuid =
+        record?['sync_uuid']?.toString().isNotEmpty == true
+        ? record!['sync_uuid'].toString()
+        : sentLocalUuid;
+
+    final remainingOutbox = resolvedLocalUuid.isEmpty
+        ? const <Map<String, Object?>>[]
+        : await txn.query(
+            'sync_outbox',
+            where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+            whereArgs: [userId, entityType, resolvedLocalUuid],
+            orderBy: 'created_at ASC',
+          );
+
+    if (deletedCount > 0 && remainingOutbox.isEmpty) {
+      if (record != null) {
+        await _applyServerRecord(
+          txn,
+          userId,
+          entityType,
+          record,
+          force: true,
+        );
+      }
+      return;
+    }
+
+    // Concurrent local mutation occurred while this operation was in flight:
+    // preserve local state and rebase remaining outbox ops to the new server metadata.
+    final serverId =
+        _toInt(result['server_id']) > 0
+            ? _toInt(result['server_id'])
+            : _toInt(record?['id']);
+    final serverVersion =
+        _toInt(result['server_version']) > 0
+            ? _toInt(result['server_version'])
+            : _toInt(record?['server_version'], fallback: 1);
+
+    final table = _tableForEntity(entityType);
+    List<Map<String, Object?>> localRows = const <Map<String, Object?>>[];
+    if (table != null && resolvedLocalUuid.isNotEmpty) {
+      localRows = await txn.query(
+        table,
+        where: 'user_id = ? AND local_uuid = ?',
+        whereArgs: [userId, resolvedLocalUuid],
+        limit: 1,
+      );
+      if (localRows.isNotEmpty && serverId > 0) {
+        await txn.update(
+          table,
+          {
+            'server_id': serverId,
+            'server_version': serverVersion,
+          },
+          where: 'user_id = ? AND local_uuid = ?',
+          whereArgs: [userId, resolvedLocalUuid],
+        );
+      }
+    }
+
+    if (remainingOutbox.isNotEmpty && serverId > 0) {
+      for (final op in remainingOutbox) {
+        final nextOpId = op['operation_id']?.toString() ?? '';
+        if (nextOpId.isEmpty) continue;
+        await txn.update(
+          'sync_outbox',
+          {
+            'entity_server_id': serverId,
+            'base_server_version': serverVersion,
+            'depends_on_operation_id': null,
+            'updated_at': DateTime.now().toIso8601String(),
+          },
+          where: 'operation_id = ?',
+          whereArgs: [nextOpId],
+        );
+      }
+      return;
+    }
+
+    if (localRows.isEmpty &&
+        deletedCount == 0 &&
+        sentAction == 'create' &&
+        remainingOutbox.isEmpty &&
+        serverId > 0 &&
+        resolvedLocalUuid.isNotEmpty) {
+      final now = DateTime.now().toIso8601String();
+      await txn.insert('sync_outbox', {
+        'operation_id': SyncUuid.v4(),
+        'user_id': userId,
+        'entity_type': entityType,
+        'entity_local_uuid': resolvedLocalUuid,
+        'entity_server_id': serverId,
+        'action': 'delete',
+        'payload_json': '{}',
+        'base_server_version': serverVersion,
+        'depends_on_operation_id': null,
+        'status': 'pending',
+        'attempt_count': 0,
+        'schema_version': 1,
+        'created_at': now,
+        'updated_at': now,
+        'locked_until': null,
+        'error_message': null,
+      });
+    }
+  }
+
+  Future<void> _handleConflictOperationResult(
+    Transaction txn, {
+    required int userId,
+    required String operationId,
+    required String entityType,
+    required String sentLocalUuid,
+    required String sentAction,
+    required int currentAttempts,
+    required Map<String, dynamic> result,
+  }) async {
+    final rawServerRecord = result['server_record'];
+    final serverRecord = rawServerRecord is Map
+        ? Map<String, dynamic>.from(rawServerRecord)
+        : null;
+    final serverDeleted =
+        (serverRecord?['deleted_at']?.toString() ?? '').isNotEmpty;
+
+    if (sentAction == 'delete' && serverDeleted && serverRecord != null) {
+      await txn.delete(
+        'sync_outbox',
+        where: 'operation_id = ?',
+        whereArgs: [operationId],
+      );
+      await _applyServerRecord(
+        txn,
+        userId,
+        entityType,
+        serverRecord,
+        force: true,
+      );
+      return;
+    }
+
+    await _markOperationInTransaction(
+      txn,
+      operationId,
+      SyncStatus.conflict.wireName,
+      _extractErrorMessage(result, 'Konflik data.'),
+      currentAttempts: currentAttempts,
+      applyBackoff: false,
+    );
+
+    final table = _tableForEntity(entityType);
+    final localUuid =
+        result['client_uuid']?.toString().isNotEmpty == true
+            ? result['client_uuid'].toString()
+            : sentLocalUuid;
+    if (table == null || localUuid.isEmpty) {
+      return;
+    }
+
+    final latestVersion = _toInt(result['server_version']);
+    final updates = <String, Object?>{
+      'sync_status': SyncStatus.conflict.wireName,
+    };
+    if (latestVersion > 0) {
+      updates['server_version'] = latestVersion;
+    }
+    await txn.update(
+      table,
+      updates,
+      where: 'local_uuid = ?',
+      whereArgs: [localUuid],
+    );
+  }
+
+  Future<bool> _tryPromoteDependentAfterFailedCreate(
+    Transaction txn, {
+    required int userId,
+    required String failedOperationId,
+    required String entityType,
+    required String localUuid,
+    required String sentAction,
+  }) async {
+    if (sentAction != 'create' || localUuid.isEmpty) {
       return false;
     }
+
+    final existing = await txn.query(
+      'sync_outbox',
+      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+      whereArgs: [userId, entityType, localUuid],
+      orderBy: 'created_at ASC',
+    );
+
+    final followers = existing
+        .where((row) => row['operation_id']?.toString() != failedOperationId)
+        .toList();
+    if (followers.isEmpty) {
+      return false;
+    }
+
+    await txn.delete(
+      'sync_outbox',
+      where: 'operation_id = ?',
+      whereArgs: [failedOperationId],
+    );
+
+    final nextOpId = followers.first['operation_id']?.toString() ?? '';
+    if (nextOpId.isEmpty) {
+      return false;
+    }
+
+    await txn.update(
+      'sync_outbox',
+      {
+        'action': followers.first['action']?.toString() == 'delete'
+            ? 'delete'
+            : 'create',
+        'depends_on_operation_id': null,
+        'base_server_version': null,
+        'status': 'pending',
+        'locked_until': null,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'operation_id = ?',
+      whereArgs: [nextOpId],
+    );
+
+    return true;
   }
 
   Future<void> _pullChanges(int userId) async {
@@ -185,6 +743,14 @@ class SyncService {
       final response = await _client.get(
         '/sync/pull?cursor=${Uri.encodeQueryComponent(cursor)}&replay_boundary=1',
       );
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        await _notifyAuthRequired(
+          userId,
+          response.statusCode,
+          'Sesi berakhir. Silakan login kembali.',
+        );
+        return;
+      }
       if (response.statusCode != 200) {
         return;
       }
@@ -252,13 +818,27 @@ class SyncService {
       'entity_server_id': entityServerId,
       'action': action,
       'payload_json': payloadJson,
-      'base_server_version': baseServerVersion,
+      'base_server_version':
+          (baseServerVersion != null && baseServerVersion > 0)
+          ? baseServerVersion
+          : null,
       'status': 'pending',
       'attempt_count': 0,
       'schema_version': 1,
       'created_at': now,
       'updated_at': now,
     });
+  }
+
+  Future<void> _notifyAuthRequired(
+    int userId,
+    int statusCode,
+    String message,
+  ) async {
+    final callback = _onAuthRequiredOverride ?? _globalAuthRequiredCallback;
+    if (callback != null) {
+      await callback(userId, statusCode, message);
+    }
   }
 
   Future<String> _readCursor(Database db, int userId) async {
@@ -277,9 +857,8 @@ class SyncService {
     return rows.first['value']?.toString() ?? '1970-01-01T00:00:00Z';
   }
 
-  Future<void> _markBatch(
+  Future<void> _markRowsAuthRequired(
     List<Map<String, Object?>> rows,
-    String status,
     String message,
   ) async {
     final db = await _database;
@@ -294,15 +873,44 @@ class SyncService {
 
     await db.update(
       'sync_outbox',
-      {'status': status, 'updated_at': now, 'error_message': message},
+      {
+        'status': SyncStatus.authRequired.wireName,
+        'locked_until': null,
+        'updated_at': now,
+        'error_message': message,
+      },
       where: 'operation_id IN (${List.filled(ids.length, '?').join(',')})',
       whereArgs: ids,
     );
+  }
 
-    for (final id in ids) {
-      await db.rawUpdate(
-        'UPDATE sync_outbox SET attempt_count = attempt_count + 1 WHERE operation_id = ?',
-        [id],
+  Future<void> _markRowsFailedWithBackoff(
+    List<Map<String, Object?>> rows,
+    String status,
+    String message, {
+    bool applyBackoff = true,
+  }) async {
+    final db = await _database;
+    final now = DateTime.now();
+    final nowIso = now.toIso8601String();
+
+    for (final row in rows) {
+      final id = row['operation_id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final nextAttempts = _toInt(row['attempt_count']) + 1;
+      await db.update(
+        'sync_outbox',
+        {
+          'status': status,
+          'attempt_count': nextAttempts,
+          'locked_until': applyBackoff
+              ? _nextLockedUntil(now, nextAttempts)
+              : null,
+          'updated_at': nowIso,
+          'error_message': message,
+        },
+        where: 'operation_id = ?',
+        whereArgs: [id],
       );
     }
   }
@@ -311,35 +919,52 @@ class SyncService {
     Transaction txn,
     String operationId,
     String status,
-    String? message,
-  ) async {
-    await txn.rawUpdate(
-      '''
-      UPDATE sync_outbox
-      SET status = ?, attempt_count = attempt_count + 1, updated_at = ?, error_message = ?
-      WHERE operation_id = ?
-      ''',
-      [status, DateTime.now().toIso8601String(), message, operationId],
+    String? message, {
+    required int currentAttempts,
+    required bool applyBackoff,
+  }) async {
+    final now = DateTime.now();
+    final nextAttempts = currentAttempts + 1;
+    await txn.update(
+      'sync_outbox',
+      {
+        'status': status,
+        'attempt_count': nextAttempts,
+        'locked_until': applyBackoff
+            ? _nextLockedUntil(now, nextAttempts)
+            : null,
+        'updated_at': now.toIso8601String(),
+        'error_message': message,
+      },
+      where: 'operation_id = ?',
+      whereArgs: [operationId],
     );
   }
 
-  Future<void> _markEntityConflict(
-    Transaction txn,
-    Map<String, dynamic> result,
-  ) async {
-    final entityType = result['entity_type']?.toString() ?? '';
-    final localUuid = result['client_uuid']?.toString() ?? '';
-    final table = _tableForEntity(entityType);
-    if (table == null || localUuid.isEmpty) {
-      return;
-    }
+  String _nextLockedUntil(DateTime now, int nextAttempts) {
+    final exponent = math.min(6, math.max(0, nextAttempts - 1));
+    final delaySeconds = math.min(300, 5 * (1 << exponent));
+    return now.add(Duration(seconds: delaySeconds)).toIso8601String();
+  }
 
-    await txn.update(
-      table,
-      {'sync_status': SyncStatus.conflict.wireName},
-      where: 'local_uuid = ?',
-      whereArgs: [localUuid],
-    );
+  String _extractErrorMessage(Map<String, dynamic> result, String fallback) {
+    final error = result['error'];
+    if (error is Map && error['message'] != null) {
+      return error['message'].toString();
+    }
+    return fallback;
+  }
+
+  String _messageFrom422(Map<String, dynamic> decoded) {
+    final errors = decoded['errors'];
+    if (errors is Map && errors.isNotEmpty) {
+      final first = errors.values.first;
+      if (first is List && first.isNotEmpty) {
+        return first.first.toString();
+      }
+      return first.toString();
+    }
+    return decoded['message']?.toString() ?? 'Payload operasi sync tidak valid.';
   }
 
   Future<void> _applyServerRecord(

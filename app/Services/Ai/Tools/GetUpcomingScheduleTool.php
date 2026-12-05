@@ -224,7 +224,7 @@ class GetUpcomingScheduleTool implements AiToolInterface
         }
 
         try {
-            $date = Carbon::createFromFormat('Y-m-d', $value)->startOfDay();
+            $date = Carbon::createFromFormat('!Y-m-d', $value)->startOfDay();
 
             return $date->toDateString() === $value ? $date : null;
         } catch (Throwable) {

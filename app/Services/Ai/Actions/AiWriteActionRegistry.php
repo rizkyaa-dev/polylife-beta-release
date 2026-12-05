@@ -58,9 +58,14 @@ class AiWriteActionRegistry
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function validatePayload(string $toolName, array $payload): array
+    public function validatePayload(string $toolName, array $payload, ?User $user = null): array
     {
-        return $this->actionFor($toolName)->validatePayload($payload);
+        $action = $this->actionFor($toolName);
+        if ($user !== null && $action instanceof UserAwareAiWriteAction) {
+            return $action->validatePayloadForUser($user, $payload);
+        }
+
+        return $action->validatePayload($payload);
     }
 
     /**

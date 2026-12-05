@@ -230,6 +230,52 @@ class LocalImageCache {
     return ext;
   }
 
+  static String pengumumanNamespace(int userId) => 'pengumuman_images_$userId';
+
+  static String profileAvatarNamespace(int userId) => 'profile_avatars_$userId';
+
+  static Map<String, String>? authorizedHeadersForUrl(
+    String url,
+    String? token,
+  ) {
+    final trimmed = token?.trim() ?? '';
+    if (trimmed.isEmpty || !ApiConfig.isSameOriginAsApi(url)) {
+      return null;
+    }
+
+    return {
+      'Authorization': 'Bearer $trimmed',
+      'Accept': 'image/webp,image/*',
+    };
+  }
+
+  static Future<void> clearNamespace(String cacheNamespace) async {
+    if (kIsWeb) {
+      return;
+    }
+
+    try {
+      final root = await getApplicationSupportDirectory();
+      final directory = Directory(
+        '${root.path}${Platform.pathSeparator}${_safeDirectoryName(cacheNamespace)}',
+      );
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    } catch (_) {
+      // Ignore cache cleanup errors.
+    }
+  }
+
+  static Future<void> clearUserCaches(int? userId) async {
+    await clearNamespace(_directoryName);
+
+    if (userId != null && userId > 0) {
+      await clearNamespace(pengumumanNamespace(userId));
+      await clearNamespace(profileAvatarNamespace(userId));
+    }
+  }
+
   static String _stableHash(String input) {
     var hash = 0;
     for (final code in input.codeUnits) {

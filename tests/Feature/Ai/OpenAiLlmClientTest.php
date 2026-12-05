@@ -2,14 +2,136 @@
 
 namespace Tests\Feature\Ai;
 
+use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\DTOs\LlmMessage;
+use App\Services\Ai\DTOs\LlmRequestOptions;
+use App\Services\Ai\Exceptions\AiProviderException;
 use App\Services\Ai\Providers\OpenAiLlmClient;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
 class OpenAiLlmClientTest extends TestCase
 {
+    #[DataProvider('localProviders')]
+    public function test_local_provider_uses_its_api_base_and_only_its_own_token(
+        string $provider,
+        ?string $configuredBaseUrl,
+        string $expectedEndpoint,
+        ?string $apiKey
+    ): void {
+        config([
+            'services.ai_provider' => $provider,
+            'services.local_ai.base_url' => $configuredBaseUrl,
+            'services.local_ai.model' => 'local/model',
+            'services.local_ai.api_key' => $apiKey,
+            'services.local_ai.streaming' => false,
+            'services.openai.api_key' => 'unused-hosted-test-key',
+        ]);
+        $this->app->instance('env', 'local');
+        Http::preventStrayRequests();
+        Http::fake([$expectedEndpoint => Http::response([
+            'choices' => [[
+                'message' => ['role' => 'assistant', 'content' => 'Halo dari model lokal.'],
+                'finish_reason' => 'stop',
+            ]],
+        ])]);
+
+        $response = $this->app->make(LlmClientInterface::class)->chat(
+            [new LlmMessage(role: 'user', content: 'Halo')],
+            options: new LlmRequestOptions(replyObserver: static function (?string $text): void {})
+        );
+
+        $this->assertSame('Halo dari model lokal.', $response->content);
+        Http::assertSent(function (Request $request) use ($expectedEndpoint, $apiKey): bool {
+            return $request->url() === $expectedEndpoint
+                && $request['model'] === 'local/model'
+                && ! isset($request['stream'])
+                && ($apiKey === null
+                    ? ! $request->hasHeader('Authorization')
+                    : $request->hasHeader('Authorization', 'Bearer '.$apiKey));
+        });
+    }
+
+    public static function localProviders(): array
+    {
+        return [
+            'LM Studio' => ['lmstudio', null, 'http://127.0.0.1:1234/v1/chat/completions', null],
+            'vLLM' => ['vllm', '', 'http://127.0.0.1:8000/v1/chat/completions', null],
+            'Ollama' => ['ollama', null, 'http://127.0.0.1:11434/v1/chat/completions', null],
+            'custom' => ['openai-compatible', 'http://inference:8080/api/v1/', 'http://inference:8080/api/v1/chat/completions', 'local-test-token'],
+        ];
+    }
+
+    public function test_lm_studio_auto_follows_loaded_chat_instance(): void
+    {
+        config([
+            'services.ai_provider' => 'lmstudio',
+            'services.local_ai.base_url' => 'http://inference:1234/proxy/v1/',
+            'services.local_ai.model' => 'auto',
+            'services.local_ai.api_key' => 'inventory-test-token',
+        ]);
+        $this->app->instance('env', 'local');
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://inference:1234/proxy/api/v1/models' => Http::response(['models' => [
+                ['type' => 'llm', 'key' => 'previous-model', 'loaded_instances' => []],
+                ['type' => 'embedding', 'loaded_instances' => [['id' => 'embedding-instance']]],
+                ['type' => 'llm', 'key' => 'downloaded-key', 'loaded_instances' => [['id' => 'loaded-alias']]],
+            ]]),
+            'http://inference:1234/proxy/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => 'Loaded model reply.'], 'finish_reason' => 'stop']],
+            ]),
+        ]);
+
+        $response = $this->app->make(LlmClientInterface::class)->chat([new LlmMessage(role: 'user', content: 'Halo')]);
+
+        $this->assertSame('Loaded model reply.', $response->content);
+        Http::assertSentInOrder([
+            fn (Request $request): bool => $request->method() === 'GET'
+                && $request->url() === 'http://inference:1234/proxy/api/v1/models'
+                && $request->hasHeader('Authorization', 'Bearer inventory-test-token'),
+            fn (Request $request): bool => $request->method() === 'POST'
+                && $request->url() === 'http://inference:1234/proxy/v1/chat/completions'
+                && $request['model'] === 'loaded-alias',
+        ]);
+    }
+
+    #[DataProvider('ambiguousLmStudioInventories')]
+    public function test_lm_studio_auto_refuses_generation_without_one_loaded_chat_instance(array $instances, string $errorCode): void
+    {
+        config([
+            'services.ai_provider' => 'lmstudio',
+            'services.local_ai.base_url' => null,
+            'services.local_ai.model' => 'auto',
+            'services.local_ai.api_key' => null,
+        ]);
+        $this->app->instance('env', 'local');
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:1234/api/v1/models' => Http::response(['models' => [
+            ['type' => 'llm', 'key' => 'downloaded-model', 'loaded_instances' => $instances],
+        ]])]);
+
+        try {
+            $this->app->make(LlmClientInterface::class)->chat([new LlmMessage(role: 'user', content: 'Halo')]);
+            $this->fail('Auto mode should stop before sending a generation request.');
+        } catch (AiProviderException $exception) {
+            $this->assertSame($errorCode, $exception->errorCode);
+        }
+
+        Http::assertSentCount(1);
+    }
+
+    public static function ambiguousLmStudioInventories(): array
+    {
+        return [
+            'no loaded chat' => [[], 'lmstudio_no_loaded_model'],
+            'multiple loaded chats' => [[['id' => 'first-model'], ['id' => 'second-model']], 'lmstudio_multiple_loaded_models'],
+        ];
+    }
+
     public function test_openai_client_sends_formatted_payload_and_parses_text_response(): void
     {
         Http::fake([

@@ -21,7 +21,8 @@ Service production:
 
 ```text
 polylife_app       Laravel + Nginx + PHP-FPM
-polylife_queue     php artisan queue:work
+polylife_queue     php artisan queue:work --queue=default
+polylife_ai_worker php artisan ai:work --ai-only
 polylife_scheduler php artisan schedule:work
 laravel_db         MySQL
 polylife_redis     Redis
@@ -204,7 +205,24 @@ services:
     image: ghcr.io/rizkyaa-dev/polylife-beta-release:latest
     container_name: polylife_queue
     restart: unless-stopped
-    command: php artisan queue:work --sleep=3 --tries=3 --timeout=90
+    command: php artisan queue:work --queue=default --sleep=3 --tries=3 --timeout=90 --max-time=3600
+    stop_grace_period: 100s
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  ai-worker:
+    image: ghcr.io/rizkyaa-dev/polylife-beta-release:latest
+    container_name: polylife_ai_worker
+    restart: unless-stopped
+    command: php artisan ai:work --ai-only --sleep=1 --max-time=3600
+    stop_grace_period: 1020s
     env_file:
       - .env
     depends_on:
@@ -277,6 +295,7 @@ Catatan:
 - Port app hanya bind ke `127.0.0.1:8086`, jadi container tidak langsung terbuka ke internet.
 - Public traffic harus lewat Nginx host.
 - `queue` wajib ada jika `QUEUE_CONNECTION=redis`.
+- `ai-worker` menjalankan antrean AI (`ai-fast`, `ai-compute`, `ai-heavy`) dengan `--timeout=990` dan `stop_grace_period: 1020s`.
 - `scheduler` menjalankan Laravel scheduler terus-menerus.
 
 ## 7. Buat `.env` Production

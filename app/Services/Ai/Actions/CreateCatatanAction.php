@@ -4,6 +4,7 @@ namespace App\Services\Ai\Actions;
 
 use App\Actions\Catatan\SaveCatatanAction;
 use App\Models\User;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 
@@ -22,7 +23,7 @@ class CreateCatatanAction implements AiWriteAction
     {
         return Validator::make($payload, [
             'judul' => ['required', 'string', 'max:150'],
-            'isi' => ['required', 'string'],
+            'isi' => WorkspacePayloadLimits::catatanIsiRules(),
             'tanggal' => ['required', 'date_format:Y-m-d'],
             'show_preview' => ['required', 'boolean'],
         ])->validate();

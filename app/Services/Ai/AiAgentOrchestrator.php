@@ -576,40 +576,37 @@ class AiAgentOrchestrator
                         $tool = $this->toolRegistry->find($call->name);
                         if (! $tool) {
                             $result = ['error' => "Tool '{$call->name}' tidak dikenali."];
-                        } elseif ($tool->isMutating()) {
-                            try {
-                                $proposalData = $tool->execute($user, $call->arguments);
-                                $proposalData['payload'] = $this->writeActions->validatePayload(
-                                    $call->name,
-                                    (array) ($proposalData['payload'] ?? [])
-                                );
-                                $prepared = $this->prepareSignedProposal($user, $session, $proposalData);
-                                $proposals[] = $prepared['response'];
-                                $proposalRows[] = $prepared['row'];
-
-                                $result = [
-                                    'status' => 'proposal_created',
-                                    'message' => "Proposal aksi {$call->name} berhasil dibuat dan membutuhkan konfirmasi pengguna.",
-                                    'summary' => $prepared['response']['summary'],
-                                ];
-                            } catch (ValidationException|InvalidFormatException $exception) {
-                                $result = [
-                                    'status' => 'invalid_arguments',
-                                    'message' => 'Argumen tool tidak valid. Perbaiki data sebelum mencoba kembali.',
-                                    'errors' => $exception instanceof ValidationException ? $exception->errors() : [],
-                                ];
-                            } catch (Throwable $exception) {
-                                report($exception);
-                                $result = $this->toolExecutionFailure($call->name);
-                            }
                         } else {
                             try {
-                                $result = $tool->execute($user, $call->arguments);
+                                if ($tool->isMutating()) {
+                                    $proposalData = $tool->execute($user, $call->arguments);
+                                    $proposalData['payload'] = $this->writeActions->validatePayload(
+                                        $call->name,
+                                        (array) ($proposalData['payload'] ?? []),
+                                        $user
+                                    );
+                                    $prepared = $this->prepareSignedProposal($user, $session, $proposalData);
+                                    $proposals[] = $prepared['response'];
+                                    $proposalRows[] = $prepared['row'];
+
+                                    $result = [
+                                        'status' => 'proposal_created',
+                                        'message' => "Proposal aksi {$call->name} berhasil dibuat dan membutuhkan konfirmasi pengguna.",
+                                        'summary' => $prepared['response']['summary'],
+                                    ];
+                                } else {
+                                    $result = $tool->execute($user, $call->arguments);
+                                }
                             } catch (ValidationException|InvalidFormatException $exception) {
                                 $result = [
                                     'status' => 'invalid_arguments',
                                     'message' => 'Argumen tool tidak valid. Perbaiki data sebelum mencoba kembali.',
                                     'errors' => $exception instanceof ValidationException ? $exception->errors() : [],
+                                ];
+                            } catch (\App\Services\Ai\Exceptions\AiActionException $exception) {
+                                $result = [
+                                    'status' => 'action_rejected',
+                                    'message' => $exception->getMessage(),
                                 ];
                             } catch (Throwable $exception) {
                                 report($exception);
@@ -621,7 +618,7 @@ class AiAgentOrchestrator
                     }
 
                     $toolFailed = array_key_exists('error', $result)
-                        || in_array($result['status'] ?? null, ['invalid_arguments', 'tool_execution_failed'], true);
+                        || in_array($result['status'] ?? null, ['invalid_arguments', 'action_rejected', 'tool_execution_failed'], true);
                     $toolStep->update([
                         'status' => $toolFailed ? 'failed' : 'completed',
                         'duration_ms' => $this->elapsedMilliseconds($toolStartedAt),

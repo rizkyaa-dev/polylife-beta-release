@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Keuangan;
 
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Foundation\Http\FormRequest;
 
 class KeuanganBudgetRequest extends FormRequest
@@ -14,8 +15,8 @@ class KeuanganBudgetRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'kategori' => ['required', 'string', 'max:100'],
-            'nominal_limit' => ['required', 'numeric', 'min:1000'],
+            'kategori' => WorkspacePayloadLimits::keuanganKategoriRules(),
+            'nominal_limit' => WorkspacePayloadLimits::keuanganBudgetLimitRules(),
             'bulan' => ['required', 'integer', 'between:1,12'],
             'tahun' => ['required', 'integer', 'min:2000', 'max:2100'],
         ];

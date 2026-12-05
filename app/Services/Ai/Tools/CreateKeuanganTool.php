@@ -4,7 +4,9 @@ namespace App\Services\Ai\Tools;
 
 use App\Models\User;
 use App\Services\Ai\Contracts\AiToolInterface;
+use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\UserTimeContext;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Support\Carbon;
 
 class CreateKeuanganTool implements AiToolInterface
@@ -68,7 +70,13 @@ class CreateKeuanganTool implements AiToolInterface
         }
 
         $kategori = trim((string) ($arguments['kategori'] ?? 'Lainnya'));
+        if (mb_strlen($kategori) > WorkspacePayloadLimits::MAX_KEUANGAN_KATEGORI_LENGTH) {
+            throw new AiActionException('Nama kategori transaksi maksimal 100 karakter.');
+        }
         $nominal = max(0, (float) ($arguments['nominal'] ?? 0));
+        if (! is_finite($nominal) || $nominal > (float) WorkspacePayloadLimits::MAX_DECIMAL_14_2) {
+            throw new AiActionException('Nominal transaksi maksimal Rp999.999.999.999,99.');
+        }
         $tanggal = isset($arguments['tanggal'])
             ? $this->timeContext->parse($user, $arguments['tanggal'])->toDateString()
             : $this->timeContext->now($user)->toDateString();

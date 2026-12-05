@@ -140,13 +140,9 @@ class KeuanganController extends Controller
 
     private function resolveMonthSelection(mixed $monthParam, Carbon $fallback): Carbon
     {
-        $value = trim((string) ($monthParam ?? ''));
-        if ($value !== '' && preg_match('/^\d{4}-\d{2}$/', $value) === 1) {
-            try {
-                return Carbon::createFromFormat('Y-m', $value, config('app.timezone'))->startOfMonth();
-            } catch (\Throwable $e) {
-                // fallback below
-            }
+        $parsed = app(\App\Support\Time\WorkspaceClock::class)->parseStrictMonth($monthParam, config('app.timezone'));
+        if ($parsed !== null) {
+            return $parsed;
         }
 
         return $fallback->copy()->startOfMonth();

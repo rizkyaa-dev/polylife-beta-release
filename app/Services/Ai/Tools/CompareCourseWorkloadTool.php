@@ -47,11 +47,19 @@ final class CompareCourseWorkloadTool implements AiToolInterface
         $tasks = Tugas::query()->where('user_id', $user->id)->whereIn('matkul_id', $courses->pluck('id'))->get()->groupBy('matkul_id');
         $now = $this->timeContext->now($user);
 
-        $workloads = $courses->map(function (Matkul $course) use ($tasks, $now): array {
+        $workloads = $courses->map(function (Matkul $course) use ($user, $tasks, $now): array {
             $courseTasks = $tasks->get($course->id, collect());
             $pending = $courseTasks->where('status_selesai', false);
-            $overdue = $pending->filter(fn (Tugas $task): bool => $task->deadline !== null && $task->deadline->lt($now))->count();
-            $dueSoon = $pending->filter(fn (Tugas $task): bool => $task->deadline !== null && $task->deadline->between($now, $now->addDays(7)))->count();
+            $overdue = $pending->filter(function (Tugas $task) use ($user, $now): bool {
+                $deadline = $this->timeContext->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline);
+
+                return $deadline !== null && $deadline->lt($now);
+            })->count();
+            $dueSoon = $pending->filter(function (Tugas $task) use ($user, $now): bool {
+                $deadline = $this->timeContext->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline);
+
+                return $deadline !== null && $deadline->between($now, $now->addDays(7));
+            })->count();
             $weeklyMinutes = $course->scheduleEntries()->sum(fn (array $entry): int => $this->durationMinutes($entry['jam_mulai'] ?? null, $entry['jam_selesai'] ?? null));
             $score = ($pending->count() * 3) + ($overdue * 5) + ($dueSoon * 4) + ((int) $course->sks * 2) + (int) ceil($weeklyMinutes / 60);
 

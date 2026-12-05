@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\Security\BroadcastMediaPath;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -9,6 +10,8 @@ use Illuminate\Validation\ValidationException;
 
 class BroadcastImageService
 {
+    public const PRIVATE_DISK = 'local';
+    public const LEGACY_PUBLIC_DISK = 'public';
     public const MAX_SOURCE_DIMENSION = 4096;
     public const MAX_SOURCE_PIXELS = 16777216; // 4096 * 4096
     private const STORAGE_DIR = 'broadcasts';
@@ -73,7 +76,7 @@ class BroadcastImageService
             }
 
             $optimizedPath = $this->buildPath($extension);
-            $stored = Storage::disk('public')->put($optimizedPath, $binary, ['visibility' => 'public']);
+            $stored = Storage::disk(self::PRIVATE_DISK)->put($optimizedPath, $binary, ['visibility' => 'private']);
             if (! $stored) {
                 $this->invalidBroadcastImage('File gambar broadcast gagal disimpan.');
             }
@@ -87,11 +90,37 @@ class BroadcastImageService
 
     public function delete(?string $path): void
     {
-        if (! filled($path)) {
+        $canonicalPath = BroadcastMediaPath::canonicalizeStoredPath($path);
+        if ($canonicalPath === null) {
             return;
         }
 
-        Storage::disk('public')->delete((string) $path);
+        Storage::disk(self::PRIVATE_DISK)->delete($canonicalPath);
+        Storage::disk(self::LEGACY_PUBLIC_DISK)->delete($canonicalPath);
+    }
+
+    /**
+     * @return array{disk: string, path: string}|null
+     */
+    public function resolveDiskAndPath(string $canonicalPath): ?array
+    {
+        $servedPath = $this->resolveServingPath($canonicalPath);
+
+        if (Storage::disk(self::PRIVATE_DISK)->exists($servedPath)) {
+            return [
+                'disk' => self::PRIVATE_DISK,
+                'path' => $servedPath,
+            ];
+        }
+
+        if (Storage::disk(self::LEGACY_PUBLIC_DISK)->exists($servedPath)) {
+            return [
+                'disk' => self::LEGACY_PUBLIC_DISK,
+                'path' => $servedPath,
+            ];
+        }
+
+        return null;
     }
 
     public function resolveServingPath(string $path): string

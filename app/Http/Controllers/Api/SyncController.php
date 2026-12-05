@@ -17,13 +17,16 @@ use App\Models\Todolist;
 use App\Services\Jadwal\KuliahScheduleService;
 use App\Services\Reminder\ReminderPayloadService;
 use App\Services\Reminder\TodolistReminderService;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class SyncController extends Controller
 {
@@ -110,54 +113,91 @@ class SyncController extends Controller
             ->where('operation_uuid', $operation['operation_id'])
             ->first();
 
-        if ($existing) {
+        if ($existing && $existing->status === 'synced') {
             return $existing->response_json ?: [
                 'operation_id' => $operation['operation_id'],
-                'status' => $existing->status,
-                'error' => $existing->error_json,
+                'entity_type' => $operation['entity_type'],
+                'status' => 'synced',
             ];
         }
 
         try {
-            return DB::transaction(function () use ($userId, $operation): array {
+            return DB::transaction(function () use ($userId, $operation, $existing): array {
+                if ($existing) {
+                    SyncOperation::query()
+                        ->where('user_id', $userId)
+                        ->where('operation_uuid', $operation['operation_id'])
+                        ->where('status', '!=', 'synced')
+                        ->delete();
+                }
+
                 $result = $this->applyOperation($userId, $operation);
 
-                SyncOperation::query()->create([
-                    'user_id' => $userId,
-                    'operation_uuid' => $operation['operation_id'],
-                    'entity_type' => $operation['entity_type'],
-                    'entity_id' => $result['server_id'] ?? null,
-                    'action' => $operation['action'],
-                    'status' => $result['status'],
-                    'response_json' => $result,
-                    'error_json' => $result['error'] ?? null,
-                ]);
+                if (($result['status'] ?? null) === 'synced') {
+                    SyncOperation::query()->create([
+                        'user_id' => $userId,
+                        'operation_uuid' => $operation['operation_id'],
+                        'entity_type' => $operation['entity_type'],
+                        'entity_id' => $result['server_id'] ?? null,
+                        'action' => $operation['action'],
+                        'status' => 'synced',
+                        'response_json' => $result,
+                        'error_json' => null,
+                    ]);
+                }
 
                 return $result;
             });
+        } catch (ValidationException $exception) {
+            return $this->failedResult(
+                $operation,
+                $exception->validator->errors()->first() ?: 'Payload operasi sync tidak valid.',
+                status: 'failed',
+                retryable: false,
+                code: 'validation_failed',
+                fields: $exception->errors(),
+            );
+        } catch (UniqueConstraintViolationException $exception) {
+            $committed = SyncOperation::query()
+                ->where('user_id', $userId)
+                ->where('operation_uuid', $operation['operation_id'])
+                ->where('status', 'synced')
+                ->first();
+
+            if ($committed && is_array($committed->response_json)) {
+                return $committed->response_json;
+            }
+
+            if (($operation['action'] ?? null) === 'create' && ! empty($operation['client_uuid'])) {
+                $existingRecord = $this->findByClientUuid(
+                    (string) $operation['entity_type'],
+                    $userId,
+                    (string) $operation['client_uuid']
+                );
+                if ($existingRecord) {
+                    return $this->successResult($operation, $existingRecord);
+                }
+            }
+
+            report($exception);
+
+            return $this->failedResult(
+                $operation,
+                'Operasi sync mengalami konflik konkuren. Silakan coba lagi.',
+                status: 'failed',
+                retryable: true,
+                code: 'server_error',
+            );
         } catch (\Throwable $exception) {
             report($exception);
 
-            $result = [
-                'operation_id' => $operation['operation_id'],
-                'entity_type' => $operation['entity_type'],
-                'status' => 'failed',
-                'error' => [
-                    'message' => 'Operasi sync gagal diproses.',
-                ],
-            ];
-
-            SyncOperation::query()->create([
-                'user_id' => $userId,
-                'operation_uuid' => $operation['operation_id'],
-                'entity_type' => $operation['entity_type'],
-                'action' => $operation['action'],
-                'status' => 'failed',
-                'response_json' => $result,
-                'error_json' => $result['error'],
-            ]);
-
-            return $result;
+            return $this->failedResult(
+                $operation,
+                'Operasi sync gagal diproses.',
+                status: 'failed',
+                retryable: true,
+                code: 'server_error',
+            );
         }
     }
 
@@ -174,7 +214,13 @@ class SyncController extends Controller
 
         if ($action === 'create') {
             if (! is_string($clientUuid) || trim($clientUuid) === '') {
-                return $this->failedResult($operation, 'client_uuid wajib diisi untuk create.');
+                return $this->failedResult(
+                    $operation,
+                    'client_uuid wajib diisi untuk create.',
+                    status: 'failed',
+                    retryable: false,
+                    code: 'validation_failed',
+                );
             }
 
             $existing = $this->findByClientUuid($entityType, $userId, $clientUuid);
@@ -189,7 +235,21 @@ class SyncController extends Controller
 
         $record = $this->findTargetRecord($entityType, $userId, $operation);
         if (! $record) {
-            return $this->failedResult($operation, 'Record target tidak ditemukan.', 'not_found');
+            return $this->failedResult(
+                $operation,
+                'Record target tidak ditemukan.',
+                status: 'not_found',
+                retryable: false,
+                code: 'not_found',
+            );
+        }
+
+        if ($action === 'delete' && method_exists($record, 'trashed') && $record->trashed()) {
+            return $this->successResult($operation, $record);
+        }
+
+        if ($action === 'restore' && method_exists($record, 'trashed') && ! $record->trashed()) {
+            return $this->successResult($operation, $record);
         }
 
         $baseVersion = $operation['base_server_version'] ?? null;
@@ -338,8 +398,10 @@ class SyncController extends Controller
     private function saveJadwal(?Model $record, int $userId, string $clientUuid, array $payload): Jadwal
     {
         $validated = $this->validatePayload('jadwal', $payload);
-        $startAt = Carbon::parse((string) $validated['start_at']);
-        $endAt = Carbon::parse((string) $validated['end_at']);
+        $clock = app(\App\Support\Time\WorkspaceClock::class);
+        $owner = \App\Models\User::query()->with('profile')->find($userId);
+        $startAt = $clock->parseInputToWallClock((string) $validated['start_at'], $owner);
+        $endAt = $clock->parseInputToWallClock((string) $validated['end_at'], $owner);
         $jadwal = $record instanceof Jadwal
             ? $record
             : new Jadwal(['user_id' => $userId, 'sync_uuid' => $clientUuid]);
@@ -347,11 +409,11 @@ class SyncController extends Controller
         $jadwal->fill([
             'user_id' => $userId,
             'sync_uuid' => $clientUuid,
-            'matkul_id_list' => null,
+            'matkul_id_list' => $record instanceof Jadwal ? $record->matkul_id_list : null,
             'jenis' => $this->typeToJenis((string) $validated['type']),
             'tanggal_mulai' => $startAt->toDateString(),
             'tanggal_selesai' => $endAt->toDateString(),
-            'semester' => null,
+            'semester' => $record instanceof Jadwal ? $record->semester : null,
             'catatan_tambahan' => $this->nullableText($validated['notes'] ?? null),
             'title' => trim((string) $validated['title']),
             'location' => $this->nullableText($validated['location'] ?? null),
@@ -360,9 +422,10 @@ class SyncController extends Controller
             'is_completed' => (bool) ($validated['completed'] ?? false),
         ]);
         $jadwal->save();
-        $this->kuliahScheduleService->appendMatkulDetailsForUser([$jadwal], $userId);
+        $fresh = $jadwal->fresh() ?? $jadwal;
+        $this->kuliahScheduleService->appendMatkulDetailsForUser([$fresh], $userId);
 
-        return $jadwal->fresh() ?? $jadwal;
+        return $fresh;
     }
 
     /**
@@ -410,16 +473,16 @@ class SyncController extends Controller
         $rules = match ($entityType) {
             'catatan' => [
                 'judul' => ['required', 'string', 'max:180'],
-                'isi' => ['required', 'string'],
+                'isi' => WorkspacePayloadLimits::catatanIsiRules(),
                 'tanggal' => ['required', 'date'],
                 'show_preview' => ['nullable', 'boolean'],
                 'status_sampah' => ['nullable', 'boolean'],
             ],
             'keuangan' => [
                 'jenis' => ['required', 'in:pemasukan,pengeluaran'],
-                'kategori' => ['required', 'string', 'max:255'],
-                'deskripsi' => ['nullable', 'string'],
-                'nominal' => ['required', 'numeric', 'min:0'],
+                'kategori' => WorkspacePayloadLimits::keuanganKategoriRules(),
+                'deskripsi' => WorkspacePayloadLimits::mysqlTextRules(),
+                'nominal' => WorkspacePayloadLimits::keuanganNominalRules(),
                 'tanggal' => ['required', 'date'],
             ],
             'todolist' => [
@@ -435,7 +498,7 @@ class SyncController extends Controller
                 'start_at' => ['required', 'date', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31 23:59:59'],
                 'end_at' => ['required', 'date', 'after:start_at', 'before_or_equal:2100-12-31 23:59:59'],
                 'location' => ['nullable', 'string', 'max:180'],
-                'notes' => ['nullable', 'string'],
+                'notes' => WorkspacePayloadLimits::mysqlTextRules(),
                 'completed' => ['nullable', 'boolean'],
             ],
             'reminder' => [
@@ -574,17 +637,31 @@ class SyncController extends Controller
 
     /**
      * @param  array<string, mixed>  $operation
+     * @param  array<string, list<string>>|null  $fields
      * @return array<string, mixed>
      */
-    private function failedResult(array $operation, string $message, string $status = 'failed'): array
-    {
+    private function failedResult(
+        array $operation,
+        string $message,
+        string $status = 'failed',
+        bool $retryable = true,
+        string $code = 'sync_failed',
+        ?array $fields = null,
+    ): array {
+        $error = [
+            'code' => $code,
+            'message' => $message,
+        ];
+        if ($fields !== null && $fields !== []) {
+            $error['fields'] = $fields;
+        }
+
         return [
             'operation_id' => $operation['operation_id'],
             'entity_type' => $operation['entity_type'],
             'status' => $status,
-            'error' => [
-                'message' => $message,
-            ],
+            'retryable' => $retryable,
+            'error' => $error,
         ];
     }
 

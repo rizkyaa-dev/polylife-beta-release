@@ -8,6 +8,7 @@ use App\Models\Keuangan;
 use App\Models\Reminder;
 use App\Models\Todolist;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Route;
 
 beforeEach(function () {
@@ -20,21 +21,21 @@ beforeEach(function () {
 dataset('mobile CRUD resources', [
     'catatan' => ['catatan', Catatan::class, [
         'judul' => 'Catatan API', 'isi' => 'Isi privat', 'tanggal' => '2026-10-02',
-    ], 'judul', 'Catatan diperbarui'],
+    ], 'judul', 'Catatan diperbarui', []],
     'keuangan' => ['keuangan', Keuangan::class, [
         'jenis' => 'pengeluaran', 'kategori' => 'Makan', 'nominal' => 25000, 'tanggal' => '2026-10-02',
-    ], 'kategori', 'Transport'],
+    ], 'kategori', 'Transport', ['bulan' => '2026-10']],
     'jadwal' => ['jadwal', Jadwal::class, [
         'title' => 'Agenda API', 'type' => 'personal',
         'start_at' => '2026-10-03 09:00:00', 'end_at' => '2026-10-03 10:00:00',
-    ], 'title', 'Agenda diperbarui'],
+    ], 'title', 'Agenda diperbarui', []],
     'todolist' => ['todolist', Todolist::class, [
         'nama_item' => 'Tugas API', 'status' => false, 'reminder_enabled' => false,
-    ], 'nama_item', 'Tugas diperbarui'],
+    ], 'nama_item', 'Tugas diperbarui', []],
 ]);
 
 test('mobile resource supports create list update and delete', function (
-    string $resource, string $model, array $payload, string $field, string $updatedValue, string $method
+    string $resource, string $model, array $payload, string $field, string $updatedValue, array $indexQuery, string $method
 ) {
     $this->withToken($this->apiToken);
     $created = $this->postJson(route("api.v1.{$resource}.store"), $payload)
@@ -42,7 +43,7 @@ test('mobile resource supports create list update and delete', function (
     $id = $created->json('data.id');
     expect($model::findOrFail($id)->user_id)->toBe($this->apiUser->id);
 
-    $this->getJson(route("api.v1.{$resource}.index"))
+    $this->getJson(route("api.v1.{$resource}.index", $indexQuery))
         ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $id);
 
     if ($resource !== 'todolist') {
@@ -56,7 +57,7 @@ test('mobile resource supports create list update and delete', function (
     expect($model::findOrFail($id)->getAttribute($field))->toBe($updatedValue);
 
     $this->deleteJson(route("api.v1.{$resource}.destroy", [$resource => $id]))->assertOk();
-    $this->getJson(route("api.v1.{$resource}.index"))->assertOk()->assertJsonPath('meta.total', 0);
+    $this->getJson(route("api.v1.{$resource}.index", $indexQuery))->assertOk()->assertJsonPath('meta.total', 0);
     if ($resource === 'catatan') {
         expect($model::findOrFail($id)->status_sampah)->toBeTrue();
     } else {
@@ -74,16 +75,18 @@ test('mobile resource rejects invalid create payload', function (
 })->with('mobile CRUD resources');
 
 test('mobile resource hides another users records and rejects mutations', function (
-    string $resource, string $model, array $payload, string $field, string $updatedValue
+    string $resource, string $model, array $payload, string $field, string $updatedValue, array $indexQuery
 ) {
     $this->withToken($this->apiToken);
     $id = $this->postJson(route("api.v1.{$resource}.store"), $payload)->assertCreated()->json('data.id');
+    $this->getJson(route("api.v1.{$resource}.index", $indexQuery))
+        ->assertOk()->assertJsonPath('meta.total', 1);
     $other = User::factory()->create();
     $token = $other->createToken('other', [AuthController::MOBILE_API_ABILITY], now()->addDay())->plainTextToken;
     // Sanctum caches the authenticated user between requests in the same test application.
     $this->app['auth']->forgetGuards();
     $this->withToken($token);
-    $this->getJson(route("api.v1.{$resource}.index"))->assertOk()->assertJsonPath('meta.total', 0);
+    $this->getJson(route("api.v1.{$resource}.index", $indexQuery))->assertOk()->assertJsonPath('meta.total', 0);
     if ($resource !== 'todolist') {
         $this->getJson(route("api.v1.{$resource}.show", [$resource => $id]))->assertNotFound();
     }
@@ -240,4 +243,27 @@ test('every protected mobile endpoint rejects unauthenticated requests', functio
         }
     }
     expect($checked)->toBeGreaterThan(40);
+});
+
+test('keuangan index defaults to current month regardless of calendar date', function () {
+    $this->travelTo(Carbon::create(2027, 1, 15, 10, 0, 0, config('app.timezone')));
+
+    $token = $this->apiUser->createToken(
+        'future-month-test',
+        [AuthController::MOBILE_API_ABILITY],
+        now()->addDay()
+    )->plainTextToken;
+
+    $this->withToken($token);
+    $this->postJson(route('api.v1.keuangan.store'), [
+        'jenis' => 'pengeluaran',
+        'kategori' => 'Makan',
+        'nominal' => 15000,
+        'tanggal' => '2027-01-10',
+    ])->assertCreated();
+
+    $this->getJson(route('api.v1.keuangan.index'))
+        ->assertOk()
+        ->assertJsonPath('meta.selected_month', '2027-01')
+        ->assertJsonPath('meta.total', 1);
 });

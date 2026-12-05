@@ -10,6 +10,7 @@ use InvalidArgumentException;
 
 final class AiRunDispatcher
 {
+    public function __construct(private readonly ?AiRunStateManager $stateManager = null) {}
     public function dispatch(int $runId, ThinkingEffort $effort = ThinkingEffort::High): void
     {
         $connection = $this->connection();
@@ -33,6 +34,9 @@ final class AiRunDispatcher
     public function redispatchOrphaned(int $limit = 100): int
     {
         $cutoff = now()->subSeconds(max(30, (int) config('services.ai_redispatch_after_seconds', 120)));
+        $maxDispatchAttempts = max(1, (int) config('services.ai_max_dispatch_attempts', 3));
+        $stateManager = $this->stateManager ?? app(AiRunStateManager::class);
+
         $runs = AiChatRun::query()
             ->where('status', 'running')
             ->whereNull('heartbeat_at')
@@ -45,15 +49,41 @@ final class AiRunDispatcher
             ->limit(max(1, $limit))
             ->get();
 
+        $redispatched = 0;
+
         foreach ($runs as $run) {
+            if ($stateManager->failIfWorkerDidNotStart($run)) {
+                continue;
+            }
+
+            if ((int) $run->dispatch_attempts >= $maxDispatchAttempts) {
+                $stateManager->failIfWorkerDidNotStart($run, force: true);
+
+                continue;
+            }
+
+            $shouldDispatch = DB::transaction(function () use ($run, $maxDispatchAttempts): bool {
+                $lockedRun = AiRunLock::find($run->id);
+
+                return $lockedRun !== null
+                    && $lockedRun->status === 'running'
+                    && $lockedRun->heartbeat_at === null
+                    && (int) $lockedRun->dispatch_attempts < $maxDispatchAttempts;
+            }, 3);
+
+            if (! $shouldDispatch) {
+                continue;
+            }
+
             $effort = $run->session?->user?->aiAssistant?->thinking_effort;
             $this->dispatch(
                 $run->id,
                 $effort instanceof ThinkingEffort ? $effort : ThinkingEffort::High
             );
+            $redispatched++;
         }
 
-        return $runs->count();
+        return $redispatched;
     }
 
     private function queueFor(ThinkingEffort $effort): string

@@ -9,8 +9,11 @@
                 <ul class="space-y-3">
                     @foreach($todosPrioritas as $todo)
                         @php
+                            $elapsedSeconds = $todo->status && $todo->updated_at
+                                ? max(0, (int) $todo->updated_at->diffInSeconds(now(), false))
+                                : 0;
                             $secondsLeft = $todo->status
-                                ? max(0, 600 - now()->diffInSeconds($todo->updated_at ?? now()))
+                                ? max(0, 600 - $elapsedSeconds)
                                 : null;
                             $minutesLeft = $secondsLeft ? (int) ceil($secondsLeft / 60) : null;
                         @endphp
@@ -38,7 +41,7 @@
                                 @endif
                                 <p class="text-xs text-gray-500 dark:text-slate-400" data-todo-meta>
                                     @if($todo->status)
-                                        Ditandai selesai {{ $todo->updated_at?->diffForHumans() }} â€¢ hilang dalam {{ $minutesLeft }} menit
+                                        Ditandai selesai {{ $todo->updated_at?->diffForHumans() }} • hilang dalam {{ $minutesLeft }} menit
                                     @else
                                         Centang untuk menandai selesai.
                                     @endif

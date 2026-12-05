@@ -8,6 +8,7 @@ use App\Services\Ai\Contracts\AiToolInterface;
 use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\ProposalFreshnessGuard;
 use App\Services\Ai\UserTimeContext;
+use App\Support\Validation\WorkspacePayloadLimits;
 
 final class SetFinanceBudgetTool implements AiToolInterface
 {
@@ -50,6 +51,12 @@ final class SetFinanceBudgetTool implements AiToolInterface
         $nominal = (float) ($arguments['nominal_limit'] ?? 0);
         if ($category === '' || $nominal < 1000) {
             throw new AiActionException('Kategori dan batas anggaran minimal Rp1.000 wajib diisi.');
+        }
+        if (mb_strlen($category) > WorkspacePayloadLimits::MAX_KEUANGAN_KATEGORI_LENGTH) {
+            throw new AiActionException('Nama kategori anggaran maksimal 100 karakter.');
+        }
+        if (! is_finite($nominal) || $nominal > (float) WorkspacePayloadLimits::MAX_DECIMAL_14_2) {
+            throw new AiActionException('Nominal plafon anggaran maksimal Rp999.999.999.999,99.');
         }
         $month = isset($arguments['month'])
             ? $this->timeContext->parse($user, $arguments['month'].'-01')

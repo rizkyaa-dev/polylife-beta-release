@@ -17,7 +17,7 @@ class UpcomingRemindersQuery
             ->with(['todolist', 'tugas', 'jadwal', 'kegiatan'])
             ->where('user_id', $userId)
             ->where('aktif', true)
-            ->where('waktu_reminder', '>=', $now)
+            ->where('waktu_reminder', '>=', $now->format('Y-m-d H:i:s'))
             ->orderBy('waktu_reminder')
             ->take($limit)
             ->get();

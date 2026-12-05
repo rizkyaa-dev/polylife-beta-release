@@ -56,7 +56,7 @@ PolyLife hadir dengan antarmuka modern yang responsif (Blade + Tailwind CSS), ar
 - **Konfigurasi Nilai Mutu**: Penyesuaian rentang skor dan bobot huruf mutu (A, B+, B, dst.) sesuai standar masing-masing kampus/program studi.
 
 ### 7. 🤖 AI Assistant & Science Execution Sandbox
-- **Chat Asisten Mahasiswa**: Tanya jawab materi dan bantuan produktivitas dengan dukungan model LLM (Gemini / OpenAI / DeepSeek).
+- **Chat Asisten Mahasiswa**: Tanya jawab materi dan bantuan produktivitas dengan Gemini, OpenAI, DeepSeek, atau [provider lokal](docs/AI_OPERATIONS.md#local-model-providers) seperti LM Studio, vLLM, dan Ollama.
 - **Client-Side Science Sandbox**: Eksekusi komputasi ilmiah dan analisis formula secara aman di sisi browser klien (QuickJS Web Worker).
 
 ### 8. 👥 Multi-Role & Institusi Kampus

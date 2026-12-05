@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_ver/core/config/app_mode.dart';
 import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/network/api_client.dart';
+import 'package:mobile_ver/core/utils/local_date_time.dart';
 import 'package:mobile_ver/features/auth/providers/auth_provider.dart';
 import 'package:mobile_ver/features/reminder/models/upcoming_reminder.dart';
 
@@ -113,22 +114,30 @@ class UpcomingReminderNotifier
     final now = DateTime.now();
     final rows = await db.query(
       'reminder_local',
-      where:
-          'user_id = ? AND deleted_locally = 0 AND active = 1 AND scheduled_at >= ?',
-      whereArgs: [userId, now.toIso8601String()],
-      orderBy: 'scheduled_at ASC, local_int_id ASC',
-      limit: 1,
+      where: 'user_id = ? AND deleted_locally = 0 AND active = 1',
+      whereArgs: [userId],
     );
 
     if (rows.isEmpty) return null;
 
-    final row = rows.first;
-    final scheduledAt = DateTime.tryParse(
-      row['scheduled_at']?.toString() ?? '',
-    );
-    final secondsLeft = scheduledAt == null
-        ? 0
-        : scheduledAt.difference(now).inSeconds.clamp(0, 1 << 31);
+    Map<String, Object?>? bestRow;
+    DateTime? bestScheduledAt;
+    for (final row in rows) {
+      final candidate = parseLocalDateTime(row['scheduled_at']);
+      if (candidate == null || candidate.isBefore(now)) {
+        continue;
+      }
+      if (bestScheduledAt == null || candidate.isBefore(bestScheduledAt)) {
+        bestScheduledAt = candidate;
+        bestRow = row;
+      }
+    }
+
+    if (bestRow == null || bestScheduledAt == null) return null;
+
+    final row = bestRow;
+    final scheduledAt = bestScheduledAt;
+    final secondsLeft = scheduledAt.difference(now).inSeconds.clamp(0, 1 << 31);
 
     return UpcomingReminder(
       id:

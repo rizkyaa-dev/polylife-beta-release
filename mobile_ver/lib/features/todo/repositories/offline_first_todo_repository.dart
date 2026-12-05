@@ -1,12 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:sqflite/sqflite.dart';
 
 import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
+import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
 import 'package:mobile_ver/core/sync/sync_uuid.dart';
+import 'package:mobile_ver/core/utils/local_date_time.dart';
 import 'package:mobile_ver/features/todo/models/todo_item.dart';
 import 'package:mobile_ver/features/todo/repositories/todo_repository.dart';
 
@@ -40,13 +41,28 @@ class OfflineFirstTodoRepository implements TodoRepository {
       orderBy: 'completed ASC, due_at IS NULL ASC, due_at ASC, created_at DESC',
     );
 
-    return rows.map(_fromRow).toList();
+    final items = rows.map(_fromRow).toList()
+      ..sort((a, b) {
+        if (a.completed != b.completed) {
+          return a.completed ? 1 : -1;
+        }
+        final dueA = a.dueDate;
+        final dueB = b.dueDate;
+        if (dueA == null && dueB != null) return 1;
+        if (dueA != null && dueB == null) return -1;
+        if (dueA != null && dueB != null) {
+          final byDue = dueA.compareTo(dueB);
+          if (byDue != 0) return byDue;
+        }
+        return b.createdAt.compareTo(a.createdAt);
+      });
+
+    return items;
   }
 
   @override
   Future<TodoItem> create(TodoItem item) async {
     final localUuid = SyncUuid.v4();
-    final operationId = SyncUuid.v4();
     final now = DateTime.now().toIso8601String();
     final payload = _toPayload(item);
     final localId = _localId(localUuid);
@@ -60,7 +76,9 @@ class OfflineFirstTodoRepository implements TodoRepository {
         'title': item.title.trim(),
         'description': item.description.trim(),
         'completed': item.completed ? 1 : 0,
-        'due_at': item.dueDate?.toIso8601String(),
+        'due_at': item.dueDate == null
+            ? null
+            : toLocalWallClock(item.dueDate!).toIso8601String(),
         'priority': item.priority == TodoPriority.high ? 'high' : 'normal',
         'server_version': 0,
         'sync_status': SyncStatus.pendingCreate.wireName,
@@ -69,16 +87,17 @@ class OfflineFirstTodoRepository implements TodoRepository {
         'updated_at': now,
         'dirty_at': now,
       });
-      await SyncService.enqueue(
+      await SyncOutboxManager.enqueueUpsert(
         txn,
-        operationId: operationId,
         userId: userId,
         entityType: 'todolist',
         entityLocalUuid: localUuid,
         entityServerId: null,
-        action: 'create',
+        currentSyncStatus: SyncStatus.pendingCreate.wireName,
+        requestedAction: 'create',
         payload: payload,
         baseServerVersion: null,
+        now: now,
       );
     });
 
@@ -92,31 +111,39 @@ class OfflineFirstTodoRepository implements TodoRepository {
 
   @override
   Future<TodoItem> update(TodoItem item) async {
-    final row = await _findRow(item);
-    if (row == null) {
-      throw Exception('Todo lokal tidak ditemukan');
-    }
-
-    final localUuid = row['local_uuid']?.toString() ?? item.localUuid;
-    final serverId = (row['server_id'] as num?)?.toInt();
-    final serverVersion = (row['server_version'] as num?)?.toInt() ?? 0;
-    final operationId = SyncUuid.v4();
     final now = DateTime.now().toIso8601String();
     final payload = _toPayload(item);
-    final currentStatus =
-        row['sync_status']?.toString() ?? SyncStatus.synced.wireName;
-    final nextStatus = currentStatus == SyncStatus.pendingCreate.wireName
-        ? SyncStatus.pendingCreate.wireName
-        : SyncStatus.pendingUpdate.wireName;
+
+    late String localUuid;
+    int? serverId;
+    late int serverVersion;
+    late String nextStatus;
 
     await (await _database).transaction((txn) async {
+      final row = await _findRowInTxn(txn, item);
+      if (row == null) {
+        throw Exception('Todo lokal tidak ditemukan');
+      }
+
+      localUuid = row['local_uuid']?.toString() ?? item.localUuid;
+      serverId = (row['server_id'] as num?)?.toInt();
+      serverVersion = (row['server_version'] as num?)?.toInt() ?? 0;
+      final currentStatus =
+          row['sync_status']?.toString() ?? SyncStatus.synced.wireName;
+      nextStatus =
+          currentStatus == SyncStatus.pendingCreate.wireName || serverId == null
+          ? SyncStatus.pendingCreate.wireName
+          : SyncStatus.pendingUpdate.wireName;
+
       await txn.update(
         'todo_local',
         {
           'title': item.title.trim(),
           'description': item.description.trim(),
           'completed': item.completed ? 1 : 0,
-          'due_at': item.dueDate?.toIso8601String(),
+          'due_at': item.dueDate == null
+              ? null
+              : toLocalWallClock(item.dueDate!).toIso8601String(),
           'priority': item.priority == TodoPriority.high ? 'high' : 'normal',
           'sync_status': nextStatus,
           'updated_at': now,
@@ -126,30 +153,18 @@ class OfflineFirstTodoRepository implements TodoRepository {
         whereArgs: [localUuid],
       );
 
-      if (currentStatus == SyncStatus.pendingCreate.wireName) {
-        await txn.update(
-          'sync_outbox',
-          {
-            'payload_json': jsonEncode(payload),
-            'updated_at': now,
-            'status': 'pending',
-          },
-          where: 'entity_local_uuid = ? AND entity_type = ? AND action = ?',
-          whereArgs: [localUuid, 'todolist', 'create'],
-        );
-      } else {
-        await SyncService.enqueue(
-          txn,
-          operationId: operationId,
-          userId: userId,
-          entityType: 'todolist',
-          entityLocalUuid: localUuid,
-          entityServerId: serverId,
-          action: 'update',
-          payload: payload,
-          baseServerVersion: serverId == null ? null : serverVersion,
-        );
-      }
+      await SyncOutboxManager.enqueueUpsert(
+        txn,
+        userId: userId,
+        entityType: 'todolist',
+        entityLocalUuid: localUuid,
+        entityServerId: serverId,
+        currentSyncStatus: currentStatus,
+        requestedAction: 'update',
+        payload: payload,
+        baseServerVersion: serverVersion,
+        now: now,
+      );
     });
 
     unawaited(_syncService.pushPending(userId));
@@ -163,29 +178,38 @@ class OfflineFirstTodoRepository implements TodoRepository {
 
   @override
   Future<void> delete(int id) async {
-    final row = await _findRowById(id);
-    if (row == null) {
-      return;
-    }
-
-    final localUuid = row['local_uuid']?.toString() ?? '';
-    final serverId = (row['server_id'] as num?)?.toInt();
-    final serverVersion = (row['server_version'] as num?)?.toInt() ?? 0;
-    final currentStatus =
-        row['sync_status']?.toString() ?? SyncStatus.synced.wireName;
     final now = DateTime.now().toIso8601String();
+    var found = false;
 
     await (await _database).transaction((txn) async {
-      if (currentStatus == SyncStatus.pendingCreate.wireName) {
+      final row = await _findRowByIdInTxn(txn, id);
+      if (row == null) {
+        return;
+      }
+      found = true;
+
+      final localUuid = row['local_uuid']?.toString() ?? '';
+      final serverId = (row['server_id'] as num?)?.toInt();
+      final serverVersion = (row['server_version'] as num?)?.toInt() ?? 0;
+      final currentStatus =
+          row['sync_status']?.toString() ?? SyncStatus.synced.wireName;
+
+      final shouldHardDelete = await SyncOutboxManager.enqueueDelete(
+        txn,
+        userId: userId,
+        entityType: 'todolist',
+        entityLocalUuid: localUuid,
+        entityServerId: serverId,
+        currentSyncStatus: currentStatus,
+        baseServerVersion: serverVersion,
+        now: now,
+      );
+
+      if (shouldHardDelete) {
         await txn.delete(
           'todo_local',
           where: 'local_uuid = ?',
           whereArgs: [localUuid],
-        );
-        await txn.delete(
-          'sync_outbox',
-          where: 'entity_local_uuid = ? AND entity_type = ?',
-          whereArgs: [localUuid, 'todolist'],
         );
       } else {
         await txn.update(
@@ -199,27 +223,19 @@ class OfflineFirstTodoRepository implements TodoRepository {
           where: 'local_uuid = ?',
           whereArgs: [localUuid],
         );
-
-        await SyncService.enqueue(
-          txn,
-          operationId: SyncUuid.v4(),
-          userId: userId,
-          entityType: 'todolist',
-          entityLocalUuid: localUuid,
-          entityServerId: serverId,
-          action: 'delete',
-          payload: const <String, dynamic>{},
-          baseServerVersion: serverId == null ? null : serverVersion,
-        );
       }
     });
 
-    unawaited(_syncService.pushPending(userId));
+    if (found) {
+      unawaited(_syncService.pushPending(userId));
+    }
   }
 
-  Future<Map<String, Object?>?> _findRow(TodoItem item) async {
+  Future<Map<String, Object?>?> _findRowInTxn(
+    DatabaseExecutor db,
+    TodoItem item,
+  ) async {
     if (item.localUuid.isNotEmpty) {
-      final db = await _database;
       final rows = await db.query(
         'todo_local',
         where: 'local_uuid = ?',
@@ -229,11 +245,13 @@ class OfflineFirstTodoRepository implements TodoRepository {
       if (rows.isNotEmpty) return rows.first;
     }
 
-    return _findRowById(item.id);
+    return _findRowByIdInTxn(db, item.id);
   }
 
-  Future<Map<String, Object?>?> _findRowById(int id) async {
-    final db = await _database;
+  Future<Map<String, Object?>?> _findRowByIdInTxn(
+    DatabaseExecutor db,
+    int id,
+  ) async {
     final rows = await db.query(
       'todo_local',
       where: 'user_id = ? AND (server_id = ? OR local_int_id = ?)',
@@ -247,7 +265,7 @@ class OfflineFirstTodoRepository implements TodoRepository {
   TodoItem _fromRow(Map<String, Object?> row) {
     final serverId = (row['server_id'] as num?)?.toInt();
     final localUuid = row['local_uuid']?.toString() ?? '';
-    final dueAt = DateTime.tryParse(row['due_at']?.toString() ?? '');
+    final dueAt = parseLocalDateTime(row['due_at']);
     final priority = row['priority']?.toString() == 'high'
         ? TodoPriority.high
         : TodoPriority.normal;
@@ -261,7 +279,7 @@ class OfflineFirstTodoRepository implements TodoRepository {
       title: row['title']?.toString() ?? '',
       description: row['description']?.toString() ?? '',
       createdAt:
-          DateTime.tryParse(row['created_at']?.toString() ?? '') ??
+          parseLocalDateTime(row['created_at']) ??
           DateTime.now(),
       dueDate: dueAt,
       priority: priority,
@@ -270,7 +288,7 @@ class OfflineFirstTodoRepository implements TodoRepository {
   }
 
   Map<String, dynamic> _toPayload(TodoItem item) {
-    final dueDate = item.dueDate;
+    final dueDate = item.dueDate == null ? null : toLocalWallClock(item.dueDate!);
     return {
       'nama_item': item.title.trim(),
       'status': item.completed,

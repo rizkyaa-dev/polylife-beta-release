@@ -225,6 +225,8 @@ class AiWorkspaceViewTest extends TestCase
 
     public function test_workspace_resumes_an_active_run_with_inline_thinking_state(): void
     {
+        config(['services.ai_provider' => 'deepseek']);
+
         $user = User::factory()->create(['email_verified_at' => now(), 'account_status' => 'active']);
         $session = AiChatSession::create(['user_id' => $user->id, 'title' => 'Masih berpikir']);
         $branch = $session->branches()->create();

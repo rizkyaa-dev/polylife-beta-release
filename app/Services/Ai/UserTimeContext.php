@@ -3,30 +3,40 @@
 namespace App\Services\Ai;
 
 use App\Models\User;
+use App\Support\Time\WorkspaceClock;
 use Carbon\CarbonImmutable;
 use DateTimeZone;
-use Throwable;
 
 final class UserTimeContext
 {
+    public function __construct(private readonly ?WorkspaceClock $clock = null) {}
+
     public function timezone(User $user): DateTimeZone
     {
-        $candidate = trim((string) ($user->profile?->timezone ?: config('app.dashboard_timezone')));
-
-        try {
-            return new DateTimeZone($candidate !== '' ? $candidate : 'Asia/Jakarta');
-        } catch (Throwable) {
-            return new DateTimeZone('Asia/Jakarta');
-        }
+        return $this->workspaceClock()->timezone($user);
     }
 
     public function now(User $user): CarbonImmutable
     {
-        return CarbonImmutable::now($this->timezone($user));
+        return $this->workspaceClock()->nowImmutable($user);
     }
 
     public function parse(User $user, mixed $value): CarbonImmutable
     {
-        return CarbonImmutable::parse($value, $this->timezone($user));
+        $tz = $this->timezone($user);
+
+        return CarbonImmutable::parse(trim((string) $value), $tz)->setTimezone($tz);
+    }
+
+    public function parseWallClock(User $user, mixed $rawValue): ?CarbonImmutable
+    {
+        $parsed = $this->workspaceClock()->parseWallClockFromRaw($rawValue, $user);
+
+        return $parsed ? CarbonImmutable::instance($parsed) : null;
+    }
+
+    private function workspaceClock(): WorkspaceClock
+    {
+        return $this->clock ?? app(WorkspaceClock::class);
     }
 }

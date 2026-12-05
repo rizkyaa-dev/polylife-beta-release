@@ -135,21 +135,7 @@ class GeminiLlmClient implements LlmClientInterface
      */
     private function formatTools(array $tools): array
     {
-        return array_map(fn (array $tool): array => $this->normalizeSchemaTypes($tool), $tools);
-    }
-
-    /** @return array<string, mixed> */
-    private function normalizeSchemaTypes(array $value): array
-    {
-        foreach ($value as $key => $item) {
-            if ($key === 'type' && is_string($item)) {
-                $value[$key] = strtoupper($item);
-            } elseif (is_array($item)) {
-                $value[$key] = $this->normalizeSchemaTypes($item);
-            }
-        }
-
-        return $value;
+        return array_map(fn (array $tool): array => LlmToolSchemaNormalizer::forGeminiTool($tool), $tools);
     }
 
     /**
@@ -159,6 +145,7 @@ class GeminiLlmClient implements LlmClientInterface
     private function formatMessages(array $messages): array
     {
         $contents = [];
+        $lastWasToolTurn = false;
 
         foreach ($messages as $msg) {
             $role = $msg->role === 'assistant' ? 'model' : 'user';
@@ -166,23 +153,28 @@ class GeminiLlmClient implements LlmClientInterface
             if ($msg->role === 'tool') {
                 $functionResponse = [
                     'name' => $msg->toolResult['tool_name'] ?? 'unknown',
-                    'response' => $msg->toolResult['result'] ?? [],
+                    'response' => $this->toJsonObject($msg->toolResult['result'] ?? []),
                 ];
                 if (filled($msg->toolResult['call_id'] ?? null)) {
                     $functionResponse['id'] = $msg->toolResult['call_id'];
                 }
-                $contents[] = [
-                    'role' => 'user',
-                    'parts' => [
-                        [
-                            'functionResponse' => $functionResponse,
-                        ],
-                    ],
-                ];
+
+                $part = ['functionResponse' => $functionResponse];
+                if ($lastWasToolTurn && $contents !== []) {
+                    $lastIndex = count($contents) - 1;
+                    $contents[$lastIndex]['parts'][] = $part;
+                } else {
+                    $contents[] = [
+                        'role' => 'user',
+                        'parts' => [$part],
+                    ];
+                }
+                $lastWasToolTurn = true;
 
                 continue;
             }
 
+            $lastWasToolTurn = false;
             $parts = [];
             if ($msg->content !== null && $msg->content !== '') {
                 $parts[] = ['text' => $msg->content];
@@ -193,7 +185,7 @@ class GeminiLlmClient implements LlmClientInterface
                     'functionCall' => [
                         'id' => $call->id,
                         'name' => $call->name,
-                        'args' => $call->arguments,
+                        'args' => $this->toJsonObject($call->arguments),
                     ],
                 ];
             }
@@ -207,5 +199,19 @@ class GeminiLlmClient implements LlmClientInterface
         }
 
         return $contents;
+    }
+
+    /** @return array<string, mixed>|object */
+    private function toJsonObject(mixed $value): array|object
+    {
+        if ($value === [] || $value === null) {
+            return (object) [];
+        }
+
+        if (! is_array($value) || array_is_list($value)) {
+            return ['result' => $value];
+        }
+
+        return $value;
     }
 }

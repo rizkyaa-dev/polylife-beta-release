@@ -56,7 +56,7 @@ jobs:
       packages: write
 
     outputs:
-      image: ${{ steps.meta.outputs.tags }}
+      digest: ${{ steps.build.outputs.digest }}
 
     steps:
       - name: Checkout code
@@ -82,6 +82,7 @@ jobs:
             type=raw,value=latest
 
       - name: Build & Push Docker Image
+        id: build
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -96,49 +97,28 @@ jobs:
     name: Deploy ke VPS
     runs-on: ubuntu-latest
     needs: build-and-push
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT }}
+          fingerprint: ${{ secrets.SERVER_FINGERPRINT }}
+          envs: GHCR_TOKEN,IMAGE_DIGEST
+          command_timeout: 18m
           script: |
             set -e
-
-            echo "🚀 Mulai deployment..."
-
-            # Login ke GHCR
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-
-            # Masuk ke folder project (pastikan folder ini sudah ada di server)
-            cd /opt/polylife
-
-            # Pull image terbaru
-            docker pull ghcr.io/${{ github.repository }}:latest
-
-            # Update container tanpa downtime besar
-            docker compose up -d --remove-orphans
-
-            # Tunggu container siap dengan cerdas
-            echo "⏳ Menunggu database ready..."
-            until docker compose exec -T db mysqladmin ping -h "localhost" --silent; do
-              echo "Database belum siap, menunggu 2 detik..."
-              sleep 2
-            done
-
-            # TAMBAHKAN BARIS INI: Beri jeda agar MySQL selesai restart final (Prank MySQL)
-            echo "Database terdeteksi, menunggu pemanasan final..."
-            sleep 15
-
-            # Jalankan migrasi database
-            docker compose exec -T app php artisan migrate --force --no-interaction
-            docker compose exec -T app php artisan optimize
-
-            # Bersihkan image Docker lama yang tidak lagi dipakai setelah deploy berhasil.
-            docker image prune -f
-            docker system df
-
-            echo "✅ Deployment selesai!"
+            printf '%s' "$GHCR_TOKEN" | sudo -n /usr/local/sbin/polylife-deploy login
+            unset GHCR_TOKEN
+            sudo -n /usr/local/sbin/polylife-deploy deploy "$IMAGE_DIGEST"

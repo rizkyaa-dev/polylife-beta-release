@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Keuangan;
 
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Foundation\Http\FormRequest;
 
 abstract class KeuanganRequest extends FormRequest
@@ -15,9 +16,9 @@ abstract class KeuanganRequest extends FormRequest
     {
         return [
             'jenis' => ['required', 'in:pemasukan,pengeluaran'],
-            'kategori' => ['required', 'string', 'max:255'],
-            'deskripsi' => ['nullable', 'string'],
-            'nominal' => ['required', 'numeric', 'min:0'],
+            'kategori' => WorkspacePayloadLimits::keuanganKategoriRules(),
+            'deskripsi' => WorkspacePayloadLimits::mysqlTextRules(),
+            'nominal' => WorkspacePayloadLimits::keuanganNominalRules(),
             'tanggal' => ['required', 'date'],
         ];
     }

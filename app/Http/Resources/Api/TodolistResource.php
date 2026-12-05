@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api;
 
+use App\Support\Time\WorkspaceClock;
 use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -38,17 +39,11 @@ class TodolistResource extends JsonResource
             return null;
         }
 
-        $timezone = config('app.dashboard_timezone', env('APP_DASHBOARD_TIMEZONE', 'Asia/Jakarta'));
-        $rawDatetime = $reminder->getRawOriginal('waktu_reminder');
+        $owner = $this->resource->relationLoaded('user') ? $this->user : null;
 
-        if (! $rawDatetime) {
-            return $reminder->waktu_reminder?->copy()->setTimezone($timezone);
-        }
-
-        try {
-            return Carbon::createFromFormat('Y-m-d H:i:s', $rawDatetime, $timezone);
-        } catch (\Throwable $e) {
-            return $reminder->waktu_reminder?->copy()->setTimezone($timezone);
-        }
+        return app(WorkspaceClock::class)->parseWallClockFromRaw(
+            $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
+            $owner
+        );
     }
 }

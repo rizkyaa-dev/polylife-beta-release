@@ -17,6 +17,8 @@ final class AiRunErrorPresenter
             'provider_response_truncated' => 'Jawaban AI terpotong sebelum selesai. Pesanmu aman dan bisa dicoba lagi.',
             'provider_response_invalid' => 'Penyedia AI mengirim respons yang tidak valid. Pesanmu aman dan bisa dicoba lagi.',
             'provider_response_blocked' => 'Penyedia AI tidak dapat menjawab permintaan ini. Coba sesuaikan permintaanmu.',
+            'lmstudio_no_loaded_model' => 'Belum ada model chat yang dimuat di LM Studio. Muat model pilihanmu, lalu coba lagi.',
+            'lmstudio_multiple_loaded_models' => 'Ada beberapa model chat yang dimuat di LM Studio. Sisakan satu model atau pilih ID model di AI_LOCAL_MODEL.',
             'coding_agent_invalid_response' => 'Agen coding belum menghasilkan artifact yang valid. Pesanmu aman dan bisa dicoba lagi.',
             'provider_authentication', 'provider_request_invalid' => 'Layanan AI belum dapat memproses permintaan ini. Hubungi pengelola aplikasi.',
             'run_lease_expired' => 'Proses sebelumnya terhenti sebelum selesai. Pesanmu aman dan bisa dicoba lagi.',

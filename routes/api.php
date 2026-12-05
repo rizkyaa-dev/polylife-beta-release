@@ -106,6 +106,18 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             ->whereNumber('todolist')
             ->name('api.v1.todolist.destroy');
 
+        Route::get('keuangan/statistik', [\App\Http\Controllers\Api\KeuanganStatistikController::class, 'index'])
+            ->name('api.v1.keuangan.statistik');
+        Route::get('keuangan/anggaran', [\App\Http\Controllers\Api\KeuanganBudgetController::class, 'index'])
+            ->name('api.v1.keuangan.anggaran.index');
+        Route::post('keuangan/anggaran', [\App\Http\Controllers\Api\KeuanganBudgetController::class, 'store'])
+            ->middleware($userWriteMiddleware)
+            ->name('api.v1.keuangan.anggaran.store');
+        Route::delete('keuangan/anggaran/{budget}', [\App\Http\Controllers\Api\KeuanganBudgetController::class, 'destroy'])
+            ->middleware($userWriteMiddleware)
+            ->whereNumber('budget')
+            ->name('api.v1.keuangan.anggaran.destroy');
+
         Route::get('keuangan', [KeuanganController::class, 'index'])->name('api.v1.keuangan.index');
         Route::post('keuangan', [KeuanganController::class, 'store'])->middleware($userWriteMiddleware)->name('api.v1.keuangan.store');
         Route::get('keuangan/{keuangan}', [KeuanganController::class, 'show'])

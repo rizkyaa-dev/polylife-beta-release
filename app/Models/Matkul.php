@@ -28,6 +28,22 @@ class Matkul extends Model
         'catatan',
     ];
 
+    /**
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'kelas' => '',
+        'dosen' => '',
+        'semester' => 1,
+        'sks' => 2,
+        'hari' => '',
+        'jam_mulai' => '',
+        'jam_selesai' => '',
+        'ruangan' => '',
+        'warna_label' => '#2563eb',
+        'catatan' => '',
+    ];
+
     public function user()
     {
         return $this->belongsTo(User::class);

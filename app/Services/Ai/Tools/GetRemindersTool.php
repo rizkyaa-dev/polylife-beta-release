@@ -53,8 +53,8 @@ final class GetRemindersTool implements AiToolInterface
                 'target_type' => $this->targetType($reminder),
                 'target_name' => $this->targetName($reminder),
                 'waktu_reminder' => $this->timeContext
-                    ->parse($user, $reminder->getRawOriginal('waktu_reminder'))
-                    ->toIso8601String(),
+                    ->parseWallClock($user, $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder)
+                    ?->toIso8601String(),
                 'aktif' => $reminder->aktif,
             ])->all();
 

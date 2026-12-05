@@ -6,6 +6,7 @@ use App\Actions\Catatan\SaveCatatanAction;
 use App\Models\Catatan;
 use App\Models\User;
 use App\Services\Ai\ProposalFreshnessGuard;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 
@@ -23,7 +24,7 @@ final class UpdateCatatanAction implements AiWriteAction
         return Validator::make($payload, [
             'catatan_id' => ['required', 'integer'],
             'judul' => ['required', 'string', 'max:150'],
-            'isi' => ['required', 'string'],
+            'isi' => WorkspacePayloadLimits::catatanIsiRules(),
             'tanggal' => ['required', 'date_format:Y-m-d'],
             'show_preview' => ['required', 'boolean'],
             'expected_record_hash' => ProposalFreshnessGuard::validationRules(),

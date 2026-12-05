@@ -3,9 +3,9 @@
 namespace App\Http\Resources\Api;
 
 use App\Models\Reminder;
+use App\Support\Time\WorkspaceClock;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Illuminate\Support\Carbon;
 
 class ReminderItemResource extends JsonResource
 {
@@ -23,7 +23,11 @@ class ReminderItemResource extends JsonResource
     public function toArray(Request $request): array
     {
         $targetType = $this->targetType();
-        $scheduledAt = $this->waktu_reminder;
+        $owner = $this->resource->relationLoaded('user') ? $this->user : null;
+        $scheduledAt = app(WorkspaceClock::class)->parseWallClockFromRaw(
+            $this->resource->getRawOriginal('waktu_reminder') ?? $this->waktu_reminder,
+            $owner
+        );
         $destination = in_array($targetType, ['todolist', 'tugas'], true) ? 'todo' : 'jadwal';
 
         return [
@@ -34,9 +38,9 @@ class ReminderItemResource extends JsonResource
             'target_context' => $this->targetContext(),
             'destination' => $destination,
             'active' => (bool) $this->aktif,
-            'scheduled_at' => optional($scheduledAt)->toIso8601String(),
+            'scheduled_at' => $scheduledAt?->toIso8601String(),
             'scheduled_label' => $scheduledAt
-                ? Carbon::parse($scheduledAt)->locale('id')->translatedFormat('l, d F Y • H:i')
+                ? $scheduledAt->copy()->locale('id')->translatedFormat('l, d F Y • H:i')
                 : '',
             'sync_uuid' => (string) ($this->sync_uuid ?? ''),
             'server_version' => (int) ($this->server_version ?? 1),

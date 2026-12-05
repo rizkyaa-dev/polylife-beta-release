@@ -6,8 +6,11 @@ use App\Actions\Affiliation\ResolveAffiliationTemplateAction;
 use App\Models\AdminAssignment;
 use App\Models\AffiliationTemplate;
 use App\Models\User;
+use App\Services\Security\UserSessionRevocationService;
 use App\Support\Endmin\AuditLogger;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class UpdateManagedUserAction
@@ -15,7 +18,8 @@ class UpdateManagedUserAction
     public function __construct(
         private readonly CaptureUserSnapshotAction $captureUserSnapshotAction,
         private readonly ResolveAffiliationTemplateAction $resolveAffiliationTemplateAction,
-        private readonly UpsertAdminAssignmentAction $upsertAdminAssignmentAction
+        private readonly UpsertAdminAssignmentAction $upsertAdminAssignmentAction,
+        private readonly UserSessionRevocationService $sessionRevocation
     ) {}
 
     /**
@@ -68,6 +72,7 @@ class UpdateManagedUserAction
 
         if ($password !== '') {
             $user->password = Hash::make($password);
+            $user->remember_token = Str::random(60);
         }
 
         if ($emailChanged) {
@@ -97,6 +102,24 @@ class UpdateManagedUserAction
         }
 
         $user->save();
+
+        if ($password !== '') {
+            $request = request();
+            $webGuard = Auth::guard('web');
+            $currentSessionId = $this->sessionRevocation->resolveSessionId($request);
+            $isSelfWebSession = $isSelf
+                && $currentSessionId !== null
+                && $webGuard->check()
+                && (int) $webGuard->id() === (int) $user->id;
+
+            if ($isSelfWebSession) {
+                $webGuard->setUser($user);
+                $this->sessionRevocation->syncCurrentWebSessionPasswordHash($request, $user);
+                $this->sessionRevocation->revokeAll($user, $currentSessionId);
+            } else {
+                $this->sessionRevocation->revokeAll($user);
+            }
+        }
 
         if ($oldAdminLevel === User::ADMIN_LEVEL_ADMIN && ($affiliationChanged || $affiliationStatusChanged)) {
             if ($user->affiliation_status === 'verified' && $user->isActiveAccount()) {

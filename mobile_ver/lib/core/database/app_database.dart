@@ -9,7 +9,7 @@ class AppDatabase {
 
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _version = 5;
+  static const int _version = 6;
   Database? _database;
 
   Future<Database> get database async {
@@ -40,6 +40,69 @@ class AppDatabase {
   Future<T> transaction<T>(Future<T> Function(Transaction txn) action) async {
     final db = await database;
     return db.transaction(action);
+  }
+
+  Future<bool> hasPendingOutbox(int userId) async {
+    if (userId <= 0) {
+      return false;
+    }
+
+    final db = await database;
+    final rows = await db.query(
+      'sync_outbox',
+      columns: ['operation_id'],
+      where: 'user_id = ? AND status IN (?, ?, ?)',
+      whereArgs: [userId, 'pending', 'failed', 'auth_required'],
+      limit: 1,
+    );
+
+    return rows.isNotEmpty;
+  }
+
+  Future<void> clearOtherUsersData(int activeUserId) async {
+    if (activeUserId <= 0) {
+      return;
+    }
+
+    final otherUserIds = <int>{};
+    await transaction((txn) async {
+      for (final table in const [
+        'catatan_local',
+        'keuangan_local',
+        'todo_local',
+        'jadwal_local',
+        'reminder_local',
+        'pengumuman_local',
+        'sync_outbox',
+      ]) {
+        final rows = await txn.query(
+          table,
+          distinct: true,
+          columns: ['user_id'],
+          where: 'user_id != ?',
+          whereArgs: [activeUserId],
+        );
+        for (final row in rows) {
+          final uid = (row['user_id'] as num?)?.toInt();
+          if (uid != null && uid > 0) {
+            otherUserIds.add(uid);
+          }
+        }
+        await txn.delete(table, where: 'user_id != ?', whereArgs: [activeUserId]);
+      }
+
+      for (final otherId in otherUserIds) {
+        await txn.delete(
+          'sync_metadata',
+          where: 'key = ?',
+          whereArgs: [syncCursorKey(otherId)],
+        );
+      }
+    });
+
+    for (final otherId in otherUserIds) {
+      await LocalDataCrypto.deleteUserKey(otherId);
+    }
   }
 
   Future<void> clearUserData(int userId) async {
@@ -166,8 +229,8 @@ class AppDatabase {
 
     await db.execute('''
       CREATE TABLE pengumuman_local (
-        server_id INTEGER PRIMARY KEY,
         user_id INTEGER NOT NULL,
+        server_id INTEGER NOT NULL,
         title TEXT NOT NULL,
         body TEXT,
         excerpt TEXT NOT NULL,
@@ -175,7 +238,8 @@ class AppDatabase {
         target_mode TEXT NOT NULL,
         published_at TEXT NOT NULL,
         creator_json TEXT,
-        updated_at TEXT
+        updated_at TEXT,
+        PRIMARY KEY (user_id, server_id)
       )
     ''');
 
@@ -242,6 +306,9 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX idx_outbox_pending ON sync_outbox(user_id, status, created_at)',
     );
+    await db.execute(
+      'CREATE INDEX idx_pengumuman_user ON pengumuman_local(user_id, published_at)',
+    );
   }
 
   Future<void> _upgrade(Database db, int oldVersion, int newVersion) async {
@@ -301,6 +368,38 @@ class AppDatabase {
         'sync_metadata',
         where: 'key = ? OR key LIKE ?',
         whereArgs: ['sync_cursor', 'sync_cursor:%'],
+      );
+    }
+
+    if (oldVersion < 6) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS pengumuman_local_v6 (
+          user_id INTEGER NOT NULL,
+          server_id INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT,
+          excerpt TEXT NOT NULL,
+          image_url TEXT,
+          target_mode TEXT NOT NULL,
+          published_at TEXT NOT NULL,
+          creator_json TEXT,
+          updated_at TEXT,
+          PRIMARY KEY (user_id, server_id)
+        )
+      ''');
+      await db.execute('''
+        INSERT OR REPLACE INTO pengumuman_local_v6 (
+          user_id, server_id, title, body, excerpt, image_url, target_mode, published_at, creator_json, updated_at
+        )
+        SELECT user_id, server_id, title, body, excerpt, image_url, target_mode, published_at, creator_json, updated_at
+        FROM pengumuman_local
+      ''');
+      await db.execute('DROP TABLE pengumuman_local');
+      await db.execute(
+        'ALTER TABLE pengumuman_local_v6 RENAME TO pengumuman_local',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_pengumuman_user ON pengumuman_local(user_id, published_at)',
       );
     }
   }

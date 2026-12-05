@@ -13,7 +13,7 @@ class PengumumanCreatorAvatarController extends Controller
     {
         $viewer = $request->user();
 
-        $canViewCreator = $viewer && (
+        $canViewCreator = $viewer && $viewer->isActiveAccount() && (
             (int) $viewer->id === (int) $user->id
             || AffiliationBroadcast::query()
                 ->where('created_by', $user->id)

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:mobile_ver/core/database/app_database.dart';
+import 'package:mobile_ver/core/utils/local_date_time.dart';
 import 'package:mobile_ver/features/reminder/models/reminder_list_item.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -382,9 +383,7 @@ class ReminderNotificationService {
     final localUuid = row['local_uuid']?.toString() ?? '';
     final serverId = (row['server_id'] as num?)?.toInt();
     final localIntId = (row['local_int_id'] as num?)?.toInt();
-    final scheduledAt = DateTime.tryParse(
-      row['scheduled_at']?.toString() ?? '',
-    );
+    final scheduledAt = parseLocalDateTime(row['scheduled_at']);
 
     return ReminderListItem(
       id: serverId ?? localIntId ?? _stableId(localUuid),

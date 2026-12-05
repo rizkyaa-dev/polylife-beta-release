@@ -48,6 +48,6 @@ class DeepSeekLlmClient extends OpenAiLlmClient
 
     protected function shouldIncludeReasoningContent(bool $hasTools, LlmRequestOptions $options): bool
     {
-        return $hasTools;
+        return $options->thinkingEffort->isEnabled();
     }
 }

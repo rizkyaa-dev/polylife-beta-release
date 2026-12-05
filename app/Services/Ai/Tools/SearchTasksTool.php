@@ -79,7 +79,14 @@ final class SearchTasksTool implements AiToolInterface
         }
 
         return [
-            'tasks' => $tasks->map(fn (Tugas $task) => ['id' => $task->id, 'name' => $task->nama_tugas, 'description' => $task->deskripsi, 'deadline' => $task->deadline?->toIso8601String(), 'completed' => (bool) $task->status_selesai, 'course_id' => $task->matkul_id])->all(),
+            'tasks' => $tasks->map(fn (Tugas $task) => [
+                'id' => $task->id,
+                'name' => $task->nama_tugas,
+                'description' => $task->deskripsi,
+                'deadline' => $this->timeContext->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline)?->toIso8601String(),
+                'completed' => (bool) $task->status_selesai,
+                'course_id' => $task->matkul_id,
+            ])->all(),
             'todos' => $todos->map(fn (Todolist $todo) => ['id' => $todo->id, 'name' => $todo->nama_item, 'completed' => (bool) $todo->status])->all(),
         ];
     }

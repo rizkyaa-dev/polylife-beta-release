@@ -8,10 +8,14 @@ use App\Models\Tugas;
 use App\Models\User;
 use App\Services\Ai\Contracts\AiToolInterface;
 use App\Services\Ai\OwnedWorkspaceRecordResolver;
+use App\Services\Ai\UserTimeContext;
 
 final class GetCourseOverviewTool implements AiToolInterface
 {
-    public function __construct(private readonly OwnedWorkspaceRecordResolver $resolver) {}
+    public function __construct(
+        private readonly OwnedWorkspaceRecordResolver $resolver,
+        private readonly ?UserTimeContext $timeContext = null
+    ) {}
 
     public function name(): string
     {
@@ -52,7 +56,10 @@ final class GetCourseOverviewTool implements AiToolInterface
                 'schedule_entries' => $course->scheduleEntries()->all(),
             ],
             'tasks' => $tasks->map(fn (Tugas $task): array => [
-                'id' => $task->id, 'name' => $task->nama_tugas, 'deadline' => $task->deadline?->toIso8601String(),
+                'id' => $task->id, 'name' => $task->nama_tugas,
+                'deadline' => ($this->timeContext ?? app(UserTimeContext::class))
+                    ->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline)
+                    ?->toIso8601String(),
                 'completed' => (bool) $task->status_selesai,
             ])->all(),
             'task_summary' => [

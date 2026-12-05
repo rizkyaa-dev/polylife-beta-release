@@ -332,6 +332,17 @@ class _MemoryDatabase implements Database, Transaction {
     if (where == 'key = ?') return row['key'] == values[0];
     if (where == 'local_uuid = ?') return row['local_uuid'] == values[0];
     if (where == 'operation_id = ?') return row['operation_id'] == values[0];
+    if (where == 'user_id = ? AND status = ?') {
+      return row['user_id'] == values[0] && row['status'] == values[1];
+    }
+    if (where == 'user_id = ? AND local_uuid = ?') {
+      return row['user_id'] == values[0] && row['local_uuid'] == values[1];
+    }
+    if (where == 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?') {
+      return row['user_id'] == values[0] &&
+          row['entity_type'] == values[1] &&
+          row['entity_local_uuid'] == values[2];
+    }
     if (where.startsWith('operation_id IN')) {
       return values.contains(row['operation_id']);
     }

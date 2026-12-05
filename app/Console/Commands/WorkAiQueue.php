@@ -8,7 +8,11 @@ use InvalidArgumentException;
 
 final class WorkAiQueue extends Command
 {
-    protected $signature = 'ai:work {--once : Process at most one job}';
+    protected $signature = 'ai:work
+        {--once : Process at most one job}
+        {--ai-only : Consume only AI queues without the default queue}
+        {--sleep=1 : Number of seconds to sleep when no job is available}
+        {--max-time=0 : The maximum number of seconds the worker should run}';
 
     protected $description = 'Run the worker on the same connection and queues used by AI dispatch';
 
@@ -25,18 +29,42 @@ final class WorkAiQueue extends Command
             return self::FAILURE;
         }
         // CLI execution has its own timeout, independent of the HTTP PHP limit.
-        $queues = array_unique([
+        $queues = [
             (string) config('services.ai_fast_queue', 'ai-fast'),
             (string) config('services.ai_compute_queue', 'ai-compute'),
-            (string) config('services.ai_heavy_queue', 'ai-heavy'), 'default',
-        ]);
-        $options = ['connection' => $connection, '--queue' => implode(',', $queues), '--tries' => 1, '--timeout' => 990];
+            (string) config('services.ai_heavy_queue', 'ai-heavy'),
+        ];
+
+        if (! $this->option('ai-only')) {
+            $queues[] = 'default';
+        }
+
+        $queues = array_unique($queues);
+        $sleep = max(0, (int) $this->option('sleep'));
+        $maxTime = max(0, (int) $this->option('max-time'));
+
+        $options = [
+            'connection' => $connection,
+            '--queue' => implode(',', $queues),
+            '--tries' => 1,
+            '--timeout' => 990,
+            '--sleep' => $sleep,
+        ];
+
         if ($this->option('once')) {
             $options['--once'] = true;
 
             return $this->call('queue:work', $options);
         }
 
-        return $this->call(app()->environment('local') ? 'queue:listen' : 'queue:work', $options);
+        if (app()->environment('local')) {
+            return $this->call('queue:listen', $options);
+        }
+
+        if ($maxTime > 0) {
+            $options['--max-time'] = $maxTime;
+        }
+
+        return $this->call('queue:work', $options);
     }
 }

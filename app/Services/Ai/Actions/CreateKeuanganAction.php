@@ -4,6 +4,7 @@ namespace App\Services\Ai\Actions;
 
 use App\Actions\Keuangan\SaveKeuanganAction;
 use App\Models\User;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 
@@ -22,10 +23,10 @@ class CreateKeuanganAction implements AiWriteAction
     {
         return Validator::make($payload, [
             'jenis' => ['required', 'in:pemasukan,pengeluaran'],
-            'kategori' => ['required', 'string', 'max:255'],
-            'nominal' => ['required', 'numeric', 'min:0'],
+            'kategori' => WorkspacePayloadLimits::keuanganKategoriRules(),
+            'nominal' => WorkspacePayloadLimits::keuanganNominalRules(),
             'tanggal' => ['required', 'date'],
-            'deskripsi' => ['nullable', 'string'],
+            'deskripsi' => WorkspacePayloadLimits::mysqlTextRules(),
         ])->validate();
     }
 
