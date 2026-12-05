@@ -4,6 +4,8 @@ namespace App\Services\Ai\Actions;
 
 use App\Actions\Matkul\StoreMatkulAction;
 use App\Models\User;
+use App\Rules\MaxUtf8BytesRule;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -26,7 +28,7 @@ final class CreateCourseAction implements AiWriteAction
             'hari' => ['required', Rule::in(['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'])],
             'jam_mulai' => ['required', 'date_format:H:i'], 'jam_selesai' => ['required', 'date_format:H:i', 'after:jam_mulai'],
             'ruangan' => ['required', 'string', 'max:255'], 'warna_label' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'catatan' => ['present', 'string'],
+            'catatan' => ['present', 'string', new MaxUtf8BytesRule(WorkspacePayloadLimits::MAX_MYSQL_TEXT_BYTES)],
         ])->validate();
     }
 

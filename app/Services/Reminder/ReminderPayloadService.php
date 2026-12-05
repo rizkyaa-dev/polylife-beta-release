@@ -7,7 +7,8 @@ use App\Models\Kegiatan;
 use App\Models\Reminder;
 use App\Models\Todolist;
 use App\Models\Tugas;
-use Illuminate\Support\Carbon;
+use App\Models\User;
+use App\Support\Time\WorkspaceClock;
 
 class ReminderPayloadService
 {
@@ -38,8 +39,15 @@ class ReminderPayloadService
             $validated['user_id'] = $userId;
         }
 
-        $validated['aktif'] = array_key_exists('aktif', $input);
-        $validated['waktu_reminder'] = Carbon::parse($validated['waktu_reminder'])->toDateTimeString();
+        $rawActive = array_key_exists('aktif', $validated)
+            ? $validated['aktif']
+            : ($input['aktif'] ?? false);
+        $validated['aktif'] = filter_var($rawActive, FILTER_VALIDATE_BOOLEAN);
+
+        $owner = User::query()->with('profile')->find($userId);
+        $validated['waktu_reminder'] = app(WorkspaceClock::class)
+            ->parseInputToWallClock($validated['waktu_reminder'], $owner)
+            ->format('Y-m-d H:i:s');
 
         unset($validated['reminder_target']);
 

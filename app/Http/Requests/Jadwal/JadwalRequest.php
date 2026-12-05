@@ -5,6 +5,8 @@ namespace App\Http\Requests\Jadwal;
 use App\Services\Jadwal\KuliahScheduleService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
@@ -29,7 +31,7 @@ abstract class JadwalRequest extends FormRequest
                 Rule::exists('matkuls', 'id')->where(fn ($query) => $query->where('user_id', $this->user()->id)),
             ],
             'matkul_create' => ['nullable', 'boolean'],
-            'matkul_nama' => ['required_if:matkul_create,1', 'nullable', 'string', 'max:120'],
+            'matkul_nama' => [Rule::requiredIf(fn () => $this->boolean('matkul_create')), 'nullable', 'string', 'max:120'],
             'matkul_kode' => ['nullable', 'string', 'max:20'],
             'matkul_semester' => ['nullable', 'integer', 'min:1', 'max:14'],
         ];
@@ -57,6 +59,26 @@ abstract class JadwalRequest extends FormRequest
                     'tanggal_selesai',
                     'Rentang tanggal jadwal maksimal '.KuliahScheduleService::MAX_SCHEDULE_SPAN_DAYS.' hari.'
                 );
+            }
+        });
+
+        $validator->after(function (Validator $validator): void {
+            if (! $this->boolean('matkul_create')) {
+                return;
+            }
+
+            $kode = trim((string) $this->input('matkul_kode', ''));
+            if ($kode === '' || ! $this->user()) {
+                return;
+            }
+
+            $exists = DB::table('matkuls')
+                ->where('user_id', $this->user()->id)
+                ->whereRaw('LOWER(kode) = ?', [Str::lower($kode)])
+                ->exists();
+
+            if ($exists) {
+                $validator->errors()->add('matkul_kode', 'Kode mata kuliah sudah digunakan.');
             }
         });
     }

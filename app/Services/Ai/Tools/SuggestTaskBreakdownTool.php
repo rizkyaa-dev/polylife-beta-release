@@ -6,10 +6,14 @@ use App\Models\Tugas;
 use App\Models\User;
 use App\Services\Ai\Contracts\AiToolInterface;
 use App\Services\Ai\OwnedWorkspaceRecordResolver;
+use App\Services\Ai\UserTimeContext;
 
 final class SuggestTaskBreakdownTool implements AiToolInterface
 {
-    public function __construct(private readonly OwnedWorkspaceRecordResolver $resolver) {}
+    public function __construct(
+        private readonly OwnedWorkspaceRecordResolver $resolver,
+        private readonly ?UserTimeContext $timeContext = null
+    ) {}
 
     public function name(): string
     {
@@ -47,7 +51,9 @@ final class SuggestTaskBreakdownTool implements AiToolInterface
                 'id' => $task->id,
                 'name' => $task->nama_tugas,
                 'description' => $task->deskripsi,
-                'deadline' => $task->deadline?->toIso8601String(),
+                'deadline' => ($this->timeContext ?? app(UserTimeContext::class))
+                    ->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline)
+                    ?->toIso8601String(),
                 'course_id' => $task->matkul_id,
             ],
             'desired_steps' => min(10, max(3, (int) ($arguments['desired_steps'] ?? 5))),

@@ -6,6 +6,7 @@ use App\Actions\Keuangan\SaveKeuanganAction;
 use App\Models\Keuangan;
 use App\Models\User;
 use App\Services\Ai\ProposalFreshnessGuard;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 
@@ -27,9 +28,9 @@ final class UpdateKeuanganAction implements AiWriteAction
             'keuangan_id' => ['required', 'integer'],
             'expected_record_hash' => ProposalFreshnessGuard::validationRules(),
             'jenis' => ['required', 'in:pemasukan,pengeluaran'],
-            'kategori' => ['required', 'string', 'max:255'],
-            'deskripsi' => ['nullable', 'string'],
-            'nominal' => ['required', 'numeric', 'min:0'],
+            'kategori' => WorkspacePayloadLimits::keuanganKategoriRules(),
+            'deskripsi' => WorkspacePayloadLimits::mysqlTextRules(),
+            'nominal' => WorkspacePayloadLimits::keuanganNominalRules(),
             'tanggal' => ['required', 'date_format:Y-m-d'],
         ])->validate();
     }

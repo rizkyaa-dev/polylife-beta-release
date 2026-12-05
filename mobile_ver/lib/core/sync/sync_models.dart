@@ -6,6 +6,7 @@ enum SyncStatus {
   pendingUpdate,
   pendingDelete,
   failed,
+  rejected,
   conflict,
   authRequired,
 }
@@ -23,6 +24,8 @@ extension SyncStatusWire on SyncStatus {
         return 'pending_delete';
       case SyncStatus.failed:
         return 'failed';
+      case SyncStatus.rejected:
+        return 'rejected';
       case SyncStatus.conflict:
         return 'conflict';
       case SyncStatus.authRequired:
@@ -63,7 +66,10 @@ class SyncOutboxOperation {
       'action': action,
       'client_uuid': entityLocalUuid,
       'server_id': entityServerId,
-      'base_server_version': baseServerVersion,
+      'base_server_version':
+          (baseServerVersion != null && baseServerVersion! > 0)
+          ? baseServerVersion
+          : null,
       'payload': payload,
     };
   }

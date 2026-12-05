@@ -9,6 +9,7 @@ use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\OwnedWorkspaceRecordResolver;
 use App\Services\Ai\ProposalFreshnessGuard;
 use App\Services\Ai\UserTimeContext;
+use App\Support\Validation\WorkspacePayloadLimits;
 
 final class UpdateKeuanganTool implements AiToolInterface
 {
@@ -60,6 +61,15 @@ final class UpdateKeuanganTool implements AiToolInterface
             throw new AiActionException('Sebutkan bagian transaksi yang ingin diubah.');
         }
 
+        $kategori = array_key_exists('kategori', $arguments) ? trim((string) $arguments['kategori']) : $transaction->kategori;
+        if (mb_strlen($kategori) > WorkspacePayloadLimits::MAX_KEUANGAN_KATEGORI_LENGTH) {
+            throw new AiActionException('Nama kategori transaksi maksimal 100 karakter.');
+        }
+        $nominal = array_key_exists('nominal', $arguments) ? (float) $arguments['nominal'] : (float) $transaction->nominal;
+        if (! is_finite($nominal) || $nominal < 0 || $nominal > (float) WorkspacePayloadLimits::MAX_DECIMAL_14_2) {
+            throw new AiActionException('Nominal transaksi harus antara 0 dan Rp999.999.999.999,99.');
+        }
+
         return [
             'status' => 'proposal_created', 'tool_name' => $this->name(),
             'summary' => 'Koreksi transaksi #'.$transaction->id.' '.$transaction->kategori,
@@ -67,9 +77,9 @@ final class UpdateKeuanganTool implements AiToolInterface
                 'keuangan_id' => $transaction->id,
                 'expected_record_hash' => ProposalFreshnessGuard::snapshot($transaction),
                 'jenis' => $arguments['jenis'] ?? $transaction->jenis,
-                'kategori' => array_key_exists('kategori', $arguments) ? trim((string) $arguments['kategori']) : $transaction->kategori,
+                'kategori' => $kategori,
                 'deskripsi' => array_key_exists('deskripsi', $arguments) ? trim((string) $arguments['deskripsi']) ?: null : $transaction->deskripsi,
-                'nominal' => array_key_exists('nominal', $arguments) ? (float) $arguments['nominal'] : (float) $transaction->nominal,
+                'nominal' => $nominal,
                 'tanggal' => array_key_exists('tanggal', $arguments) ? $this->timeContext->parse($user, $arguments['tanggal'])->toDateString() : $transaction->tanggal->toDateString(),
             ],
         ];

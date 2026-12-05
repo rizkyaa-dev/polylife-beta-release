@@ -70,7 +70,9 @@ final class UpdateTugasTool implements AiToolInterface
                 'expected_record_hash' => ProposalFreshnessGuard::snapshot($task),
                 'nama_tugas' => array_key_exists('nama_tugas', $arguments) ? trim((string) $arguments['nama_tugas']) : $task->nama_tugas,
                 'deskripsi' => array_key_exists('deskripsi', $arguments) ? trim((string) $arguments['deskripsi']) ?: null : $task->deskripsi,
-                'deadline' => array_key_exists('deadline', $arguments) ? $this->timeContext->parse($user, $arguments['deadline'])->format('Y-m-d H:i:s') : $task->deadline->format('Y-m-d H:i:s'),
+                'deadline' => array_key_exists('deadline', $arguments)
+                    ? $this->timeContext->parse($user, $arguments['deadline'])->format('Y-m-d H:i:s')
+                    : $this->timeContext->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline)?->format('Y-m-d H:i:s'),
                 'status_selesai' => array_key_exists('status_selesai', $arguments) ? (bool) $arguments['status_selesai'] : (bool) $task->status_selesai,
                 'matkul_id' => $courseId,
             ],

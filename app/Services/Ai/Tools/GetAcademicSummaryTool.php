@@ -20,7 +20,14 @@ final class GetAcademicSummaryTool implements AiToolInterface
 
     public function schema(): array
     {
-        return ['name' => $this->name(), 'description' => $this->description(), 'parameters' => ['type' => 'object']];
+        return [
+            'name' => $this->name(),
+            'description' => $this->description(),
+            'parameters' => [
+                'type' => 'object',
+                'properties' => [],
+            ],
+        ];
     }
 
     public function isMutating(): bool

@@ -77,7 +77,7 @@ class DashboardReminderFormatter
         }
 
         try {
-            $deadline = Carbon::createFromFormat('Y-m-d H:i:s', $rawDatetime, $timezone);
+            $deadline = Carbon::createFromFormat('!Y-m-d H:i:s', $rawDatetime, $timezone);
         } catch (\Exception $e) {
             return null;
         }

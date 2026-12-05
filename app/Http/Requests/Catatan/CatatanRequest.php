@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Catatan;
 
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Foundation\Http\FormRequest;
 
 abstract class CatatanRequest extends FormRequest
@@ -15,7 +16,7 @@ abstract class CatatanRequest extends FormRequest
     {
         return [
             'judul' => ['required', 'string', 'max:150'],
-            'isi' => ['required', 'string'],
+            'isi' => WorkspacePayloadLimits::catatanIsiRules(),
             'tanggal' => ['required', 'date'],
             'show_preview' => ['nullable', 'boolean'],
         ];

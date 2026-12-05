@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api;
 
+use App\Support\Time\WorkspaceClock;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -30,8 +31,10 @@ class JadwalResource extends JsonResource
             $endTime = '09:00:00';
         }
 
-        $startAt = Carbon::parse($startDate . ' ' . $startTime);
-        $endAt = Carbon::parse($endDate . ' ' . $endTime);
+        $owner = $this->resource->relationLoaded('user') ? $this->user : null;
+        $timezone = app(WorkspaceClock::class)->timezone($owner);
+        $startAt = Carbon::parse($startDate . ' ' . $startTime, $timezone);
+        $endAt = Carbon::parse($endDate . ' ' . $endTime, $timezone);
         if ($endAt->lessThanOrEqualTo($startAt)) {
             $endAt = $startAt->copy()->addHour();
         }

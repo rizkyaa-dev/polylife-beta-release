@@ -130,6 +130,13 @@ class User extends Authenticatable implements MustVerifyEmail
         return ($this->account_status ?? 'active') === 'active' && is_null($this->banned_at);
     }
 
+    public function hasVerifiedAffiliation(): bool
+    {
+        return $this->isActiveAccount()
+            && ($this->affiliation_status ?? null) === 'verified'
+            && (filled($this->affiliation_template_id) || filled(trim((string) ($this->affiliation_name ?? ''))));
+    }
+
     public function canAccessAdminPanel(): bool
     {
         return $this->isAdminOnly() && $this->isActiveAccount();

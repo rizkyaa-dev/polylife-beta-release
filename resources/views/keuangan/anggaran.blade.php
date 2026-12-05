@@ -135,7 +135,9 @@
 
                                         @unless($guestMode)
                                             <button type="button"
-                                                    onclick="populateBudgetForm('{{ addslashes($item['kategori']) }}', '{{ (int)$item['nominal_limit'] }}');"
+                                                    data-budget-populate
+                                                    data-budget-kategori="{{ $item['kategori'] }}"
+                                                    data-budget-nominal="{{ (int) $item['nominal_limit'] }}"
                                                     class="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors"
                                                     title="Ubah Plafon Anggaran">
                                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -144,7 +146,7 @@
                                             </button>
 
                                             @if($item['id'])
-                                                <form action="{{ route('keuangan.anggaran.destroy', $item['id']) }}" method="POST" onsubmit="return confirm('Hapus plafon anggaran untuk kategori {{ $item['kategori'] }}?');">
+                                                <form action="{{ route('keuangan.anggaran.destroy', $item['id']) }}" method="POST" data-budget-delete-form data-budget-kategori="{{ $item['kategori'] }}">
                                                     @csrf
                                                     @method('DELETE')
                                                     <button type="submit" class="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors" title="Hapus Anggaran">
@@ -177,7 +179,9 @@
                     <div class="flex flex-wrap gap-2">
                         @foreach($unbudgeted_expenses as $unb)
                             <button type="button"
-                                    onclick="populateBudgetForm('{{ addslashes($unb['kategori']) }}', '{{ (int)$unb['actual_spent'] }}');"
+                                    data-budget-populate
+                                    data-budget-kategori="{{ $unb['kategori'] }}"
+                                    data-budget-nominal="{{ (int) $unb['actual_spent'] }}"
                                     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 text-xs font-semibold text-gray-700 dark:text-slate-200 hover:border-indigo-300 hover:text-indigo-600 transition-all shadow-sm">
                                 <span>{{ $unb['kategori'] }} (Rp {{ number_format($unb['actual_spent'], 0, ',', '.') }})</span>
                                 <span class="text-indigo-600 dark:text-indigo-400 font-bold">+ Pasang</span>
@@ -290,6 +294,24 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('[data-budget-populate]').forEach((button) => {
+            button.addEventListener('click', () => {
+                window.populateBudgetForm(
+                    button.dataset.budgetKategori ?? '',
+                    button.dataset.budgetNominal ?? ''
+                );
+            });
+        });
+
+        document.querySelectorAll('form[data-budget-delete-form]').forEach((deleteForm) => {
+            deleteForm.addEventListener('submit', (event) => {
+                const kategori = deleteForm.dataset.budgetKategori ?? '';
+                if (!window.confirm(`Hapus plafon anggaran untuk kategori ${kategori}?`)) {
+                    event.preventDefault();
+                }
+            });
+        });
+
         const displayInput = document.getElementById('nominal_limit_display');
         const hiddenInput = document.getElementById('nominal_limit');
 

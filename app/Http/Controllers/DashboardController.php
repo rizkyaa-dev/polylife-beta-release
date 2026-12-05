@@ -35,7 +35,7 @@ class DashboardController extends Controller
         $selectedMonth = $this->resolveMonthSelection(request()->input('bulan'), $today);
 
         $schedulePayload = $this->todayScheduleQuery->forUser($userId, $today);
-        $recentCompletionThreshold = $now->copy()->subMinutes(10);
+        $recentCompletionThreshold = $now->copy()->setTimezone(config('app.timezone', 'UTC'))->subMinutes(10);
         $todosPrioritas = $this->priorityTodolistQuery->forUser($userId, $recentCompletionThreshold);
         $keuanganBulan = $this->monthlyKeuanganRecordsQuery->forUser($userId, $selectedMonth);
         $ringkasanKeuangan = $this->monthlyFinanceSummaryService->build($keuanganBulan, $selectedMonth);
@@ -88,13 +88,9 @@ class DashboardController extends Controller
     protected function resolveMonthSelection(?string $monthParam, Carbon $fallback): Carbon
     {
         $timezone = $this->dashboardTimezone();
-
-        if ($monthParam && preg_match('/^\d{4}-\d{2}$/', $monthParam)) {
-            try {
-                return Carbon::createFromFormat('Y-m', $monthParam, $timezone)->startOfMonth();
-            } catch (\Exception $e) {
-                // fall through to fallback
-            }
+        $parsed = app(\App\Support\Time\WorkspaceClock::class)->parseStrictMonth($monthParam, $timezone);
+        if ($parsed !== null) {
+            return $parsed;
         }
 
         return $fallback->copy()->setTimezone($timezone)->startOfMonth();

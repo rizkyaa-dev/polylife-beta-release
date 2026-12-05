@@ -3,13 +3,16 @@
 namespace App\Providers;
 
 use App\Events\Security\UntrustedProxyHeadersDetected;
+use App\Listeners\Auth\RevokeSessionsOnPasswordReset;
 use App\Listeners\Security\LogUntrustedProxyHeaders;
 use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\Providers\DeepSeekLlmClient;
 use App\Services\Ai\Providers\GeminiLlmClient;
+use App\Services\Ai\Providers\LmStudioLoadedModelClient;
 use App\Services\Ai\Providers\MockLlmClient;
 use App\Services\Ai\Providers\OpenAiLlmClient;
 use App\Services\Ai\ResilientLlmClient;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Middleware\RedirectIfAuthenticated;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -36,7 +39,7 @@ class AppServiceProvider extends ServiceProvider
                 return new MockLlmClient;
             }
 
-            $provider = strtolower((string) config('services.ai_provider', 'gemini'));
+            $provider = strtolower(trim((string) config('services.ai_provider', 'gemini')));
 
             $client = match ($provider) {
                 'openai' => new OpenAiLlmClient(
@@ -53,6 +56,7 @@ class AppServiceProvider extends ServiceProvider
                     apiKey: $this->requiredAiKey('gemini'),
                     model: (string) config('services.gemini.model', 'gemini-2.5-flash')
                 ),
+                'lmstudio', 'vllm', 'ollama', 'openai-compatible' => $this->localAiClient($provider),
                 'mock' => app()->environment('local')
                     ? new MockLlmClient
                     : throw new RuntimeException('AI_PROVIDER=mock hanya diizinkan pada environment local atau testing.'),
@@ -73,6 +77,7 @@ class AppServiceProvider extends ServiceProvider
         $this->registerWriteRateLimiters();
 
         Event::listen(UntrustedProxyHeadersDetected::class, LogUntrustedProxyHeaders::class);
+        Event::listen(PasswordReset::class, RevokeSessionsOnPasswordReset::class);
 
         RedirectIfAuthenticated::redirectUsing(function (Request $request): string {
             $user = $request->user();
@@ -157,6 +162,41 @@ class AppServiceProvider extends ServiceProvider
         $identifier = $userId !== null ? 'user:'.$userId : 'ip:'.$request->ip();
 
         return $prefix.':'.$identifier;
+    }
+
+    private function localAiClient(string $provider): OpenAiLlmClient
+    {
+        $baseUrl = trim((string) config('services.local_ai.base_url'));
+        if ($baseUrl === '') {
+            $baseUrl = (string) config("services.local_ai.default_base_urls.{$provider}");
+        }
+        $url = parse_url($baseUrl);
+        if (! $url || ! in_array(strtolower($url['scheme'] ?? ''), ['http', 'https'], true)
+            || empty($url['host']) || array_intersect_key($url, array_flip(['user', 'pass', 'query', 'fragment']))) {
+            throw new RuntimeException('AI_LOCAL_BASE_URL harus berupa URL dasar HTTP atau HTTPS yang valid.');
+        }
+
+        $model = trim((string) config('services.local_ai.model'));
+        if ($model === '') {
+            throw new RuntimeException('AI_LOCAL_MODEL harus berisi ID model yang disajikan oleh provider.');
+        }
+
+        $client = OpenAiLlmClient::class;
+        if ($provider === 'lmstudio' && $model === 'auto') {
+            if (! str_ends_with(rtrim($baseUrl, '/'), '/v1')) {
+                throw new RuntimeException('Mode auto LM Studio membutuhkan AI_LOCAL_BASE_URL yang berakhir dengan /v1.');
+            }
+
+            $client = LmStudioLoadedModelClient::class;
+        }
+
+        return new $client(
+            apiKey: trim((string) config('services.local_ai.api_key')),
+            model: $model,
+            baseUrl: $baseUrl,
+            requiresApiKey: false,
+            supportsStreaming: (bool) config('services.local_ai.streaming', true)
+        );
     }
 
     private function requiredAiKey(string $provider): string

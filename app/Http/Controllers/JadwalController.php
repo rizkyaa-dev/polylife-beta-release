@@ -41,48 +41,22 @@ class JadwalController extends Controller
 
     private function parseDateQuery(mixed $value): ?Carbon
     {
-        if (! is_string($value)) {
+        $parsed = app(\App\Support\Time\WorkspaceClock::class)->parseStrictDate($value, config('app.timezone'));
+        if (! $parsed || $parsed->year < 2000 || $parsed->year > 2100) {
             return null;
         }
 
-        $trimmed = trim($value);
-        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
-            return null;
-        }
-
-        try {
-            $parsed = Carbon::createFromFormat('Y-m-d', $trimmed);
-            if (! $parsed || $parsed->year < 2000 || $parsed->year > 2100) {
-                return null;
-            }
-
-            return $parsed->startOfDay();
-        } catch (\Throwable) {
-            return null;
-        }
+        return $parsed;
     }
 
     private function parseMonthQuery(mixed $value): ?Carbon
     {
-        if (! is_string($value)) {
+        $parsed = app(\App\Support\Time\WorkspaceClock::class)->parseStrictMonth($value, config('app.timezone'));
+        if (! $parsed || $parsed->year < 2000 || $parsed->year > 2100) {
             return null;
         }
 
-        $trimmed = trim($value);
-        if (! preg_match('/^\d{4}-\d{2}$/', $trimmed)) {
-            return null;
-        }
-
-        try {
-            $parsed = Carbon::createFromFormat('Y-m-d', $trimmed.'-01');
-            if (! $parsed || $parsed->year < 2000 || $parsed->year > 2100) {
-                return null;
-            }
-
-            return $parsed->startOfMonth();
-        } catch (\Throwable) {
-            return null;
-        }
+        return $parsed;
     }
 
     public function create()

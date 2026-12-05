@@ -59,6 +59,17 @@ return [
     ],
 
     'ai_provider' => env('AI_PROVIDER', 'gemini'),
+    'local_ai' => [
+        'base_url' => env('AI_LOCAL_BASE_URL'),
+        'model' => env('AI_LOCAL_MODEL'),
+        'api_key' => env('AI_LOCAL_API_KEY'),
+        'streaming' => (bool) env('AI_LOCAL_STREAMING', true),
+        'default_base_urls' => [
+            'lmstudio' => 'http://127.0.0.1:1234/v1',
+            'vllm' => 'http://127.0.0.1:8000/v1',
+            'ollama' => 'http://127.0.0.1:11434/v1',
+        ],
+    ],
     'ai_queue_connection' => env('AI_QUEUE_CONNECTION'),
     'ai_fast_queue' => env('AI_FAST_QUEUE', 'ai-fast'),
     'ai_heavy_queue' => env('AI_HEAVY_QUEUE', 'ai-heavy'),
@@ -67,6 +78,7 @@ return [
     'ai_science_kernel_enabled' => (bool) env('AI_SCIENCE_KERNEL_ENABLED', true),
     'ai_redispatch_after_seconds' => (int) env('AI_REDISPATCH_AFTER_SECONDS', 120),
     'ai_worker_start_timeout_seconds' => (int) env('AI_WORKER_START_TIMEOUT_SECONDS', 300),
+    'ai_max_dispatch_attempts' => (int) env('AI_MAX_DISPATCH_ATTEMPTS', 3),
     'ai_rate_limit_per_minute' => (int) env('AI_RATE_LIMIT_PER_MINUTE', 8),
     'ai_max_active_runs_per_user' => (int) env('AI_MAX_ACTIVE_RUNS_PER_USER', 2),
     'ai_max_active_runs_global' => (int) env('AI_MAX_ACTIVE_RUNS_GLOBAL', 100),

@@ -76,7 +76,7 @@ class HomeScreen extends ConsumerWidget {
         ref.read(jadwalProvider.notifier).load(),
         ref.read(todoProvider.notifier).load(),
         ref.read(catatanProvider.notifier).fetchCatatan(),
-        ref.read(pengumumanProvider.notifier).fetchPengumuman(),
+        ref.read(pengumumanProvider.notifier).fetchPengumuman(force: true),
         ref
             .read(upcomingReminderProvider.notifier)
             .fetchReminder(showLoader: false, force: true),

@@ -52,7 +52,7 @@ class GuestReminderFeedService
     private function normalizeDeadline(mixed $rawDeadline, string $timezone): ?Carbon
     {
         if ($rawDeadline instanceof Carbon) {
-            return Carbon::createFromFormat('Y-m-d H:i:s', $rawDeadline->format('Y-m-d H:i:s'), $timezone);
+            return Carbon::createFromFormat('!Y-m-d H:i:s', $rawDeadline->format('Y-m-d H:i:s'), $timezone);
         }
 
         $value = trim((string) $rawDeadline);
@@ -61,7 +61,7 @@ class GuestReminderFeedService
         }
 
         try {
-            return Carbon::createFromFormat('Y-m-d H:i:s', $value, $timezone);
+            return Carbon::createFromFormat('!Y-m-d H:i:s', $value, $timezone);
         } catch (\Exception) {
             try {
                 return Carbon::parse($value, $timezone);

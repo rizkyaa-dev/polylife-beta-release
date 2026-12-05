@@ -4,63 +4,49 @@ namespace App\Actions\Auth;
 
 use App\Models\User;
 use App\Notifications\PasswordChangedNotification;
-use Illuminate\Support\Facades\DB;
+use App\Services\Security\UserSessionRevocationService;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class SecurePasswordUpdateAction
 {
+    public function __construct(
+        private readonly UserSessionRevocationService $sessionRevocation
+    ) {
+    }
+
     public function __invoke(User $user, string $currentPassword, string $newPassword): void
     {
-        $this->logoutOtherWebSessions($currentPassword);
+        $request = request();
+        $webGuard = Auth::guard('web');
+        $currentSessionId = $this->sessionRevocation->resolveSessionId($request);
+        $isSameWebSession = $currentSessionId !== null
+            && $webGuard->check()
+            && (int) $webGuard->id() === (int) $user->id;
 
         $user->forceFill([
             'password' => Hash::make($newPassword),
+            'remember_token' => Str::random(60),
         ])->save();
 
-        $this->deleteOtherDatabaseSessions($user, $this->currentSessionId());
-        $this->revokeApiTokens($user);
+        if ($isSameWebSession) {
+            $webGuard->setUser($user);
+
+            if (method_exists($webGuard, 'logoutOtherDevices')) {
+                $webGuard->logoutOtherDevices($newPassword);
+            }
+
+            $user->refresh();
+            $this->sessionRevocation->syncCurrentWebSessionPasswordHash($request, $user);
+            $this->sessionRevocation->revokeAll($user, $currentSessionId);
+        } else {
+            $this->sessionRevocation->revokeAll($user);
+        }
 
         $user->notify(new PasswordChangedNotification(
-            ipAddress: request()->ip(),
-            userAgent: request()->userAgent()
+            ipAddress: $request->ip(),
+            userAgent: $request->userAgent()
         ));
-    }
-
-    private function logoutOtherWebSessions(string $currentPassword): void
-    {
-        $guard = auth()->guard('web');
-
-        if (method_exists($guard, 'logoutOtherDevices')) {
-            $guard->logoutOtherDevices($currentPassword);
-        }
-    }
-
-    private function deleteOtherDatabaseSessions(User $user, string $currentSessionId): void
-    {
-        $table = (string) config('session.table', 'sessions');
-
-        if ($table === '' || ! Schema::hasTable($table)) {
-            return;
-        }
-
-        DB::table($table)
-            ->where('user_id', $user->id)
-            ->where('id', '!=', $currentSessionId)
-            ->delete();
-    }
-
-    private function currentSessionId(): string
-    {
-        if (request()->hasSession()) {
-            return request()->session()->getId();
-        }
-
-        return (string) session()->getId();
-    }
-
-    private function revokeApiTokens(User $user): void
-    {
-        $user->tokens()->delete();
     }
 }

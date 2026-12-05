@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Matkul;
 
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -35,7 +36,7 @@ abstract class MatkulRequest extends FormRequest
             'jam_selesai' => 'required|string|max:255',
             'ruangan' => 'required|string|max:255',
             'warna_label' => 'required|string|max:20',
-            'catatan' => 'required|string',
+            'catatan' => WorkspacePayloadLimits::mysqlTextRules(required: true),
         ];
     }
 }

@@ -90,7 +90,7 @@ def main():
         run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '180', 'app'])
         run(COMPOSE + ['exec', '-T', 'app', 'php', 'artisan', 'storage:link', '--force'])
         run(COMPOSE + ['exec', '-T', 'app', 'php', 'artisan', 'optimize'])
-        run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '90', 'queue', 'scheduler'])
+        run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '90', 'queue', 'ai-worker', 'scheduler'])
         # Remember the successful digest for admin operations and machine restarts.
         temporary = ROOT / '.image.env.pending'
         temporary.write_text('POLYLIFE_IMAGE=' + image + '\n', encoding='utf-8')

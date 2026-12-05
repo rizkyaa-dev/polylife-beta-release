@@ -8,7 +8,7 @@ use App\Http\Requests\Api\UpdateJadwalRequest;
 use App\Http\Resources\Api\JadwalResource;
 use App\Models\Jadwal;
 use App\Services\Jadwal\KuliahScheduleService;
-use Carbon\Carbon;
+use App\Support\Time\WorkspaceClock;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -65,8 +65,9 @@ class JadwalController extends Controller
     {
         $validated = $request->validated();
 
-        $startAt = Carbon::parse((string) $validated['start_at']);
-        $endAt = Carbon::parse((string) $validated['end_at']);
+        $clock = app(WorkspaceClock::class);
+        $startAt = $clock->parseInputToWallClock((string) $validated['start_at'], $request->user());
+        $endAt = $clock->parseInputToWallClock((string) $validated['end_at'], $request->user());
 
         $jadwal = Jadwal::query()->create([
             'user_id' => $request->user()->id,
@@ -106,8 +107,9 @@ class JadwalController extends Controller
         $item = $this->findOwnedJadwalOrFail($request, $jadwal);
         $validated = $request->validated();
 
-        $startAt = Carbon::parse((string) $validated['start_at']);
-        $endAt = Carbon::parse((string) $validated['end_at']);
+        $clock = app(WorkspaceClock::class);
+        $startAt = $clock->parseInputToWallClock((string) $validated['start_at'], $request->user());
+        $endAt = $clock->parseInputToWallClock((string) $validated['end_at'], $request->user());
 
         $item->update([
             'jenis' => $this->typeToJenis((string) $validated['type']),

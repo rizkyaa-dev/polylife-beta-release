@@ -7,6 +7,7 @@ import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/network/api_client.dart';
 import 'package:mobile_ver/core/security/local_data_crypto.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
+import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
 import 'package:mobile_ver/core/sync/sync_uuid.dart';
 import 'package:mobile_ver/features/auth/providers/auth_provider.dart';
@@ -407,42 +408,41 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
     required bool? statusSampah,
     required String action,
   }) async {
-    final existing = id == null ? null : await _findLocalRow(id);
-    final localUuid = existing?['local_uuid']?.toString() ?? SyncUuid.v4();
-    final localIntId = existing == null
-        ? _localId(localUuid)
-        : (existing['local_int_id'] as num?)?.toInt() ?? _localId(localUuid);
-    final serverId = (existing?['server_id'] as num?)?.toInt();
-    final serverVersion = (existing?['server_version'] as num?)?.toInt() ?? 0;
-    final currentStatus =
-        existing?['sync_status']?.toString() ?? SyncStatus.synced.wireName;
-    final nextStatus =
-        currentStatus == SyncStatus.pendingCreate.wireName || action == 'create'
-        ? SyncStatus.pendingCreate.wireName
-        : SyncStatus.pendingUpdate.wireName;
     final now = DateTime.now().toIso8601String();
-    final nextTrash =
-        statusSampah ?? ((existing?['status_sampah'] as num?)?.toInt() == 1);
-    final nextShowPreview =
-        showPreview ?? ((existing?['show_preview'] as num?)?.toInt() == 1);
-    final payload = {
-      'judul': judul.trim(),
-      'isi': isi,
-      'show_preview': nextShowPreview,
-      'tanggal': tanggal,
-      'status_sampah': nextTrash,
-    };
     final encryptedIsi = await LocalDataCrypto.encryptString(userId, isi);
-    final encryptedPreview = await LocalDataCrypto.encryptString(
-      userId,
-      nextShowPreview ? _preview(isi) : '',
-    );
-    final encryptedPayload = await LocalDataCrypto.encryptString(
-      userId,
-      jsonEncode(payload),
-    );
 
     await AppDatabase.instance.transaction((txn) async {
+      final existing = id == null ? null : await _findLocalRowInTxn(txn, id);
+      final localUuid = existing?['local_uuid']?.toString() ?? SyncUuid.v4();
+      final localIntId = existing == null
+          ? _localId(localUuid)
+          : (existing['local_int_id'] as num?)?.toInt() ?? _localId(localUuid);
+      final serverId = (existing?['server_id'] as num?)?.toInt();
+      final serverVersion = (existing?['server_version'] as num?)?.toInt() ?? 0;
+      final currentStatus =
+          existing?['sync_status']?.toString() ?? SyncStatus.synced.wireName;
+      final nextStatus =
+          currentStatus == SyncStatus.pendingCreate.wireName ||
+              action == 'create' ||
+              serverId == null
+          ? SyncStatus.pendingCreate.wireName
+          : SyncStatus.pendingUpdate.wireName;
+      final nextTrash =
+          statusSampah ?? ((existing?['status_sampah'] as num?)?.toInt() == 1);
+      final nextShowPreview =
+          showPreview ?? ((existing?['show_preview'] as num?)?.toInt() == 1);
+      final payload = {
+        'judul': judul.trim(),
+        'isi': isi,
+        'show_preview': nextShowPreview,
+        'tanggal': tanggal,
+        'status_sampah': nextTrash,
+      };
+      final encryptedPreview = await LocalDataCrypto.encryptString(
+        userId,
+        nextShowPreview ? _preview(isi) : '',
+      );
+
       await txn.insert('catatan_local', {
         'local_uuid': localUuid,
         'local_int_id': localIntId,
@@ -462,35 +462,19 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
         'updated_at': now,
         'dirty_at': now,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
-      if (currentStatus == SyncStatus.pendingCreate.wireName &&
-          action != 'create') {
-        await txn.update(
-          'sync_outbox',
-          {
-            'payload_json': encryptedPayload,
-            'updated_at': now,
-            'status': 'pending',
-          },
-          where: 'entity_local_uuid = ? AND entity_type = ? AND action = ?',
-          whereArgs: [localUuid, 'catatan', 'create'],
-        );
-      } else {
-        await SyncService.enqueue(
-          txn,
-          operationId: SyncUuid.v4(),
-          userId: userId,
-          entityType: 'catatan',
-          entityLocalUuid: localUuid,
-          entityServerId: serverId,
-          action:
-              currentStatus == SyncStatus.pendingCreate.wireName ||
-                  action == 'create'
-              ? 'create'
-              : 'update',
-          payload: payload,
-          baseServerVersion: serverId == null ? null : serverVersion,
-        );
-      }
+
+      await SyncOutboxManager.enqueueUpsert(
+        txn,
+        userId: userId,
+        entityType: 'catatan',
+        entityLocalUuid: localUuid,
+        entityServerId: serverId,
+        currentSyncStatus: currentStatus,
+        requestedAction: action,
+        payload: payload,
+        baseServerVersion: serverVersion,
+        now: now,
+      );
     });
 
     unawaited(const SyncService().pushPending(userId));
@@ -514,24 +498,48 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
   }
 
   Future<void> _deleteLocal(Map<String, Object?> row) async {
-    final localUuid = row['local_uuid']?.toString() ?? '';
-    final serverId = (row['server_id'] as num?)?.toInt();
-    final serverVersion = (row['server_version'] as num?)?.toInt() ?? 0;
-    final currentStatus =
-        row['sync_status']?.toString() ?? SyncStatus.synced.wireName;
+    final targetId =
+        (row['server_id'] as num?)?.toInt() ??
+        (row['local_int_id'] as num?)?.toInt() ??
+        0;
+    final fallbackUuid = row['local_uuid']?.toString() ?? '';
     final now = DateTime.now().toIso8601String();
 
     await AppDatabase.instance.transaction((txn) async {
-      if (currentStatus == SyncStatus.pendingCreate.wireName) {
+      final latest =
+          await _findLocalRowInTxn(txn, targetId) ??
+          (fallbackUuid.isEmpty
+              ? row
+              : (await txn.query(
+                      'catatan_local',
+                      where: 'user_id = ? AND local_uuid = ?',
+                      whereArgs: [userId, fallbackUuid],
+                      limit: 1,
+                    ))
+                    .firstOrNull ??
+                row);
+      final localUuid = latest['local_uuid']?.toString() ?? '';
+      final serverId = (latest['server_id'] as num?)?.toInt();
+      final serverVersion = (latest['server_version'] as num?)?.toInt() ?? 0;
+      final currentStatus =
+          latest['sync_status']?.toString() ?? SyncStatus.synced.wireName;
+
+      final shouldHardDelete = await SyncOutboxManager.enqueueDelete(
+        txn,
+        userId: userId,
+        entityType: 'catatan',
+        entityLocalUuid: localUuid,
+        entityServerId: serverId,
+        currentSyncStatus: currentStatus,
+        baseServerVersion: serverVersion,
+        now: now,
+      );
+
+      if (shouldHardDelete) {
         await txn.delete(
           'catatan_local',
           where: 'local_uuid = ?',
           whereArgs: [localUuid],
-        );
-        await txn.delete(
-          'sync_outbox',
-          where: 'entity_local_uuid = ? AND entity_type = ?',
-          whereArgs: [localUuid, 'catatan'],
         );
       } else {
         await txn.update(
@@ -545,22 +553,23 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
           where: 'local_uuid = ?',
           whereArgs: [localUuid],
         );
-
-        await SyncService.enqueue(
-          txn,
-          operationId: SyncUuid.v4(),
-          userId: userId,
-          entityType: 'catatan',
-          entityLocalUuid: localUuid,
-          entityServerId: serverId,
-          action: 'delete',
-          payload: const <String, dynamic>{},
-          baseServerVersion: serverId == null ? null : serverVersion,
-        );
       }
     });
 
     unawaited(const SyncService().pushPending(userId));
+  }
+
+  Future<Map<String, Object?>?> _findLocalRowInTxn(
+    DatabaseExecutor db,
+    int id,
+  ) async {
+    final rows = await db.query(
+      'catatan_local',
+      where: 'user_id = ? AND (server_id = ? OR local_int_id = ?)',
+      whereArgs: [userId, id, id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
   }
 
   Future<Map<String, Object?>?> _findLocalRow(int id) async {

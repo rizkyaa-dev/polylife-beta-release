@@ -21,7 +21,13 @@ RUN apk add --no-cache \
 
 # Install ekstensi PHP
 RUN docker-php-ext-configure gd --with-webp --with-jpeg --with-freetype \
-    && docker-php-ext-install pdo_mysql mbstring exif pcntl bcmath gd opcache zip
+    && docker-php-ext-install pdo_mysql mbstring exif pcntl bcmath gd opcache zip \
+    && apk add --no-cache --virtual .phpize-deps $PHPIZE_DEPS linux-headers \
+    && pecl install -o -f redis < /dev/null \
+    && rm -rf /tmp/pear \
+    && docker-php-ext-enable redis \
+    && apk del .phpize-deps \
+    && php -m | grep -qi '^redis$'
 
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer

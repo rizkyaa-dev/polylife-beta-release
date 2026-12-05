@@ -19,7 +19,9 @@ class OpenAiLlmClient implements LlmClientInterface
         protected readonly ?string $apiKey = null,
         protected readonly string $model = 'gpt-4o-mini',
         protected readonly string $baseUrl = 'https://api.openai.com/v1',
-        protected readonly int $timeoutSeconds = 30
+        protected readonly int $timeoutSeconds = 30,
+        private readonly bool $requiresApiKey = true,
+        private readonly bool $supportsStreaming = true
     ) {}
 
     protected function providerName(): string
@@ -35,9 +37,16 @@ class OpenAiLlmClient implements LlmClientInterface
     ): LlmResponse {
         $options ??= new LlmRequestOptions;
         $providerKey = strtolower($this->providerName());
-        $key = $this->apiKey ?: config("services.{$providerKey}.api_key");
-        if (empty($key)) {
+        $key = $this->apiKey;
+        if ($this->requiresApiKey && empty($key)) {
+            $key = config("services.{$providerKey}.api_key");
+        }
+        if ($this->requiresApiKey && empty($key)) {
             throw new RuntimeException(strtoupper($this->providerName()).'_API_KEY tidak dikonfigurasi.');
+        }
+        $headers = ['Content-Type' => 'application/json'];
+        if ($key !== null && $key !== '') {
+            $headers['Authorization'] = 'Bearer '.$key;
         }
 
         $endpoint = rtrim($this->baseUrl, '/').'/chat/completions';
@@ -72,7 +81,7 @@ class OpenAiLlmClient implements LlmClientInterface
         }
 
         $payload = $this->preparePayload($payload, $options, ! empty($tools));
-        $streaming = $options->replyObserver !== null;
+        $streaming = $this->supportsStreaming && $options->replyObserver !== null;
         $httpOptions = [];
         if ($streaming) {
             $payload['stream'] = true;
@@ -84,10 +93,7 @@ class OpenAiLlmClient implements LlmClientInterface
             $response = Http::connectTimeout(5)
                 ->timeout($options->timeoutSeconds ?? $this->timeoutSeconds)
                 ->withOptions($httpOptions)
-                ->withHeaders([
-                    'Authorization' => 'Bearer '.$key,
-                    'Content-Type' => 'application/json',
-                ])
+                ->withHeaders($headers)
                 ->post($endpoint, $payload);
         } catch (ConnectionException $exception) {
             throw AiProviderException::transportFailure($exception);
@@ -173,10 +179,11 @@ class OpenAiLlmClient implements LlmClientInterface
 
         foreach ($messages as $msg) {
             if ($msg->role === 'tool') {
+                $toolResult = $msg->toolResult['result'] ?? $msg->toolResult;
                 $contents[] = [
                     'role' => 'tool',
                     'tool_call_id' => $msg->toolResult['call_id'] ?? $msg->toolResult['id'] ?? 'call_result',
-                    'content' => json_encode($msg->toolResult['result'] ?? $msg->toolResult, JSON_UNESCAPED_UNICODE),
+                    'content' => json_encode($toolResult === [] ? (object) [] : $toolResult, JSON_UNESCAPED_UNICODE),
                 ];
 
                 continue;
@@ -190,19 +197,21 @@ class OpenAiLlmClient implements LlmClientInterface
 
                 if (! empty($msg->toolCalls)) {
                     $assistantPayload['tool_calls'] = array_map(function (LlmToolCall $call) {
+                        $args = $call->arguments === [] ? (object) [] : $call->arguments;
+
                         return [
                             'id' => $call->id,
                             'type' => 'function',
                             'function' => [
                                 'name' => $call->name,
-                                'arguments' => json_encode($call->arguments, JSON_UNESCAPED_UNICODE),
+                                'arguments' => json_encode($args, JSON_UNESCAPED_UNICODE),
                             ],
                         ];
                     }, $msg->toolCalls);
                 }
 
-                if ($includeReasoningContent && $msg->reasoningContent !== null) {
-                    $assistantPayload['reasoning_content'] = $msg->reasoningContent;
+                if ($includeReasoningContent && ($msg->reasoningContent !== null || ! empty($msg->toolCalls))) {
+                    $assistantPayload['reasoning_content'] = $msg->reasoningContent ?? '';
                 }
 
                 $contents[] = $assistantPayload;
@@ -229,15 +238,18 @@ class OpenAiLlmClient implements LlmClientInterface
         $openaiTools = [];
 
         foreach ($tools as $tool) {
+            $parameters = $tool['parameters'] ?? [
+                'type' => 'object',
+                'properties' => (object) [],
+            ];
             $openaiTools[] = [
                 'type' => 'function',
                 'function' => [
                     'name' => $tool['name'] ?? '',
                     'description' => $tool['description'] ?? '',
-                    'parameters' => $tool['parameters'] ?? [
-                        'type' => 'object',
-                        'properties' => (object) [],
-                    ],
+                    'parameters' => is_array($parameters)
+                        ? LlmToolSchemaNormalizer::forOpenAi($parameters)
+                        : $parameters,
                 ],
             ];
         }

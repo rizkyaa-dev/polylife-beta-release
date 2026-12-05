@@ -23,7 +23,7 @@ final class AiRunStateManager
 
     public function expireStale(int $limit = 100): int
     {
-        $runIds = AiChatRun::query()
+        $leaseIds = AiChatRun::query()
             ->where('status', 'running')
             ->whereNotNull('lease_expires_at')
             ->where('lease_expires_at', '<=', now())
@@ -31,11 +31,30 @@ final class AiRunStateManager
             ->limit(max(1, $limit))
             ->pluck('id');
 
-        foreach ($runIds as $runId) {
+        foreach ($leaseIds as $runId) {
             $this->expire((int) $runId);
         }
 
-        return $runIds->count();
+        $timeoutCutoff = now()->subSeconds($this->workerStartTimeoutSeconds());
+        $unclaimedIds = AiChatRun::query()
+            ->where('status', 'running')
+            ->whereNull('heartbeat_at')
+            ->where(function ($query) use ($timeoutCutoff): void {
+                $query->where(fn ($sub) => $sub->whereNotNull('started_at')->where('started_at', '<=', $timeoutCutoff))
+                    ->orWhere(fn ($sub) => $sub->whereNotNull('last_dispatched_at')->where('last_dispatched_at', '<=', $timeoutCutoff));
+            })
+            ->oldest('id')
+            ->limit(max(1, $limit))
+            ->pluck('id');
+
+        $timedOut = 0;
+        foreach ($unclaimedIds as $runId) {
+            if ($this->failIfWorkerDidNotStart((int) $runId)) {
+                $timedOut++;
+            }
+        }
+
+        return $leaseIds->count() + $timedOut;
     }
 
     public function fail(AiChatRun|int $run, string $errorCode, bool $retryable, ?int $durationMs = null, ?int $expectedAttempt = null, ?string $expectedClaimToken = null): void
@@ -54,26 +73,39 @@ final class AiRunStateManager
         }, 3);
     }
 
+    public function workerStartTimeoutSeconds(): int
+    {
+        $configuredTimeout = max(30, (int) config('services.ai_worker_start_timeout_seconds', 300));
+
+        return app()->environment('local') ? min(30, $configuredTimeout) : $configuredTimeout;
+    }
+
     /**
      * Atomically fail a run that was dispatched but never claimed by a worker.
      * The heartbeat is checked again under a row lock to avoid racing a worker.
      */
-    public function failIfWorkerDidNotStart(AiChatRun|int $run): bool
+    public function failIfWorkerDidNotStart(AiChatRun|int $run, bool $force = false): bool
     {
         $runId = $run instanceof AiChatRun ? $run->id : $run;
-        $configuredTimeout = max(30, (int) config('services.ai_worker_start_timeout_seconds', 300));
-        $timeoutSeconds = app()->environment('local') ? min(30, $configuredTimeout) : $configuredTimeout;
-        $cutoff = now()->subSeconds($timeoutSeconds);
+        $cutoff = now()->subSeconds($this->workerStartTimeoutSeconds());
 
-        return DB::transaction(function () use ($runId, $cutoff): bool {
+        return DB::transaction(function () use ($runId, $cutoff, $force): bool {
             $lockedRun = AiRunLock::find($runId);
 
             if (! $lockedRun
                 || $lockedRun->status !== 'running'
                 || $lockedRun->heartbeat_at !== null
-                || $lockedRun->last_dispatched_at === null
-                || $lockedRun->last_dispatched_at->isAfter($cutoff)) {
+                || $lockedRun->last_dispatched_at === null) {
                 return false;
+            }
+
+            if (! $force) {
+                $waitAnchor = $lockedRun->started_at !== null && $lockedRun->started_at->lessThan($lockedRun->last_dispatched_at)
+                    ? $lockedRun->started_at
+                    : $lockedRun->last_dispatched_at;
+                if ($waitAnchor->isAfter($cutoff)) {
+                    return false;
+                }
             }
 
             $this->transitionToFailed($lockedRun, 'worker_start_timeout', true);

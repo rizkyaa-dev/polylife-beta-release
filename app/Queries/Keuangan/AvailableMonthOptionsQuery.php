@@ -23,13 +23,7 @@ class AvailableMonthOptionsQuery
             ->orderByDesc('month_key')
             ->limit($limit)
             ->pluck('month_key')
-            ->map(function (mixed $monthKey): ?Carbon {
-                try {
-                    return Carbon::createFromFormat('Y-m', (string) $monthKey)->startOfMonth();
-                } catch (\Throwable $e) {
-                    return null;
-                }
-            })
+            ->map(fn (mixed $monthKey): ?Carbon => app(\App\Support\Time\WorkspaceClock::class)->parseStrictMonth($monthKey, $defaultMonth->getTimezone()))
             ->filter(fn (?Carbon $date) => $date instanceof Carbon)
             ->values()
             ->map(fn (Carbon $date) => [

@@ -6,9 +6,11 @@ use App\Models\Todolist;
 use App\Models\Tugas;
 use App\Models\User;
 use App\Services\Ai\Contracts\AiToolInterface;
+use App\Services\Ai\UserTimeContext;
 
 class GetPendingTasksTool implements AiToolInterface
 {
+    public function __construct(private readonly ?UserTimeContext $timeContext = null) {}
     public function name(): string
     {
         return 'get_pending_tasks';
@@ -63,11 +65,19 @@ class GetPendingTasksTool implements AiToolInterface
             ->limit($limit)
             ->get(['id', 'nama_item', 'status']);
 
+        $timeContext = $this->timeContext ?? app(UserTimeContext::class);
+
         return [
             'pending_tugas_count' => $pendingTugasCount,
             'pending_tugas_returned' => $tugas->count(),
             'pending_tugas_truncated' => $pendingTugasCount > $tugas->count(),
-            'tugas' => $tugas->toArray(),
+            'tugas' => $tugas->map(fn (Tugas $task): array => [
+                'id' => $task->id,
+                'nama_tugas' => $task->nama_tugas,
+                'deadline' => $timeContext->parseWallClock($user, $task->getRawOriginal('deadline') ?? $task->deadline)?->toIso8601String(),
+                'status_selesai' => (bool) $task->status_selesai,
+                'deskripsi' => $task->deskripsi,
+            ])->all(),
             'active_todos_count' => $activeTodosCount,
             'active_todos_returned' => $todos->count(),
             'active_todos_truncated' => $activeTodosCount > $todos->count(),

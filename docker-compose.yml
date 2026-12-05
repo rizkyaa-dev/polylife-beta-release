@@ -39,7 +39,23 @@ services:
   queue:
     <<: *app-image
     restart: unless-stopped
-    command: php artisan queue:work --sleep=3 --tries=3 --timeout=90
+    command: php artisan queue:work --queue=default --sleep=3 --tries=3 --timeout=90 --max-time=3600
+    stop_grace_period: 100s
+    env_file:
+      - .env
+    environment:
+      <<: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - polylife
+
+  ai-worker:
+    <<: *app-image
+    restart: unless-stopped
+    command: php artisan ai:work --ai-only --sleep=1 --max-time=3600
+    stop_grace_period: 1020s
     env_file:
       - .env
     environment:

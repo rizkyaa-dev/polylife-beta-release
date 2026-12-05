@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Security\BroadcastMediaPath;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -71,19 +72,36 @@ class AffiliationBroadcast extends Model
 
     public function scopeVisibleToUser(Builder $query, User $user): Builder
     {
-        return $query->published()
-            ->where(function (Builder $visibilityQuery) use ($user) {
-                $visibilityQuery->where('target_mode', self::TARGET_MODE_GLOBAL)
-                    ->orWhere(function (Builder $affiliationQuery) use ($user) {
-                        $affiliationQuery->where('target_mode', self::TARGET_MODE_AFFILIATION)
-                            ->whereHas('targets', function (Builder $targetQuery) use ($user) {
-                                $targetQuery->where(function (Builder $matchQuery) use ($user) {
-                                    if ($user->affiliation_template_id) {
-                                        $matchQuery->where('affiliation_template_id', (int) $user->affiliation_template_id);
-                                    }
+        if (! $user->isActiveAccount()) {
+            return $query->whereRaw('1 = 0');
+        }
 
-                                    $matchQuery->orWhere(function (Builder $legacyQuery) use ($user) {
-                                        $legacyQuery->where('affiliation_name', (string) ($user->affiliation_name ?? ''))
+        $query->published();
+
+        if (! $user->hasVerifiedAffiliation()) {
+            return $query->where('target_mode', self::TARGET_MODE_GLOBAL);
+        }
+
+        $templateId = $user->affiliation_template_id ? (int) $user->affiliation_template_id : null;
+        $affiliationName = trim((string) ($user->affiliation_name ?? ''));
+
+        return $query->where(function (Builder $visibilityQuery) use ($user, $templateId, $affiliationName) {
+            $visibilityQuery->where('target_mode', self::TARGET_MODE_GLOBAL)
+                ->orWhere(function (Builder $affiliationQuery) use ($user, $templateId, $affiliationName) {
+                    $affiliationQuery->where('target_mode', self::TARGET_MODE_AFFILIATION)
+                        ->whereHas('targets', function (Builder $targetQuery) use ($user, $templateId, $affiliationName) {
+                            $targetQuery->where(function (Builder $matchQuery) use ($user, $templateId, $affiliationName) {
+                                if ($templateId !== null) {
+                                    $matchQuery->where('affiliation_template_id', $templateId);
+                                }
+
+                                if ($affiliationName !== '') {
+                                    $legacyClosure = function (Builder $legacyQuery) use ($user, $templateId, $affiliationName): void {
+                                        if ($templateId !== null) {
+                                            $legacyQuery->whereNull('affiliation_template_id');
+                                        }
+
+                                        $legacyQuery->where('affiliation_name', $affiliationName)
                                             ->when(
                                                 filled($user->affiliation_type),
                                                 fn (Builder $typeQuery) => $typeQuery->where(function (Builder $matchTypeQuery) use ($user) {
@@ -92,11 +110,18 @@ class AffiliationBroadcast extends Model
                                                 }),
                                                 fn (Builder $typeQuery) => $typeQuery->whereNull('affiliation_type')
                                             );
-                                    });
-                                });
+                                    };
+
+                                    if ($templateId !== null) {
+                                        $matchQuery->orWhere($legacyClosure);
+                                    } else {
+                                        $matchQuery->where($legacyClosure);
+                                    }
+                                }
                             });
-                    });
-            });
+                        });
+                });
+        });
     }
 
     public function isPublished(): bool
@@ -139,14 +164,6 @@ class AffiliationBroadcast extends Model
             return $path;
         }
 
-        if (Str::startsWith($path, '/storage/')) {
-            $path = Str::after($path, '/storage/');
-        } elseif (Str::startsWith($path, 'storage/')) {
-            $path = Str::after($path, 'storage/');
-        } else {
-            $path = ltrim($path, '/');
-        }
-
-        return $path === '' ? null : $path;
+        return BroadcastMediaPath::canonicalizeStoredPath($path);
     }
 }

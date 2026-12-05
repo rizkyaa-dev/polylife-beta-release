@@ -6,6 +6,7 @@ use App\Models\PushSubscription;
 use App\Models\Reminder;
 use App\Models\ReminderPushLog;
 use App\Support\Security\PushEndpointValidator;
+use App\Support\Time\WorkspaceClock;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -25,14 +26,28 @@ class ReminderPushService
             return 0;
         }
 
-        $now = $now ?: Carbon::now();
-        $reminders = $this->dueReminders($now);
+        $referenceNow = $now ? $now->copy() : Carbon::now();
+        $clock = app(WorkspaceClock::class);
+        $reminders = $this->dueReminders($referenceNow);
         $webPush = $this->buildWebPush();
 
         $totalSent = 0;
 
         foreach ($reminders as $reminder) {
-            $secondsLeft = $now->diffInSeconds($reminder->waktu_reminder, false);
+            $deadline = $clock->parseWallClockFromRaw(
+                $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
+                $reminder->user
+            );
+            if (! $deadline) {
+                continue;
+            }
+
+            $nowForUser = $referenceNow->copy()->setTimezone($deadline->getTimezone());
+            $secondsLeft = $nowForUser->diffInSeconds($deadline, false);
+            if ($secondsLeft < -86400 || $secondsLeft > 86400) {
+                continue;
+            }
+
             foreach (self::MILESTONES as $milestone) {
                 if ($secondsLeft > $milestone) {
                     continue;
@@ -42,10 +57,10 @@ class ReminderPushService
                     continue;
                 }
 
-                $sentForReminder = $this->queueReminderNotifications($reminder, $milestone, $webPush);
+                $sentForReminder = $this->queueReminderNotifications($reminder, $milestone, $webPush, $deadline);
 
                 if ($sentForReminder > 0) {
-                    $this->markSent($reminder->id, $reminder->user_id, $milestone, $now);
+                    $this->markSent($reminder->id, $reminder->user_id, $milestone, $referenceNow->copy()->utc());
                     $totalSent += $sentForReminder;
                 }
             }
@@ -88,9 +103,14 @@ class ReminderPushService
 
     protected function dueReminders(Carbon $now): Collection
     {
-        return Reminder::with(['user.pushSubscriptions', 'todolist', 'tugas', 'jadwal', 'kegiatan'])
+        $nowUtc = $now->copy()->utc();
+
+        return Reminder::with(['user.profile', 'user.pushSubscriptions', 'todolist', 'tugas', 'jadwal', 'kegiatan'])
             ->where('aktif', true)
-            ->whereBetween('waktu_reminder', [$now->copy()->subDay(), $now->copy()->addDay()])
+            ->whereBetween('waktu_reminder', [
+                $nowUtc->copy()->subHours(40)->format('Y-m-d H:i:s'),
+                $nowUtc->copy()->addHours(40)->format('Y-m-d H:i:s'),
+            ])
             ->get();
     }
 
@@ -103,7 +123,7 @@ class ReminderPushService
             ?? 'Reminder';
     }
 
-    protected function queueReminderNotifications(Reminder $reminder, int $milestoneSeconds, WebPush $webPush): int
+    protected function queueReminderNotifications(Reminder $reminder, int $milestoneSeconds, WebPush $webPush, ?Carbon $deadline = null): int
     {
         $user = $reminder->user;
         if (! $user) {
@@ -116,7 +136,11 @@ class ReminderPushService
         }
 
         $title = $this->resolveTitle($reminder);
-        $deadline = $reminder->waktu_reminder?->copy()->toIso8601String() ?? '';
+        $resolvedDeadline = $deadline ?? app(WorkspaceClock::class)->parseWallClockFromRaw(
+            $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
+            $user
+        );
+        $deadlineIso = $resolvedDeadline?->toIso8601String() ?? '';
         $url = route('workspace.home');
         $tag = sprintf('reminder-%s-%s', $reminder->id, $milestoneSeconds);
 
@@ -135,7 +159,7 @@ class ReminderPushService
             'tag' => $tag,
             'data' => [
                 'url' => $url,
-                'deadline' => $deadline,
+                'deadline' => $deadlineIso,
                 'reminder_id' => $reminder->id,
                 'milestone' => $milestoneSeconds,
             ],

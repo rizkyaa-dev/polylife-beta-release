@@ -6,6 +6,7 @@ use App\Models\KeuanganBudget;
 use App\Models\User;
 use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\ProposalFreshnessGuard;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -24,8 +25,8 @@ final class SetFinanceBudgetAction implements AiWriteAction
     {
         return Validator::make($payload, [
             'expected_record_hash' => ProposalFreshnessGuard::validationRules(),
-            'kategori' => ['required', 'string', 'max:100'],
-            'nominal_limit' => ['required', 'numeric', 'min:1000'],
+            'kategori' => WorkspacePayloadLimits::keuanganKategoriRules(),
+            'nominal_limit' => WorkspacePayloadLimits::keuanganBudgetLimitRules(),
             'bulan' => ['required', 'integer', 'between:1,12'],
             'tahun' => ['required', 'integer', 'min:2000', 'max:2100'],
         ])->validate();
