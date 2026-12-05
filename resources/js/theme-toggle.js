@@ -5,11 +5,12 @@ const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefine
 if (isBrowser) {
     const root = document.documentElement;
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const storageKey = () => document.body?.dataset.themeStorageKey || THEME_STORAGE_KEY;
 
     const safeStorage = {
         get() {
             try {
-                return window.localStorage.getItem(THEME_STORAGE_KEY);
+                return window.localStorage.getItem(storageKey());
             } catch (error) {
                 console.warn('Unable to read theme from localStorage', error);
                 return null;
@@ -17,7 +18,7 @@ if (isBrowser) {
         },
         set(theme) {
             try {
-                window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+                window.localStorage.setItem(storageKey(), theme);
             } catch (error) {
                 console.warn('Unable to persist theme preference', error);
             }
