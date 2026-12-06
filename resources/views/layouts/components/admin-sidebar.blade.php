@@ -16,7 +16,7 @@
     $userProfileName = $userProfile ? trim((string) ($userProfile->display_name ?? '')) : '';
     $userDisplayName = $userProfileName !== '' ? $userProfileName : ($userName !== '' ? $userName : ($userEmail !== '' ? $userEmail : 'Admin'));
     $userInitial = $user ? mb_strtoupper(mb_substr($userDisplayName, 0, 1)) : 'A';
-    $userAvatarUrl = $userProfile?->avatar_url;
+    $userAvatarUrl = $sidebarAvatarUrl ?? $userProfile?->avatar_url;
     $sidebarTopLabel = $userEmail !== '' ? $userEmail : ($userName !== '' ? $userName : 'Admin');
     $sidebarBottomLabel = $userDisplayName;
 @endphp
@@ -59,11 +59,12 @@
                    title="Buka profil admin"
                    aria-label="Buka profil admin"
                    data-profile-avatar-frame
+                   data-has-avatar="{{ $userAvatarUrl ? 'true' : 'false' }}"
                    data-profile-avatar-initial="{{ $userInitial }}"
                    data-profile-avatar-alt=""
                    data-sidebar-profile-link>
                     @if ($userAvatarUrl)
-                        <img src="{{ $userAvatarUrl }}" alt="" class="h-full w-full object-cover">
+                        <img src="{{ $userAvatarUrl }}" alt="" width="40" height="40" decoding="sync" fetchpriority="high" class="h-full w-full object-cover">
                     @else
                         {{ $userInitial }}
                     @endif

@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+const layout = readFileSync(new URL('../../resources/views/layouts/app.blade.php', import.meta.url), 'utf8');
+const appShellJs = readFileSync(new URL('../../resources/js/app-shell.js', import.meta.url), 'utf8');
+const appShellCss = readFileSync(new URL('../../resources/css/app-shell.css', import.meta.url), 'utf8');
+const workspaceSidebarCss = readFileSync(new URL('../../resources/css/workspace-sidebar.css', import.meta.url), 'utf8');
+
+const scriptMatches = [...layout.matchAll(/<script>\s*([\s\S]*?)<\/script>/g)];
+assert.ok(scriptMatches.length >= 2, 'Expected theme and sidebar bootstrap scripts in layouts/app.blade.php');
+const sidebarBootstrap = scriptMatches[1][1];
+
+function createClassList(initial = []) {
+    const classes = new Set(initial);
+    return {
+        add: (...names) => names.forEach((name) => classes.add(name)),
+        remove: (...names) => names.forEach((name) => classes.delete(name)),
+        contains: (name) => classes.has(name),
+        toggle: (name, enabled) => {
+            const shouldEnable = enabled === undefined ? !classes.has(name) : Boolean(enabled);
+            if (shouldEnable) {
+                classes.add(name);
+            } else {
+                classes.delete(name);
+            }
+            return shouldEnable;
+        },
+    };
+}
+
+test('head sidebar bootstrap sets app-shell-preload synchronously and app-shell.js releases it after two animation frames', () => {
+    const root = {
+        dataset: {},
+        classList: createClassList(),
+    };
+    const body = {
+        dataset: {},
+        classList: createClassList(),
+    };
+    const domEvents = new Map();
+    const rafQueue = [];
+
+    const document = {
+        body: null,
+        documentElement: root,
+        readyState: 'loading',
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        getElementById: () => null,
+        addEventListener: (name, handler) => domEvents.set(name, handler),
+    };
+
+    const window = {
+        matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+        requestAnimationFrame: (callback) => {
+            rafQueue.push(callback);
+            return rafQueue.length;
+        },
+        scrollY: 0,
+        addEventListener: () => {},
+    };
+
+    const context = {
+        document,
+        window,
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        console,
+    };
+
+    runInNewContext(sidebarBootstrap, context);
+    assert.equal(root.classList.contains('app-shell-preload'), true);
+    assert.match(appShellCss, /\.app-shell-preload\s+#app-sidebar\b/);
+
+    document.body = body;
+    runInNewContext(appShellJs, context);
+    domEvents.get('DOMContentLoaded')();
+
+    assert.equal(root.classList.contains('app-shell-preload'), true);
+    assert.equal(rafQueue.length, 1);
+
+    rafQueue.shift()();
+    assert.equal(root.classList.contains('app-shell-preload'), true);
+    assert.equal(rafQueue.length, 1);
+
+    rafQueue.shift()();
+    assert.equal(root.classList.contains('app-shell-preload'), false);
+});
+
+test('collapsed sidebar state applies from html.sidebar-collapsed without body:not(.sidebar-collapsed) specificity override', () => {
+    const root = {
+        dataset: {},
+        classList: createClassList(),
+    };
+    const context = {
+        document: {
+            body: null,
+            documentElement: root,
+        },
+        window: {
+            matchMedia: () => ({ matches: true }),
+        },
+        localStorage: {
+            getItem: (key) => (key === 'sidebar:collapsed' ? 'true' : null),
+        },
+        console,
+    };
+
+    runInNewContext(sidebarBootstrap, context);
+    assert.equal(root.classList.contains('sidebar-collapsed'), true);
+
+    assert.doesNotMatch(appShellCss, /body:not\(\.sidebar-collapsed\)/);
+    assert.doesNotMatch(workspaceSidebarCss, /body:not\(\.sidebar-collapsed\)/);
+    assert.match(appShellCss, /:root:not\(\.sidebar-collapsed\)/);
+    assert.match(workspaceSidebarCss, /:root:not\(\.sidebar-collapsed\)/);
+});
+
+test('shared sidebar CSS suppresses avatar background flash and configures instant MPA view transitions', () => {
+    assert.match(
+        workspaceSidebarCss,
+        /#app-sidebar\s+\.sidebar-user-avatar\[data-has-avatar="true"\][\s\S]*?background:\s*transparent;/
+    );
+    assert.match(
+        workspaceSidebarCss,
+        /#app-sidebar\s+\.sidebar-user-avatar:has\(>\s*img\)[\s\S]*?background:\s*transparent;/
+    );
+    assert.match(appShellCss, /@view-transition\s*\{[^}]*navigation:\s*auto;/);
+    assert.match(
+        appShellCss,
+        /::view-transition-group\(\*\)[\s\S]*?::view-transition-old\(\*\)[\s\S]*?::view-transition-new\(\*\)\s*\{[^}]*animation-duration:\s*0s;/
+    );
+});

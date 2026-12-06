@@ -5,10 +5,15 @@
     gap: .75rem;
 }
 
-body:not(.sidebar-collapsed) #app-sidebar.sidebar-mode-workspace .sidebar-footer-controls {
+:root:not(.sidebar-collapsed) #app-sidebar.sidebar-mode-workspace .sidebar-footer-controls {
     justify-content: flex-end;
     margin-left: auto;
     gap: .5rem;
+}
+
+#app-sidebar .sidebar-user-avatar[data-has-avatar="true"],
+#app-sidebar .sidebar-user-avatar:has(> img) {
+    background: transparent;
 }
 
 .ai-icon {

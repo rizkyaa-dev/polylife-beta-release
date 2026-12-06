@@ -352,6 +352,15 @@ const initAppShell = () => {
     document.addEventListener('livewire:navigated', bindThemeLogoutForms);
     initSidebar();
     initHeaderScroll();
+
+    const releasePreload = () => root.classList.remove('app-shell-preload');
+    if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(releasePreload);
+        });
+    } else {
+        releasePreload();
+    }
 };
 
 if (document.readyState === 'loading') {

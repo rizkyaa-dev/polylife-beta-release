@@ -5,11 +5,12 @@
            title="Buka profil"
            aria-label="Buka profil"
            data-profile-avatar-frame
+           data-has-avatar="{{ $avatarUrl ? 'true' : 'false' }}"
            data-profile-avatar-initial="{{ $initial }}"
            data-profile-avatar-alt=""
            data-sidebar-profile-link>
             @if ($avatarUrl)
-                <img src="{{ $avatarUrl }}" alt="" class="h-full w-full object-cover">
+                <img src="{{ $avatarUrl }}" alt="" width="40" height="40" decoding="sync" fetchpriority="high" class="h-full w-full object-cover">
             @else
                 {{ $initial }}
             @endif

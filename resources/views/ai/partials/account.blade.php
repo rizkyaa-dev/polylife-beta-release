@@ -7,10 +7,11 @@
             data-sidebar-profile-link>
             <span class="ai-sidebar-account-avatar sidebar-user-avatar"
                 data-profile-avatar-frame
+                data-has-avatar="{{ $avatarUrl ? 'true' : 'false' }}"
                 data-profile-avatar-initial="{{ $initial }}"
                 data-profile-avatar-alt="">
                 @if ($avatarUrl)
-                    <img src="{{ $avatarUrl }}" alt="" class="h-full w-full object-cover">
+                    <img src="{{ $avatarUrl }}" alt="" width="36" height="36" decoding="sync" fetchpriority="high" class="h-full w-full object-cover">
                 @else
                     {{ $initial }}
                 @endif

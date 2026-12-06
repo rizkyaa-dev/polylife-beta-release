@@ -11,6 +11,8 @@ use App\Models\AiChatRun;
 use App\Models\AiChatSession;
 use App\Models\Catatan;
 use App\Models\User;
+use App\Models\UserProfile;
+use App\Models\UserProfileAvatar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -147,5 +149,124 @@ class PerformanceRegressionTest extends TestCase
             '/@media\s*\(min-width:\s*1025px\)\s*\{[^}]*\.ai-mobile-sidebar-close\s*\{[^}]*display:\s*none;/s',
             $sidebarCss
         );
+    }
+
+    public function test_profile_avatar_versioned_response_uses_immutable_private_cache_control(): void
+    {
+        $user = User::factory()->create([
+            'email_verified_at' => now(),
+            'account_status' => 'active',
+        ]);
+        $profile = UserProfile::create([
+            'user_id' => $user->id,
+            'display_name' => 'Test User',
+        ]);
+        $bytes = "RIFF\x00\x00\x00\x00WEBP";
+        UserProfileAvatar::create([
+            'user_id' => $user->id,
+            'mime_type' => 'image/webp',
+            'image' => $bytes,
+            'width' => 256,
+            'height' => 256,
+            'size' => strlen($bytes),
+        ]);
+
+        $avatarUrl = $profile->fresh()->avatar_url;
+        $this->assertNotNull($avatarUrl);
+
+        $response = $this->actingAs($user)->get($avatarUrl)->assertOk();
+        $cacheControl = (string) $response->headers->get('Cache-Control');
+        $etag = (string) $response->headers->get('ETag');
+
+        $this->assertNotSame('', $etag);
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('max-age=31536000', $cacheControl);
+        $this->assertStringContainsString('immutable', $cacheControl);
+
+        $notModified = $this->actingAs($user)
+            ->withHeaders(['If-None-Match' => $etag])
+            ->get($avatarUrl)
+            ->assertStatus(304);
+        $notModifiedCacheControl = (string) $notModified->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $notModifiedCacheControl);
+        $this->assertStringContainsString('max-age=31536000', $notModifiedCacheControl);
+        $this->assertStringContainsString('immutable', $notModifiedCacheControl);
+
+        $unversioned = $this->actingAs($user)
+            ->withHeaders(['If-None-Match' => ''])
+            ->get(route('profile.avatar.show', $user))
+            ->assertOk();
+        $unversionedCacheControl = (string) $unversioned->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $unversionedCacheControl);
+        $this->assertStringContainsString('max-age=3600', $unversionedCacheControl);
+        $this->assertStringNotContainsString('immutable', $unversionedCacheControl);
+
+        $stale = $this->actingAs($user)
+            ->get(route('profile.avatar.show', ['user' => $user, 'v' => 'stale']))
+            ->assertOk();
+        $staleCacheControl = (string) $stale->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $staleCacheControl);
+        $this->assertStringContainsString('max-age=3600', $staleCacheControl);
+        $this->assertStringNotContainsString('immutable', $staleCacheControl);
+    }
+
+    public function test_workspace_and_ai_sidebars_preload_and_sync_decode_avatar_without_colored_flash(): void
+    {
+        $user = User::factory()->create([
+            'email_verified_at' => now(),
+            'account_status' => 'active',
+        ]);
+        $profile = UserProfile::create([
+            'user_id' => $user->id,
+            'display_name' => 'Avatar User',
+        ]);
+        $bytes = "RIFF\x00\x00\x00\x00WEBP";
+        UserProfileAvatar::create([
+            'user_id' => $user->id,
+            'mime_type' => 'image/webp',
+            'image' => $bytes,
+            'width' => 256,
+            'height' => 256,
+            'size' => strlen($bytes),
+        ]);
+
+        $avatarUrl = $profile->fresh()->avatar_url;
+        $this->assertNotNull($avatarUrl);
+        $preloadTag = '<link rel="preload" as="image" href="'.e($avatarUrl).'" fetchpriority="high">';
+
+        $workspaceHtml = $this->actingAs($user)
+            ->get(route('workspace.home'))
+            ->assertOk()
+            ->getContent();
+        $this->assertStringContainsString($preloadTag, $workspaceHtml);
+        $this->assertStringContainsString('data-has-avatar="true"', $workspaceHtml);
+        $this->assertStringContainsString('app-shell-preload', $workspaceHtml);
+        $this->assertMatchesRegularExpression(
+            '/<img[^>]+src="'.preg_quote(e($avatarUrl), '/').'"[^>]*width="40"[^>]*height="40"[^>]*decoding="sync"[^>]*fetchpriority="high"/',
+            $workspaceHtml
+        );
+
+        $aiHtml = $this->actingAs($user)
+            ->get(route('ai.workspace', ['new' => 1]))
+            ->assertOk()
+            ->getContent();
+        $this->assertStringContainsString($preloadTag, $aiHtml);
+        $this->assertStringContainsString('data-has-avatar="true"', $aiHtml);
+        $this->assertStringContainsString('app-shell-preload', $aiHtml);
+        $this->assertMatchesRegularExpression(
+            '/<img[^>]+src="'.preg_quote(e($avatarUrl), '/').'"[^>]*width="36"[^>]*height="36"[^>]*decoding="sync"[^>]*fetchpriority="high"/',
+            $aiHtml
+        );
+
+        $userWithoutAvatar = User::factory()->create([
+            'email_verified_at' => now(),
+            'account_status' => 'active',
+        ]);
+        $noAvatarHtml = $this->actingAs($userWithoutAvatar)
+            ->get(route('workspace.home'))
+            ->assertOk()
+            ->getContent();
+        $this->assertStringContainsString('data-has-avatar="false"', $noAvatarHtml);
+        $this->assertStringNotContainsString('rel="preload" as="image"', $noAvatarHtml);
     }
 }

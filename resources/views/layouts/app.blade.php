@@ -8,9 +8,13 @@
     <meta name="vapid-public-key" content="{{ config('services.webpush.public_key') }}">
     <title>PolyLife</title>
     @php
-        $profileThemePreference = auth()->user()?->profile?->theme_preference;
-        $themeStorageKey = auth()->check() ? 'theme:user:'.auth()->id() : 'theme';
-        $themePreferenceUpdateUrl = auth()->check() ? route('profile.theme-preference.update') : null;
+        $authUser = auth()->user();
+        $authUser?->loadMissing('profile');
+        $authUserProfile = $authUser?->profile;
+        $profileThemePreference = $authUserProfile?->theme_preference;
+        $themeStorageKey = $authUser ? 'theme:user:'.$authUser->id : 'theme';
+        $themePreferenceUpdateUrl = $authUser ? route('profile.theme-preference.update') : null;
+        $sidebarAvatarUrl = $authUserProfile?->avatar_url;
     @endphp
     <script>
         (function () {
@@ -47,11 +51,12 @@
     <script>
         (() => {
             const storageKey = 'sidebar:collapsed';
+            const root = document.documentElement;
+            root.classList.add('app-shell-preload');
             try {
                 const isDesktop = window.matchMedia('(min-width: 1025px)').matches;
                 const collapsed = isDesktop && localStorage.getItem(storageKey) === 'true';
                 if (collapsed) {
-                    const root = document.documentElement;
                     root.classList.add('sidebar-collapsed');
                     if (document.body) {
                         document.body.classList.add('sidebar-collapsed');
@@ -63,6 +68,9 @@
         })();
     </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @if ($sidebarAvatarUrl)
+        <link rel="preload" as="image" href="{{ $sidebarAvatarUrl }}" fetchpriority="high">
+    @endif
     @auth
         <x-navigation.workspace-mode-acceleration />
     @endauth

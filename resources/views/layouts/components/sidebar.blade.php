@@ -62,7 +62,7 @@
     $userProfileName = $userProfile ? trim((string) ($userProfile->display_name ?? '')) : '';
     $userDisplayName = $userProfileName !== '' ? $userProfileName : ($userName !== '' ? $userName : ($userEmail !== '' ? $userEmail : 'Pengguna'));
     $userInitial = $user ? mb_strtoupper(mb_substr($userDisplayName, 0, 1)) : 'P';
-    $userAvatarUrl = $userProfile?->avatar_url;
+    $userAvatarUrl = $sidebarAvatarUrl ?? $userProfile?->avatar_url;
     $announcementUnreadCount = 0;
 
     if (! $guestMode && $user) {

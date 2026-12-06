@@ -1,3 +1,19 @@
+@view-transition {
+    navigation: auto;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+    animation-duration: 0s;
+}
+
+.app-shell-preload #app-shell,
+.app-shell-preload #app-sidebar,
+.app-shell-preload #app-sidebar * {
+    transition: none !important;
+}
+
 :root {
     --sidebar-width: 16.5rem;
     --sidebar-peek: 4.5rem;
@@ -110,9 +126,9 @@ body.sidebar-open {
     transition: opacity 200ms ease, transform 200ms ease;
 }
 
-body:not(.sidebar-collapsed) #app-sidebar .sidebar-link-text,
-body:not(.sidebar-collapsed) #app-sidebar .sidebar-user-text,
-body:not(.sidebar-collapsed) #app-sidebar .sidebar-brand-text {
+:root:not(.sidebar-collapsed) #app-sidebar .sidebar-link-text,
+:root:not(.sidebar-collapsed) #app-sidebar .sidebar-user-text,
+:root:not(.sidebar-collapsed) #app-sidebar .sidebar-brand-text {
     opacity: 1;
     transform: none;
     width: auto;
@@ -127,7 +143,7 @@ body:not(.sidebar-collapsed) #app-sidebar .sidebar-brand-text {
     transition: margin 200ms ease;
 }
 
-body:not(.sidebar-collapsed) #app-sidebar .sidebar-user {
+:root:not(.sidebar-collapsed) #app-sidebar .sidebar-user {
     display: flex;
 }
 
@@ -324,7 +340,23 @@ body:not(.sidebar-collapsed) #app-sidebar .sidebar-user {
 }
 
 @media (max-width: 1024px) {
-    :root {
+    @view-transition {
+    navigation: auto;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+    animation-duration: 0s;
+}
+
+.app-shell-preload #app-shell,
+.app-shell-preload #app-sidebar,
+.app-shell-preload #app-sidebar * {
+    transition: none !important;
+}
+
+:root {
         --sidebar-width: 0;
         --sidebar-peek: 0;
     }

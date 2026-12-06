@@ -413,12 +413,14 @@ new class extends Component
 
                     document.querySelectorAll('[data-profile-avatar-frame]').forEach((frame) => {
                         frame.dataset.profileAvatarInitial = initial;
+                        frame.dataset.hasAvatar = avatarUrl ? 'true' : 'false';
                         frame.innerHTML = '';
 
                         if (avatarUrl) {
                             const image = document.createElement('img');
                             image.src = avatarUrl;
                             image.alt = frame.dataset.profileAvatarAlt || '';
+                            image.decoding = 'sync';
                             image.className = 'h-full w-full object-cover';
                             frame.appendChild(image);
                             return;
