@@ -217,16 +217,23 @@ class AiAgentOrchestrator
             $this->runStateManager->fail($run, $isExplicitEco ? 'eco_unavailable' : 'run_failed', false, $this->elapsedMilliseconds($startedAt), $expectedAttempt);
             throw new AiEcoUnavailableException('persisted_policy_unavailable');
         }
-        $systemInstruction = $ecoPolicy === null
-            ? $this->instructionBuilder->build($user, $assistant).$this->codingDelegation->instruction().$this->scienceDelegation->instruction()
-            : $this->instructionBuilder->buildEco(
+        $isCompactEco = $ecoPolicy !== null && $ecoPolicy->instructionProfile === EcoContextPolicy::COMPACT_INSTRUCTIONS;
+        if ($ecoPolicy === null) {
+            $systemInstruction = $this->instructionBuilder->build($user, $assistant).$this->codingDelegation->instruction().$this->scienceDelegation->instruction();
+        } else {
+            $delegationInstructions = $isCompactEco
+                ? $this->codingDelegation->compactEcoInstruction().$this->scienceDelegation->compactEcoInstruction()
+                : $this->codingDelegation->ecoInstruction().$this->scienceDelegation->ecoInstruction();
+            $systemInstruction = $this->instructionBuilder->buildEco(
                 $user,
                 $assistant,
-                $this->codingDelegation->ecoInstruction().$this->scienceDelegation->ecoInstruction(),
-                compact: $ecoPolicy->instructionProfile === EcoContextPolicy::COMPACT_INSTRUCTIONS,
+                $delegationInstructions,
+                compact: $isCompactEco,
             );
+        }
         $minimumOutputTokens = 0;
         $thinkingEffort = $assistant->thinking_effort ?? ThinkingEffort::High;
+        $rootThinkingEffort = $this->effectiveRootEffort($thinkingEffort, $isCompactEco);
         $runStartedAt = hrtime(true) / 1_000_000_000;
         $deadlineAt = $runStartedAt + $this->inferencePolicy->runTimeoutSeconds($thinkingEffort);
         $run->update(['lease_expires_at' => now()->addSeconds($this->inferencePolicy->runTimeoutSeconds($thinkingEffort) + 30)]);
@@ -254,7 +261,7 @@ class AiAgentOrchestrator
         } elseif ($resume === null) {
             $recentUsers = $lineage->where('status', 'completed')->where('role', 'user')->take(-2)
                 ->map(fn ($message) => new LlmMessage('user', $message->content))->values()->all();
-            $tools = $this->ecoTools->declarations($userPrompt, $recentUsers);
+            $tools = $this->ecoTools->declarations($userPrompt, $recentUsers, compact: $isCompactEco);
             $prepared = $this->ecoContext->assemble($lineage, $branch, $userPrompt, $systemInstruction, $tools, $ecoPolicy);
             $messageHistory = [...$prepared['history'], new LlmMessage('user', $userPrompt)];
             $contextMetadata = [...$prepared['metadata'],
@@ -289,6 +296,7 @@ class AiAgentOrchestrator
             // The admitted tool set also preserves the contract of older in-flight runs.
             $scienceAnswerOnly = ! in_array(AiCodingDelegation::TOOL_NAME, array_column($tools, 'name'), true);
             $thinkingEffort = ThinkingEffort::from($saved['thinking_effort']);
+            $rootThinkingEffort = $this->effectiveRootEffort($thinkingEffort, $isCompactEco);
             $iterations = $saved['iterations'];
             $ecoContextRoundCredit = $ecoPolicy === null ? 0 : min(1, max(0, (int) ($saved['eco_context_round_credit'] ?? 0)));
             $ecoScienceEvidenceLoaded = $ecoPolicy !== null && ($saved['eco_science_evidence_loaded'] ?? false) === true;
@@ -334,7 +342,7 @@ class AiAgentOrchestrator
                         $messageHistory,
                         $tools,
                         $systemInstruction,
-                        $this->observedOptions($this->requestOptions($thinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt, $replyObserver)
+                        $this->observedOptions($this->requestOptions($rootThinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt, $replyObserver)
                     )
                 );
                 $this->ensureRunIsActive($run, $expectedAttempt);
@@ -654,7 +662,7 @@ class AiAgentOrchestrator
                         $messageHistory,
                         [],
                         $this->instructionBuilder->forFinalAnswer($systemInstruction),
-                        $this->observedOptions($this->requestOptions($thinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt, $replyObserver)
+                        $this->observedOptions($this->requestOptions($rootThinkingEffort, $deadlineAt, $minimumOutputTokens), $run, $reasoningStep, $expectedAttempt, $replyObserver)
                     )
                 );
                 $this->ensureRunIsActive($run, $expectedAttempt);
@@ -741,6 +749,7 @@ class AiAgentOrchestrator
         }
 
         $run->refresh()->load('steps');
+        $this->logRunEfficiency($run, $ecoPolicy, $rootThinkingEffort, $thinkingEffort);
 
         if ($ecoPolicy !== null) {
             try {
@@ -916,6 +925,63 @@ class AiAgentOrchestrator
     private function elapsedMilliseconds(float $startedAt): int
     {
         return max(0, (int) round((microtime(true) - $startedAt) * 1000));
+    }
+
+    private function effectiveRootEffort(ThinkingEffort $effort, bool $isCompactEco): ThinkingEffort
+    {
+        if (! $isCompactEco) {
+            return $effort;
+        }
+
+        $cap = ThinkingEffort::tryFrom((string) config('ai_eco.root_thinking_effort', ThinkingEffort::Low->value))
+            ?? ThinkingEffort::Low;
+        $rank = static fn (ThinkingEffort $level): int => match ($level) {
+            ThinkingEffort::Off => 0,
+            ThinkingEffort::Low => 1,
+            ThinkingEffort::High => 2,
+            ThinkingEffort::Max => 3,
+        };
+
+        return $rank($effort) <= $rank($cap) ? $effort : $cap;
+    }
+
+    private function logRunEfficiency(AiChatRun $run, ?EcoContextPolicy $ecoPolicy, ThinkingEffort $rootEffort, ThinkingEffort $specialistEffort): void
+    {
+        $cachedTokens = null;
+        $reasoningTokens = null;
+        foreach ($run->steps as $step) {
+            $stepUsage = LlmTokenUsage::fromArray($step->public_metadata['tokens'] ?? null);
+            if ($stepUsage === null) {
+                continue;
+            }
+            if ($stepUsage->cachedTokens !== null) {
+                $cachedTokens = ($cachedTokens ?? 0) + $stepUsage->cachedTokens;
+            }
+            if ($stepUsage->reasoningTokens !== null) {
+                $reasoningTokens = ($reasoningTokens ?? 0) + $stepUsage->reasoningTokens;
+            }
+        }
+
+        $promptTokens = (int) ($run->prompt_tokens ?? 0);
+        $cacheHitRatio = ($cachedTokens !== null && $promptTokens > 0)
+            ? round($cachedTokens / $promptTokens, 4)
+            : null;
+
+        Log::info('ai.run.efficiency', [
+            'response_mode' => $run->response_mode ?? ResponseMode::Default->value,
+            'instruction_profile' => $ecoPolicy?->instructionProfile,
+            'root_thinking_effort' => $rootEffort->value,
+            'specialist_thinking_effort' => $specialistEffort->value,
+            'model_calls' => (int) ($run->model_calls ?? 0),
+            'measured_model_calls' => (int) ($run->measured_model_calls ?? 0),
+            'prompt_tokens' => $promptTokens,
+            'cached_tokens' => $cachedTokens,
+            'completion_tokens' => (int) ($run->completion_tokens ?? 0),
+            'reasoning_tokens' => $reasoningTokens,
+            'total_tokens' => (int) ($run->total_tokens ?? 0),
+            'cache_hit_ratio' => $cacheHitRatio,
+            'duration_ms' => (int) ($run->duration_ms ?? 0),
+        ]);
     }
 
     private function dispatchTurn(AiChatRun $run, User $user): void

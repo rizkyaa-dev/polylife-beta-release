@@ -79,4 +79,32 @@ class LlmTokenUsageParserTest extends TestCase
             'promptTokenCount' => 0, 'candidatesTokenCount' => 0, 'thoughtsTokenCount' => 0, 'totalTokenCount' => 0,
         ])->reasoningTokens);
     }
+
+    public function test_openai_parser_extracts_deepseek_prompt_cache_hit_tokens_without_poisoning_bad_values(): void
+    {
+        $deepseek = LlmTokenUsageParser::openAi([
+            'prompt_tokens' => 1200,
+            'completion_tokens' => 80,
+            'total_tokens' => 1280,
+            'prompt_cache_hit_tokens' => 960,
+        ]);
+        $this->assertSame(960, $deepseek->cachedTokens);
+        $this->assertTrue($deepseek->isComplete);
+
+        $precedence = LlmTokenUsageParser::openAi([
+            'prompt_tokens' => 1200,
+            'completion_tokens' => 80,
+            'prompt_tokens_details' => ['cached_tokens' => 500],
+            'prompt_cache_hit_tokens' => 960,
+        ]);
+        $this->assertSame(500, $precedence->cachedTokens);
+
+        $bad = LlmTokenUsageParser::openAi([
+            'prompt_tokens' => 1200,
+            'completion_tokens' => 80,
+            'prompt_cache_hit_tokens' => -5,
+        ]);
+        $this->assertSame(1280, $bad->totalTokens);
+        $this->assertNull($bad->cachedTokens);
+    }
 }

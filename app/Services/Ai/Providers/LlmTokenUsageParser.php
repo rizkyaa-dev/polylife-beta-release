@@ -15,12 +15,17 @@ final class LlmTokenUsageParser
             return null;
         }
 
+        $cachedRaw = is_array($usage['prompt_tokens_details'] ?? null)
+            && array_key_exists('cached_tokens', $usage['prompt_tokens_details'])
+            ? $usage['prompt_tokens_details']['cached_tokens']
+            : ($usage['prompt_cache_hit_tokens'] ?? null);
+
         return self::parse(
             $usage['prompt_tokens'] ?? null,
             $usage['completion_tokens'] ?? null,
             $usage['total_tokens'] ?? null,
             self::counter(data_get($usage, 'completion_tokens_details.reasoning_tokens')),
-            self::counter(data_get($usage, 'prompt_tokens_details.cached_tokens'))
+            self::counter($cachedRaw)
         );
     }
 

@@ -128,10 +128,24 @@ Seek independent partial computations and requested parametric/symbolic formulat
 PROMPT;
     }
 
+    public function compactEcoInstruction(): string
+    {
+        $routing = config('services.ai_science_kernel_enabled', true)
+            ? 'Scientific modeling, nontrivial numerical calculations, and calculation scripts ("tulis dan jalankan skrip") use delegate_science_problem alone. Concepts alone need no tool.'
+            : 'All requested numerical answers require delegate_science_problem through sandboxed browser computation. The server kernel is disabled by policy; do not substitute manual/server calculations.';
+        $execution = config('services.ai_science_client_auto_execute', true)
+            ? 'Client scripts execute automatically under application policy without asking for a run/approval click.'
+            : 'Client scripts require application confirmation; never claim execution before receipt.';
+
+        return "\n[SCIENCE DELEGATION]\n{$routing}\n{$execution}\n".<<<'PROMPT'
+Backend attaches original_problem; keep problem a concise scope brief and context only prior dependencies. output_names=[] unless user supplied verbatim keys; quote software_request only on first call for a separate deliverable. General software/utility calculators go to delegate_code_generation. Never fabricate computed values; report client-reported verification limits.
+PROMPT;
+    }
+
     /** Load narration detail only when scientific evidence is actually available. */
     public function ecoEvidenceInstruction(): string
     {
-        return "\n\n".$this->presentationInstruction()."\n".<<<'PROMPT'
+        return "\n\n".ScienceTaskPolicy::ANSWER_INSTRUCTION."\n".$this->presentationInstruction()."\n".<<<'PROMPT'
 [SCIENCE EVIDENCE ECO]
 Preserve coverage partial, deferred tasks and deferred_requested_outputs. Distinguish missing values, definitions/units, property functions, conditions, observations/noise model and unsupported algorithms. Derive geometric dependencies rather than asking for supplied/derivable quantities (sphere diameter=2 radius, tube area/volume=4/diameter, spheres bed area/volume=6(1-porosity)/diameter). Molar flow with a Z-based EOS gives velocity=F_total Z R T/(P cross_section); molecular weight is not needed for this relation. Reference idealizations belong only to requested comparison scopes, never replacing a mandatory full model.
 Numerical answers/auxiliary diagnostics come ONLY from executed result, never planner model/assumptions. Given values and clearly labeled provisional symbolic reasoning are allowed. Never invent calculations, physical closure, DAE index, dimensional audit, convergence/stability proof, node traces, minimum spacing or refinement sequence. Evaluation counts are not node traces. Observed samples do not prove behavior between samples. A numerical target/local error estimate is not a certified global bound; do not strengthen an estimate request into certification or confuse inability to certify with inability to estimate. Follow returned solver_capabilities, not planner speculation.
@@ -152,6 +166,18 @@ PROMPT;
                     'description' => 'First call only, when a separate software artifact is explicitly requested: quote the exact request for that deliverable. Omit for scripts used to calculate, run, or show results.'],
                 'output_names' => ['type' => 'array', 'maxItems' => 32, 'uniqueItems' => true,
                     'description' => 'Empty [] unless the user explicitly supplied exact output keys. Nonempty keys must occur verbatim in the original problem; never invent output names.',
+                    'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 128]],
+            ], 'required' => ['problem', 'output_names'], 'additionalProperties' => false]];
+    }
+
+    public function compactDeclaration(): array
+    {
+        return ['name' => self::TOOL_NAME, 'description' => 'Run scientific calculations, simulations, or calculation scripts for numerical results.',
+            'parameters' => ['type' => 'object', 'properties' => [
+                'problem' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 6000],
+                'context' => ['type' => 'string', 'maxLength' => 6000],
+                'software_request' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 300],
+                'output_names' => ['type' => 'array', 'maxItems' => 32, 'uniqueItems' => true,
                     'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 128]],
             ], 'required' => ['problem', 'output_names'], 'additionalProperties' => false]];
     }

@@ -3,22 +3,28 @@
 namespace Tests\Feature\Ai;
 
 use App\Models\AiActionProposal;
+use App\Models\AiChatSession;
 use App\Models\Catatan;
 use App\Models\User;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\AiAgentOrchestrator;
+use App\Services\Ai\AiCodingDelegation;
 use App\Services\Ai\AiConversationBranchService;
 use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\DTOs\LlmResponse;
 use App\Services\Ai\DTOs\LlmTokenUsage;
 use App\Services\Ai\DTOs\LlmToolCall;
+use App\Services\Ai\Eco\EcoContextAssembler;
 use App\Services\Ai\Eco\EcoContextPolicy;
 use App\Services\Ai\Eco\EcoToolSelector;
 use App\Services\Ai\Enums\ResponseMode;
+use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Providers\DeepSeekLlmClient;
+use App\Services\Ai\Science\AiScienceDelegation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class AiEcoEfficiencyTest extends TestCase
@@ -76,12 +82,12 @@ class AiEcoEfficiencyTest extends TestCase
             file_put_contents($path, json_encode($metrics, JSON_THROW_ON_ERROR).PHP_EOL, FILE_APPEND | LOCK_EX);
         }
         $this->assertSame($default['reply'], $eco['reply']);
-        $this->assertSame($default['inputs'][0]['effort'], $eco['inputs'][0]['effort']);
+        $this->assertSame(ThinkingEffort::High, $default['inputs'][0]['effort']);
+        $this->assertSame(ThinkingEffort::Low, $eco['inputs'][0]['effort']);
         if (! $legacyDefault) {
             $this->assertCount($metrics['default_calls'], $eco['inputs']);
-            $this->assertSame(array_column($default['inputs'], 'tools'), array_column($eco['inputs'], 'tools'));
         }
-        $this->assertLessThan($metrics['default_characters'] * ($legacyDefault ? 0.75 : 1), $metrics['eco_characters'], json_encode($metrics));
+        $this->assertLessThan($metrics['default_characters'] * ($legacyDefault ? 0.75 : 0.90), $metrics['eco_characters'], json_encode($metrics));
 
         return [$default, $eco];
     }
@@ -215,5 +221,93 @@ class AiEcoEfficiencyTest extends TestCase
         $result = json_decode($eco['inputs'][2]['messages'][2]['content'], true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame('needs_clarification', $result['status']);
         $this->assertSame('not_executed', $result['evidence_boundary']['computation']);
+    }
+
+    public function test_eco_filters_mutating_tools_for_read_queries_and_includes_them_for_write_queries(): void
+    {
+        $readResponses = [
+            new LlmResponse(null, [new LlmToolCall('summary', 'get_financial_summary', [])]),
+            new LlmResponse('Belum ada pengeluaran.'),
+        ];
+        [$defaultRead, $ecoRead] = $this->compare('eco_read_only_tools', 'Ambil ringkasan pengeluaran bulan ini.', $readResponses);
+        $defaultReadToolNames = array_column($defaultRead['inputs'][0]['tools'], 'name');
+        $ecoReadToolNames = array_column($ecoRead['inputs'][0]['tools'], 'name');
+
+        $this->assertContains('create_keuangan', $defaultReadToolNames);
+        $this->assertNotContains('create_keuangan', $ecoReadToolNames);
+        $this->assertNotContains('update_keuangan', $ecoReadToolNames);
+        $this->assertNotContains('set_finance_budget', $ecoReadToolNames);
+        $this->assertContains('get_financial_summary', $ecoReadToolNames);
+        $this->assertSame([
+            EcoToolSelector::DISCOVER,
+            EcoToolSelector::RECALL,
+            AiScienceDelegation::TOOL_NAME,
+            AiCodingDelegation::TOOL_NAME,
+        ], array_slice($ecoReadToolNames, 0, 4));
+
+        $writeResponses = [
+            new LlmResponse(null, [new LlmToolCall('write', 'create_catatan', ['judul' => 'Belajar', 'isi' => 'Catatan singkat.'])]),
+            new LlmResponse('Proposal catatan siap dikonfirmasi.'),
+        ];
+        [, $ecoWrite] = $this->compare('eco_write_tools', 'Buat catatan berjudul Belajar dengan isi Catatan singkat.', $writeResponses);
+        $ecoWriteToolNames = array_column($ecoWrite['inputs'][0]['tools'], 'name');
+        $this->assertContains('create_catatan', $ecoWriteToolNames);
+        $this->assertCount(2, $ecoWrite['inputs']);
+    }
+
+    public function test_eco_strips_prior_turn_reasoning_while_default_preserves_it(): void
+    {
+        $user = User::factory()->create(['account_status' => 'active', 'email_verified_at' => now()]);
+        $session = AiChatSession::create(['user_id' => $user->id, 'title' => 'Reasoning']);
+        $branch = $session->branches()->create();
+        $userMsg = $session->messages()->create([
+            'branch_id' => $branch->id, 'revision_group_id' => (string) Str::uuid(),
+            'role' => 'user', 'content' => 'Hitung sesuatu.', 'status' => 'completed',
+        ]);
+        $assistantMsg = $session->messages()->create([
+            'branch_id' => $branch->id, 'parent_message_id' => $userMsg->id,
+            'revision_group_id' => (string) Str::uuid(), 'role' => 'assistant',
+            'content' => 'Hasilnya 42.', 'reasoning_content' => str_repeat('Long prior reasoning. ', 50),
+            'status' => 'completed',
+        ]);
+        $branch->update(['head_message_id' => $assistantMsg->id]);
+        $lineage = collect([$userMsg, $assistantMsg]);
+        $assembler = app(EcoContextAssembler::class);
+
+        $defaultContext = $assembler->assemble($lineage, $branch, 'Lanjutkan.', 'Rules', [], new EcoContextPolicy(6000, 2, 1200, 1000, EcoContextPolicy::BASELINE_INSTRUCTIONS));
+        $ecoContext = $assembler->assemble($lineage, $branch, 'Lanjutkan.', 'Rules', [], new EcoContextPolicy(6000, 2, 1200, 1000, EcoContextPolicy::COMPACT_INSTRUCTIONS));
+
+        $this->assertNotNull(collect($defaultContext['history'])->firstWhere('role', 'assistant')->reasoningContent);
+        $this->assertNull(collect($ecoContext['history'])->firstWhere('role', 'assistant')->reasoningContent);
+        $this->assertLessThan($defaultContext['metadata']['estimated_input_tokens'], $ecoContext['metadata']['estimated_input_tokens']);
+
+        // Intra-turn reasoningContent during an active tool loop is still preserved in Eco.
+        $ecoRun = $this->runFixture($user, 'Ambil ringkasan keuangan.', ResponseMode::Eco, [
+            new LlmResponse(null, [new LlmToolCall('summary', 'get_financial_summary', [])], reasoningContent: 'Active intra-turn reasoning.'),
+            new LlmResponse('Selesai.'),
+        ]);
+        $activeAssistantMsg = collect($ecoRun['inputs'][1]['messages'])->firstWhere('role', 'assistant');
+        $this->assertSame('Active intra-turn reasoning.', $activeAssistantMsg['reasoning_content']);
+    }
+
+    public function test_eco_caps_root_effort_without_downgrading_off_or_specialists(): void
+    {
+        config(['ai_eco.enabled' => true, 'services.ai_queue_connection' => 'sync']);
+        $offUser = User::factory()->create(['account_status' => 'active', 'email_verified_at' => now()]);
+        UserAiAssistant::create(['user_id' => $offUser->id, 'assistant_name' => 'Test', 'thinking_effort' => 'off']);
+        $offRun = $this->runFixture($offUser, 'Hai', ResponseMode::Eco, [new LlmResponse('Hai!')]);
+        $this->assertSame(ThinkingEffort::Off, $offRun['inputs'][0]['effort']);
+
+        $maxUser = User::factory()->create(['account_status' => 'active', 'email_verified_at' => now()]);
+        UserAiAssistant::create(['user_id' => $maxUser->id, 'assistant_name' => 'Test', 'thinking_effort' => 'max']);
+        $codingRun = $this->runFixture($maxUser, 'Buat fungsi PHP penjumlahan dua angka.', ResponseMode::Eco, [
+            new LlmResponse(null, [new LlmToolCall('code', 'delegate_code_generation', [
+                'language' => 'php', 'runtime' => 'server', 'files' => ['sum.php'],
+                'requirements' => ['Fungsi penjumlahan dua angka'], 'acceptance_criteria' => ['Menghasilkan jumlah'],
+            ])]),
+            new LlmResponse("```php\n<?php\nfunction sum(float \$a, float \$b): float { return \$a + \$b; }\n```"),
+        ]);
+        $this->assertSame(ThinkingEffort::Low, $codingRun['inputs'][0]['effort']);
+        $this->assertSame(ThinkingEffort::Max, $codingRun['inputs'][1]['effort']);
     }
 }

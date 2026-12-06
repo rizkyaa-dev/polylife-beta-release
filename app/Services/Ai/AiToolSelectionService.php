@@ -93,11 +93,15 @@ final class AiToolSelectionService
     }
 
     /** @param list<string> $domains */
-    public function forDomains(array $domains): array
+    public function forDomains(array $domains, bool $includeMutating = true): array
     {
         $names = collect($domains)->flatMap(fn (string $domain): array => self::DOMAIN_TOOLS[$domain] ?? [])
-            ->unique()->values()->all();
+            ->unique();
 
-        return $this->registry->getDeclarations($names);
+        if (! $includeMutating) {
+            $names = $names->filter(fn (string $name): bool => $this->registry->find($name)?->isMutating() !== true);
+        }
+
+        return $this->registry->getDeclarations($names->values()->all());
     }
 }

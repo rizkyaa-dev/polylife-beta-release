@@ -38,13 +38,13 @@ final class EcoContextAssembler
         $selected = collect($recent)->flatten(1)->keyBy('id');
         $fixedCharacters = mb_strlen($instruction) + mb_strlen($prompt) + mb_strlen(json_encode($tools, JSON_THROW_ON_ERROR));
         $budget = max(0, $policy->tokenBudget * 3 - $fixedCharacters - $policy->memoryTokenBudget * 3);
-        $used = $this->length($selected);
+        $used = $this->length($selected, $policy);
         $ranked = collect($older)->map(fn ($chunk) => [
             'messages' => $chunk,
             'score' => array_sum(array_map(fn ($message) => $this->relevance->score($message->content, $terms), $chunk)),
         ])->where('score', '>', 0)->sortByDesc('score')->take(4);
         foreach ($ranked as $candidate) {
-            $length = $this->length(collect($candidate['messages']));
+            $length = $this->length(collect($candidate['messages']), $policy);
             if ($used + $length <= $budget) {
                 foreach ($candidate['messages'] as $message) {
                     $selected->put($message->id, $message);
@@ -56,7 +56,7 @@ final class EcoContextAssembler
         $evidence = $this->evidence($memory['entries'], $completed, $selected, $terms, $policy);
         $history = $evidence === [] ? [] : [new LlmMessage('user', '<conversation_evidence>'.json_encode($evidence, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR).'</conversation_evidence>')];
         foreach ($selected as $message) {
-            $history[] = $this->message($message);
+            $history[] = $this->message($message, $policy);
         }
         $estimated = (int) ceil(($fixedCharacters + array_sum(array_map(fn ($message) => mb_strlen($message->content ?? '') + mb_strlen($message->reasoningContent ?? ''), $history))) / 3);
 
@@ -72,7 +72,7 @@ final class EcoContextAssembler
         ];
     }
 
-    private function message(AiChatMessage $message): LlmMessage
+    private function message(AiChatMessage $message, EcoContextPolicy $policy): LlmMessage
     {
         if ($message->role === 'assistant' && $this->memory->isArtifact($message->content)) {
             // Artifact contents are data references in a new context segment, never
@@ -83,13 +83,15 @@ final class EcoContextAssembler
             ], JSON_THROW_ON_ERROR).'</artifact_reference>');
         }
 
-        return new LlmMessage($message->role, $message->content, reasoningContent: $message->reasoning_content);
+        $includeReasoning = $policy->instructionProfile !== EcoContextPolicy::COMPACT_INSTRUCTIONS;
+
+        return new LlmMessage($message->role, $message->content, reasoningContent: $includeReasoning ? $message->reasoning_content : null);
     }
 
-    private function length(Collection $messages): int
+    private function length(Collection $messages, EcoContextPolicy $policy): int
     {
-        return $messages->sum(function ($source): int {
-            $message = $this->message($source);
+        return $messages->sum(function ($source) use ($policy): int {
+            $message = $this->message($source, $policy);
 
             return mb_strlen($message->content ?? '') + mb_strlen($message->reasoningContent ?? '');
         });

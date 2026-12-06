@@ -12,6 +12,8 @@ final class EcoToolSelector
 
     public const RECALL = 'recall_conversation';
 
+    private const MUTATION_PATTERN = '/\b(buat|buatkan|bikin|bikinkan|tambah|tambahkan|catat|catatkan|simpan|simpunkan|ubah|ubahkan|ganti|edit|update|pindah|pindahkan|hapus|arsip|arsipkan|pulih|pulihkan|restore|tandai|selesai|selesaikan|centang|atur|set|tunda|snooze|duplikat|salin|copy|ingatkan|pasang|revisi|koreksi|masukkan|record|create|add|save|change|move|delete|archive|mark|complete|schedule|remind)\b/iu';
+
     public function __construct(
         private readonly AiToolSelectionService $workspace,
         private readonly AiCodingDelegation $coding,
@@ -19,11 +21,18 @@ final class EcoToolSelector
         private readonly EcoContextRelevance $relevance
     ) {}
 
-    public function declarations(string $prompt, array $history): array
+    public function declarations(string $prompt, array $history, bool $compact = false): array
     {
-        $domains = $this->workspace->matchingDomains($prompt, $this->relevance->isFollowUp($prompt) ? $history : []);
+        $recentHistory = $this->relevance->isFollowUp($prompt) ? $history : [];
+        $domains = $this->workspace->matchingDomains($prompt, $recentHistory);
 
-        return [...$this->workspace->forDomains($domains), ...$this->baseDeclarations()];
+        if (! $compact) {
+            return [...$this->workspace->forDomains($domains), ...$this->baseDeclarations()];
+        }
+
+        $includeMutating = $this->hasMutationIntent($prompt, $recentHistory);
+
+        return [...$this->compactBaseDeclarations(), ...$this->workspace->forDomains($domains, $includeMutating)];
     }
 
     public function discover(array $domains): array
@@ -59,13 +68,55 @@ final class EcoToolSelector
         ]];
     }
 
+    /** @return list<array<string, mixed>> */
+    public function compactBaseDeclarations(): array
+    {
+        // Order: discover, recall, science, coding (coding last so scienceAnswerOnly removal never shifts indices 0..2).
+        return [
+            [
+                'name' => self::DISCOVER,
+                'description' => 'Expose PolyLife tools for needed domains when missing.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => ['domains' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => $this->workspace->domainNames()], 'minItems' => 1, 'maxItems' => 9]],
+                    'required' => ['domains'],
+                ],
+            ],
+            [
+                'name' => self::RECALL,
+                'description' => 'Fetch original conversation evidence or artifacts on this branch.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => ['type' => 'string', 'maxLength' => 500],
+                        'message_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'maxItems' => 4],
+                    ],
+                ],
+            ],
+            $this->science->compactDeclaration(),
+            $this->coding->compactDeclaration(),
+        ];
+    }
+
     public function merge(array $current, array $additional): array
     {
         $byName = [];
-        foreach ([...$current, ...$additional] as $tool) {
+        foreach ($current as $tool) {
             $byName[$tool['name']] = $tool;
+        }
+        foreach ($additional as $tool) {
+            if (! array_key_exists($tool['name'], $byName)) {
+                $byName[$tool['name']] = $tool;
+            }
         }
 
         return array_values($byName);
+    }
+
+    private function hasMutationIntent(string $prompt, array $history): bool
+    {
+        $recent = collect($history)->where('role', 'user')->reverse()->take(2)->pluck('content')->implode(' ');
+
+        return preg_match(self::MUTATION_PATTERN, trim($recent.' '.$prompt)) === 1;
     }
 }

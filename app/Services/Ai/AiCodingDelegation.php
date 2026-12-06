@@ -53,6 +53,14 @@ Revisi memakai source_message_id dari ID artefak cabang yang diberikan, tidak me
 PROMPT;
     }
 
+    public function compactEcoInstruction(): string
+    {
+        return <<<'PROMPT'
+[DELEGASI CODING]
+Membuat, mengubah, debug, atau refactor artefak perangkat lunak WAJIB memanggil delegate_code_generation sendirian sebagai hasil akhir turn tanpa menulis ulang. Skrip untuk menghitung atau simulasi adalah tugas delegate_science_problem; konsep atau penjelasan dijawab langsung. Isi brief dengan spesifikasi (tanpa source code, secret, atau data workspace tidak perlu), pertahankan scope/fakta tanpa fitur baru yang tidak diminta. Untuk revisi atau kalkulator sains, isi source_message_id / science_step_id dari daftar ID cabang tanpa mengarang ID.
+PROMPT;
+    }
+
     public function containsImplementation(?string $content, bool $scienceAnswerOnly = false): bool
     {
         $dataFormats = ['text', 'txt', 'plaintext', 'markdown', 'md', 'log', 'json', 'yaml'];
@@ -107,6 +115,37 @@ PROMPT;
                     'design_intent' => AiDesignIntent::declaration(),
                     'source_message_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Optional existing assistant artifact ID for revisions.'],
                     'science_step_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Scientific contract step ID returned by delegate_science_problem or listed as available on this branch.'],
+                ],
+                'required' => ['language', 'runtime', 'files', 'requirements', 'acceptance_criteria'],
+                'additionalProperties' => false,
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function compactDeclaration(): array
+    {
+        $list = ['type' => 'array', 'minItems' => 1, 'maxItems' => 16,
+            'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 500]];
+        $visualText = ['type' => 'string', 'maxLength' => 300];
+
+        return [
+            'name' => self::TOOL_NAME,
+            'description' => 'Create or revise requested software deliverables.',
+            'parameters' => [
+                'type' => 'object',
+                'properties' => [
+                    'language' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 32, 'pattern' => self::LANGUAGE_PATTERN],
+                    'runtime' => ['type' => 'string', 'enum' => ['browser', 'server', 'cli', 'mobile', 'library']],
+                    'files' => array_replace($list, ['maxItems' => 8, 'items' => ['type' => 'string', 'maxLength' => 160]]),
+                    'requirements' => $list,
+                    'acceptance_criteria' => $list,
+                    'visual_direction' => ['type' => 'object', 'properties' => [
+                        'style' => $visualText, 'colors' => $visualText, 'layout' => $visualText,
+                    ], 'additionalProperties' => false],
+                    'runnable' => ['type' => 'boolean'],
+                    'source_message_id' => ['type' => 'integer', 'minimum' => 1],
+                    'science_step_id' => ['type' => 'integer', 'minimum' => 1],
                 ],
                 'required' => ['language', 'runtime', 'files', 'requirements', 'acceptance_criteria'],
                 'additionalProperties' => false,
