@@ -11,9 +11,23 @@ use Symfony\Component\Process\Process;
 /** Parse only: submitted JavaScript is never evaluated by the server. */
 final class ClientProgramSyntaxValidator
 {
+    public const DEFAULT_TIMEOUT_SECONDS = 5.0;
+
+    public function resolveTimeout(?float $deadlineAt = null): float
+    {
+        $configured = (float) config('services.ai_science_syntax_timeout_seconds', self::DEFAULT_TIMEOUT_SECONDS);
+        $maxTimeout = is_finite($configured) && $configured > 0.0
+            ? $configured
+            : self::DEFAULT_TIMEOUT_SECONDS;
+
+        return $deadlineAt === null
+            ? $maxTimeout
+            : min($maxTimeout, $deadlineAt - hrtime(true) / 1_000_000_000);
+    }
+
     public function validate(string $source, ?float $deadlineAt = null): void
     {
-        $timeout = $deadlineAt === null ? 2.0 : min(2.0, $deadlineAt - hrtime(true) / 1_000_000_000);
+        $timeout = $this->resolveTimeout($deadlineAt);
         if ($timeout <= 0) {
             throw AiProviderException::timeout();
         }

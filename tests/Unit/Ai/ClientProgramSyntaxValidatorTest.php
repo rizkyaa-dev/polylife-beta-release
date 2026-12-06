@@ -46,4 +46,30 @@ class ClientProgramSyntaxValidatorTest extends TestCase
         $this->expectException(AiProviderException::class);
         app(ClientProgramSyntaxValidator::class)->validate('function compute(){}', hrtime(true) / 1e9 - 1);
     }
+
+    public function test_timeout_defaults_to_cold_start_safe_budget_and_respects_config_and_deadline(): void
+    {
+        $validator = app(ClientProgramSyntaxValidator::class);
+
+        $this->assertSame(5.0, $validator->resolveTimeout());
+
+        config(['services.ai_science_syntax_timeout_seconds' => 8.0]);
+        $this->assertSame(8.0, $validator->resolveTimeout());
+
+        $tightDeadline = hrtime(true) / 1e9 + 1.5;
+        $capped = $validator->resolveTimeout($tightDeadline);
+        $this->assertGreaterThan(0.0, $capped);
+        $this->assertLessThanOrEqual(1.5, $capped);
+
+        config(['services.ai_science_syntax_timeout_seconds' => 0]);
+        $this->assertSame(5.0, $validator->resolveTimeout());
+    }
+
+    public function test_exceeding_configured_parser_timeout_raises_infrastructure_timeout(): void
+    {
+        config(['services.ai_science_syntax_timeout_seconds' => 0.001]);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Client script syntax checker timed out.');
+        app(ClientProgramSyntaxValidator::class)->validate('function compute(){}');
+    }
 }
