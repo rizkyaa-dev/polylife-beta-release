@@ -128,4 +128,24 @@ class PerformanceRegressionTest extends TestCase
             ->getJson(route('ai.runs.show', $run->id))
             ->assertNotFound();
     }
+
+    public function test_workspace_app_css_includes_shared_sidebar_mode_switch_and_close_button_styles(): void
+    {
+        $appCss = file_get_contents(resource_path('css/app.css'));
+        $sidebarCss = file_get_contents(resource_path('css/workspace-sidebar.css'));
+
+        $this->assertIsString($appCss);
+        $this->assertIsString($sidebarCss);
+
+        $this->assertStringContainsString("@import './workspace-mode-switch.css';", $appCss);
+        $this->assertStringContainsString("@import './workspace-sidebar.css';", $appCss);
+        $this->assertStringNotContainsString("@import './ai-workspace.css';", $appCss);
+
+        $this->assertStringContainsString('.ai-icon {', $sidebarCss);
+        $this->assertStringContainsString('.ai-mobile-sidebar-close {', $sidebarCss);
+        $this->assertMatchesRegularExpression(
+            '/@media\s*\(min-width:\s*1025px\)\s*\{[^}]*\.ai-mobile-sidebar-close\s*\{[^}]*display:\s*none;/s',
+            $sidebarCss
+        );
+    }
 }

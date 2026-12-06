@@ -10,3 +10,54 @@ body:not(.sidebar-collapsed) #app-sidebar.sidebar-mode-workspace .sidebar-footer
     margin-left: auto;
     gap: .5rem;
 }
+
+.ai-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: 0 0 auto;
+}
+
+#app-sidebar .sidebar-brand-subtitle {
+    color: var(--ai-brand-subtitle, #615b74);
+}
+
+.dark #app-sidebar .sidebar-brand-subtitle {
+    color: var(--ai-brand-subtitle, #aca4bf);
+}
+
+.ai-mobile-sidebar-close {
+    position: absolute;
+    top: 1.5rem;
+    right: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    border-radius: .75rem;
+    cursor: pointer;
+    flex-shrink: 0;
+    color: var(--ai-muted, #555d76);
+    background: transparent;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.ai-mobile-sidebar-close:not(:disabled):hover {
+    background: var(--ai-soft, #e3e7f2);
+    color: var(--ai-text, #2d2d3c);
+}
+
+.dark .ai-mobile-sidebar-close {
+    color: var(--ai-muted, #a3adc5);
+}
+
+.dark .ai-mobile-sidebar-close:not(:disabled):hover {
+    background: var(--ai-soft, #2b3145);
+    color: var(--ai-text, #ced3e4);
+}
+
+@media (min-width: 1025px) {
+    .ai-mobile-sidebar-close {
+        display: none;
+    }
+}
