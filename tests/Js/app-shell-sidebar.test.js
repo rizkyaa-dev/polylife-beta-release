@@ -126,8 +126,31 @@ test('shared sidebar CSS suppresses avatar background flash and configures insta
         /#app-sidebar\s+\.sidebar-user-avatar:has\(>\s*img\)[\s\S]*?background:\s*transparent;/
     );
     assert.match(appShellCss, /@view-transition\s*\{[^}]*navigation:\s*auto;/);
+    assert.equal((appShellCss.match(/@view-transition\b/g) ?? []).length, 1);
     assert.match(
         appShellCss,
         /::view-transition-group\(\*\)[\s\S]*?::view-transition-old\(\*\)[\s\S]*?::view-transition-new\(\*\)\s*\{[^}]*animation-duration:\s*0s;/
     );
+});
+
+test('workspace shell exposes persistent-sidebar soft-navigation markers and script lifecycle hooks', () => {
+    const todolistView = readFileSync(new URL('../../resources/views/todolist/index.blade.php', import.meta.url), 'utf8');
+    const jadwalView = readFileSync(new URL('../../resources/views/jadwal/index.blade.php', import.meta.url), 'utf8');
+    const dashboardJs = readFileSync(new URL('../../resources/js/dashboard.js', import.meta.url), 'utf8');
+
+    assert.match(layout, /<meta name="app-shell-styles-start">/);
+    assert.match(layout, /<meta name="app-shell-styles-end">/);
+    assert.match(layout, /data-app-shell-content/);
+    assert.match(layout, /data-app-shell-page-scripts/);
+
+    assert.match(appShellJs, /initSoftNavigation/);
+    assert.match(appShellJs, /polylife:before-swap/);
+    assert.match(appShellJs, /polylife:page-init/);
+    assert.match(appShellJs, /data-app-shell-content/);
+
+    assert.match(todolistView, /document\.readyState === 'loading'/);
+    assert.match(jadwalView, /document\.readyState === 'loading'/);
+    assert.match(jadwalView, /polylife:before-swap/);
+    assert.match(dashboardJs, /polylife:before-swap/);
+    assert.match(dashboardJs, /polylife:page-init/);
 });

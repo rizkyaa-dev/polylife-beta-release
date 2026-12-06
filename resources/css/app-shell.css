@@ -340,23 +340,7 @@ body.sidebar-open {
 }
 
 @media (max-width: 1024px) {
-    @view-transition {
-    navigation: auto;
-}
-
-::view-transition-group(*),
-::view-transition-old(*),
-::view-transition-new(*) {
-    animation-duration: 0s;
-}
-
-.app-shell-preload #app-shell,
-.app-shell-preload #app-sidebar,
-.app-shell-preload #app-sidebar * {
-    transition: none !important;
-}
-
-:root {
+    :root {
         --sidebar-width: 0;
         --sidebar-peek: 0;
     }

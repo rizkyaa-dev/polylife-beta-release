@@ -101,10 +101,11 @@
 
 @push('scripts')
     <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            if (document.body.dataset.guestMode === '1') {
-                return;
-            }
+        (() => {
+            const initTodolistPage = () => {
+                if (document.body.dataset.guestMode === '1') {
+                    return;
+                }
 
             const badgeBaseClasses = 'task-badge inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium';
             const groups = {
@@ -235,6 +236,13 @@
             document.querySelectorAll('.task-status-toggle').forEach((checkbox) => {
                 checkbox.addEventListener('change', () => handleToggle(checkbox));
             });
-        });
+            };
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', initTodolistPage, { once: true });
+            } else {
+                initTodolistPage();
+            }
+        })();
     </script>
 @endpush

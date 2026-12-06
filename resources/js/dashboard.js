@@ -5,15 +5,38 @@ Chart.register(PieController, ArcElement);
 
 window.Chart = window.Chart || Chart;
 
-const dashboardConfig = window.PolyLifeDashboard || {};
+let cleanupDashboard = null;
+
 const initDashboardInteractive = () => {
+    cleanupDashboard?.();
+    cleanupDashboard = null;
+
     const isGuestMode = document.body?.dataset?.guestMode === '1';
-    if (isGuestMode) {
+    if (isGuestMode || !window.PolyLifeDashboard) {
         return;
     }
+
+    const dashboardConfig = window.PolyLifeDashboard || {};
+    const lifecycle = new AbortController();
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
     const todoRemovalTimers = new Map();
     const reminderCountdowns = new Map();
+    const cleanupCallbacks = [
+        () => lifecycle.abort(),
+        () => {
+            todoRemovalTimers.forEach((timerId) => clearTimeout(timerId));
+            todoRemovalTimers.clear();
+        },
+    ];
+    cleanupDashboard = () => {
+        cleanupCallbacks.forEach((fn) => {
+            try {
+                fn();
+            } catch {
+                // Ignore cleanup errors on detached nodes.
+            }
+        });
+    };
 
     const escapeHtml = (value = '') => String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -365,6 +388,7 @@ const initDashboardInteractive = () => {
     if (reminderListEl) {
         registerReminderItems();
         startReminderInterval();
+        cleanupCallbacks.push(stopReminderInterval, stopReminderTick);
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) {
                 stopReminderInterval();
@@ -376,7 +400,7 @@ const initDashboardInteractive = () => {
                 }
                 startReminderInterval();
             }
-        });
+        }, { signal: lifecycle.signal });
     }
 
     const ctx = document.getElementById('chartKeuanganPie');
@@ -578,6 +602,13 @@ const initDashboardInteractive = () => {
         updateInterval = null;
     };
 
+    cleanupCallbacks.push(clearIntervalIfNeeded, () => {
+        if (pieChart) {
+            pieChart.destroy();
+            pieChart = null;
+        }
+    });
+
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             clearIntervalIfNeeded();
@@ -587,7 +618,7 @@ const initDashboardInteractive = () => {
             }
             startInterval();
         }
-    });
+    }, { signal: lifecycle.signal });
 
     statButtons.forEach((btn) => {
         btn.addEventListener('click', () => toggleSlice(btn.dataset.slice));
@@ -603,6 +634,9 @@ const initDashboardInteractive = () => {
 
     loadChartJs()
         .then(() => {
+            if (lifecycle.signal.aborted) {
+                return;
+            }
             chartLoading?.classList.add('hidden');
             pieChart = new Chart(ctx, {
                 type: 'pie',
@@ -643,3 +677,9 @@ const initDashboardInteractive = () => {
 };
 
 runWhenPageIsActive(initDashboardInteractive);
+document.addEventListener('polylife:before-swap', () => {
+    cleanupDashboard?.();
+    cleanupDashboard = null;
+    window.PolyLifeDashboard = null;
+});
+document.addEventListener('polylife:page-init', initDashboardInteractive);

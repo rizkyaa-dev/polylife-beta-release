@@ -726,8 +726,10 @@
 
 @push('scripts')
     <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const params = new URLSearchParams(window.location.search);
+        (() => {
+            const initJadwalPage = () => {
+                const pageLifecycle = new AbortController();
+                const params = new URLSearchParams(window.location.search);
             const shouldFocusAgenda = params.get('focus') === 'agenda'
                 || window.location.hash === '#agenda-akademik'
                 || window.location.hash === '#kalender-interaktif';
@@ -813,8 +815,18 @@
             });
 
             window.addEventListener('popstate', () => {
+                if (!document.querySelector('[data-jadwal-calendar]')) {
+                    return;
+                }
                 loadCalendarUrl(window.location.href, { pushHistory: false });
-            });
+            }, { signal: pageLifecycle.signal });
+
+            document.addEventListener('polylife:before-swap', () => {
+                if (activeCalendarController) {
+                    activeCalendarController.abort();
+                }
+                pageLifecycle.abort();
+            }, { once: true });
 
             if (!shouldFocusAgenda) {
                 return;
@@ -833,6 +845,13 @@
             window.setTimeout(() => {
                 targetSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }, 80);
-        });
+            };
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', initJadwalPage, { once: true });
+            } else {
+                initJadwalPage();
+            }
+        })();
     </script>
 @endpush

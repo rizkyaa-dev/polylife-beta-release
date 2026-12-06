@@ -74,7 +74,9 @@
     @auth
         <x-navigation.workspace-mode-acceleration />
     @endauth
+    <meta name="app-shell-styles-start">
     @stack('styles')
+    <meta name="app-shell-styles-end">
 </head>
 
 <body class="app-shell antialiased bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100"
@@ -85,7 +87,7 @@
         @include($sidebarView ?? 'layouts.components.sidebar')
         <div class="sidebar-backdrop hidden lg:hidden" data-mobile-sidebar-backdrop></div>
 
-        <div class="flex-1 min-w-0 flex flex-col w-full bg-gradient-to-br from-slate-50 via-white to-indigo-50/60 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
+        <div data-app-shell-content class="flex-1 min-w-0 flex flex-col w-full bg-gradient-to-br from-slate-50 via-white to-indigo-50/60 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
             @hasSection('workspace_canvas')
                 @yield('workspace_canvas')
             @else
@@ -168,7 +170,9 @@
         </div>
     </div>
 
-    @stack('scripts')
+    <div data-app-shell-page-scripts>
+        @stack('scripts')
+    </div>
 </body>
 
 </html>
