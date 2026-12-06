@@ -15,8 +15,12 @@ use App\Services\Ai\ResilientLlmClient;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Middleware\RedirectIfAuthenticated;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
@@ -34,6 +38,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->scoped(\App\Services\HolidayService::class);
+        $this->app->scoped(\App\Support\Security\PushEndpointValidator::class);
+
         $this->app->bind(LlmClientInterface::class, function (): LlmClientInterface {
             if (app()->environment('testing')) {
                 return new MockLlmClient;
@@ -75,6 +82,25 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->registerWriteRateLimiters();
+
+        DB::whenQueryingForLongerThan(500, function (Connection $connection, $event): void {
+            Log::warning('db.query.slow', [
+                'connection' => $connection->getName(),
+                'total_duration_ms' => round($connection->totalQueryDuration(), 2),
+                'last_query_ms' => round((float) $event->time, 2),
+                'sql' => mb_substr((string) $event->sql, 0, 300),
+            ]);
+        });
+
+        if (! app()->isProduction() && ! app()->runningUnitTests()) {
+            Model::preventLazyLoading();
+            Model::handleLazyLoadingViolationUsing(function (Model $model, string $relation): void {
+                Log::warning('eloquent.lazy_loading', [
+                    'model' => $model::class,
+                    'relation' => $relation,
+                ]);
+            });
+        }
 
         Event::listen(UntrustedProxyHeadersDetected::class, LogUntrustedProxyHeaders::class);
         Event::listen(PasswordReset::class, RevokeSessionsOnPasswordReset::class);

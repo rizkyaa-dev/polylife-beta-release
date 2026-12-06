@@ -74,6 +74,13 @@
             0%, 100% { background-color: #fecaca; }
             50% { background-color: #000; }
         }
+        @media (prefers-reduced-motion: reduce) {
+            .saldo-wave,
+            .reminder-blink,
+            .reminder-blink .reminder-dot {
+                animation: none !important;
+            }
+        }
     </style>
 @endpush
 

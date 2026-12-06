@@ -73,12 +73,22 @@
                     }
                 };
 
+                const PUSH_SYNC_STORAGE_KEY = 'polylife:push-synced';
+                let lastSyncedSignature = null;
+                try {
+                    lastSyncedSignature = sessionStorage.getItem(PUSH_SYNC_STORAGE_KEY);
+                } catch {}
+
                 const syncSubscription = async (subscription) => {
                     if (!subscription || !pushConfig.subscribeUrl) return;
                     const payload = subscription.toJSON();
                     const contentEncoding = payload.keys?.auth ? 'aes128gcm' : 'aesgcm';
+                    const signature = `${payload.endpoint || ''}|${payload.keys?.p256dh || ''}|${payload.keys?.auth || ''}|${contentEncoding}`;
+                    if (signature && lastSyncedSignature === signature) {
+                        return;
+                    }
                     try {
-                        await fetch(pushConfig.subscribeUrl, {
+                        const response = await fetch(pushConfig.subscribeUrl, {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -90,6 +100,12 @@
                                 content_encoding: contentEncoding,
                             }),
                         });
+                        if (response.ok && signature) {
+                            lastSyncedSignature = signature;
+                            try {
+                                sessionStorage.setItem(PUSH_SYNC_STORAGE_KEY, signature);
+                            } catch {}
+                        }
                     } catch (error) {
                         console.warn('Push subscribe sync failed', error);
                     }
@@ -97,6 +113,10 @@
 
                 const clearSubscription = async (registration) => {
                     const reg = registration || swRegistration || await registerServiceWorker();
+                    lastSyncedSignature = null;
+                    try {
+                        sessionStorage.removeItem(PUSH_SYNC_STORAGE_KEY);
+                    } catch {}
                     if (!reg) return;
                     try {
                         const subscription = await reg.pushManager.getSubscription();
@@ -189,7 +209,7 @@
 
                     await showNotification(title, {
                         body: `${body}\n${deadline}`,
-                        icon: '/favicon.ico',
+                        icon: '/images/polylife.png',
                         tag: `reminder-${entry.id}-${milestoneSeconds}`,
                         data: {
                             url: pushConfig.dashboardUrl,

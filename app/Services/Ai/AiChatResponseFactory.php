@@ -28,13 +28,15 @@ final class AiChatResponseFactory
             ->oldest('id')
             ->get();
 
+        $renderedHtml = $this->markdownRenderer->render($assistantMessage->content, $manifest);
+
         return [
             'status' => 'success',
             'session_id' => $run->session->id,
             'session_tokens' => AiTokenUsageSummary::session($run->session_id),
             'active_branch_id' => $run->branch->id,
             'reply' => $assistantMessage->content,
-            'reply_html' => $this->markdownRenderer->render($assistantMessage->content, $manifest),
+            'reply_html' => $renderedHtml,
             'proposals' => $assistantMessage->tool_calls_json ?? [],
             'user_message' => [
                 'id' => $userMessage->id,
@@ -50,7 +52,7 @@ final class AiChatResponseFactory
             'assistant_message' => [
                 'id' => $assistantMessage->id,
                 'content' => $assistantMessage->content,
-                'html' => $this->markdownRenderer->render($assistantMessage->content, $manifest),
+                'html' => $renderedHtml,
             ],
             'run' => [
                 'id' => $run->id,

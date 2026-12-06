@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\EnsureWebUserIsActive;
 use App\Http\Middleware\PreventBackHistory;
 use App\Http\Middleware\PreventDuplicateWrite;
+use App\Http\Middleware\RequestCorrelationMiddleware;
 use App\Http\Middleware\SanitizeForwardedHeaders;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SuperAdminMiddleware;
@@ -51,6 +52,7 @@ return Application::configure(basePath: dirname(__DIR__))
             headers: ProxyTrustSettings::trustedHeaders()
         );
         $middleware->prepend(SanitizeForwardedHeaders::class);
+        $middleware->append(RequestCorrelationMiddleware::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //
@@ -63,7 +65,8 @@ return Application::configure(basePath: dirname(__DIR__))
             app(ReminderPushService::class)->sendDueReminderPushes();
         })
             ->name('reminders.push.notifications')
-            ->everyMinute();
+            ->everyMinute()
+            ->withoutOverlapping();
 
         $schedule->call(function () {
             app(AiRunStateManager::class)->expireStale();
@@ -84,6 +87,27 @@ return Application::configure(basePath: dirname(__DIR__))
         })
             ->name('ai.data.prune-sensitive')
             ->dailyAt('03:30')
+            ->withoutOverlapping();
+
+        $schedule->command('sanctum:prune-expired --hours=24')
+            ->dailyAt('03:45')
+            ->withoutOverlapping();
+
+        $schedule->call(function () {
+            \App\Models\SyncOperation::query()
+                ->where('created_at', '<', now()->subDays(30))
+                ->limit(5000)
+                ->delete();
+
+            if (config('cache.default') === 'database') {
+                \Illuminate\Support\Facades\DB::table((string) config('cache.stores.database.table', 'cache'))
+                    ->where('expiration', '<=', now()->getTimestamp())
+                    ->limit(5000)
+                    ->delete();
+            }
+        })
+            ->name('maintenance.prune-ephemeral-tables')
+            ->dailyAt('04:00')
             ->withoutOverlapping();
     })
     ->create();

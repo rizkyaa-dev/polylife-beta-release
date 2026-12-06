@@ -1,9 +1,12 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'core/config/app_mode.dart';
 import 'core/notifications/reminder_notification_service.dart';
+import 'core/observability/app_error_reporter.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/providers/auth_provider.dart';
 import 'features/auth/views/forgot_password_screen.dart';
@@ -29,15 +32,16 @@ import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart'
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  AppErrorReporter.installGlobalHandlers();
 
   if (kIsWeb) {
     databaseFactory = databaseFactoryFfiWeb;
   }
 
   await initializeDateFormatting('id_ID', null);
-  await ReminderNotificationService.instance.initialize();
 
   runApp(const ProviderScope(child: MyApp()));
+  unawaited(ReminderNotificationService.instance.initialize());
 }
 
 class MyApp extends ConsumerStatefulWidget {

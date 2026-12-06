@@ -1,5 +1,13 @@
 @extends('layouts.app')
 
+@push('styles')
+    @vite(['resources/css/ai-workspace.css'])
+@endpush
+
+@push('scripts')
+    @vite(['resources/js/ai/workspace.js'])
+@endpush
+
 @section('workspace_canvas')
 @php
     $hasMessages = $currentSession && ($currentSession->messages->isNotEmpty() || $activeRun);

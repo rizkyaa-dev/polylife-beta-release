@@ -71,9 +71,8 @@ class AiConversationBranchService
                     throw new AiUserCapacityException;
                 }
                 $globalLimit = max(1, (int) config('services.ai_max_active_runs_global', 100));
-                // A locking read avoids an older snapshot in a caller-owned transaction.
                 $globalActiveRuns = AiChatRun::query()->where('status', 'running')
-                    ->lockForUpdate()->limit($globalLimit)->get(['id'])->count();
+                    ->limit($globalLimit)->get(['id'])->count();
                 if ($globalActiveRuns >= $globalLimit) {
                     throw new AiSystemCapacityException;
                 }
@@ -189,8 +188,14 @@ class AiConversationBranchService
         if ($responseMode === ResponseMode::Eco && ! config('ai_eco.enabled', true)) {
             throw new AiEcoUnavailableException('disabled');
         }
-        if (! Schema::hasColumns('ai_chat_runs', ['response_mode', 'context_policy'])
-            || ! Schema::hasColumns('ai_chat_branches', ['eco_context_memory', 'eco_memory_refreshed_at'])) {
+        static $ecoSchemaReady = null;
+        $hasSchema = app()->runningUnitTests()
+            ? (Schema::hasColumns('ai_chat_runs', ['response_mode', 'context_policy'])
+                && Schema::hasColumns('ai_chat_branches', ['eco_context_memory', 'eco_memory_refreshed_at']))
+            : ($ecoSchemaReady ??= (Schema::hasColumns('ai_chat_runs', ['response_mode', 'context_policy'])
+                && Schema::hasColumns('ai_chat_branches', ['eco_context_memory', 'eco_memory_refreshed_at'])));
+
+        if (! $hasSchema) {
             if ($responseMode === ResponseMode::Default) {
                 return [];
             }

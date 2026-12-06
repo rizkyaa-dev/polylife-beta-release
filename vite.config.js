@@ -31,7 +31,9 @@ export default defineConfig(({ mode, command }) => {
             laravel({
                 input: [
                     'resources/css/app.css',
+                    'resources/css/ai-workspace.css',
                     'resources/js/app.js',
+                    'resources/js/ai/workspace.js',
                     'resources/js/dashboard.js',
                     'resources/js/keuangan-statistik.js',
                 ],

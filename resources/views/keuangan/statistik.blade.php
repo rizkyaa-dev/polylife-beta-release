@@ -87,7 +87,9 @@
 
     <div class="bg-white border rounded-2xl shadow-sm p-6 dark:bg-slate-900 dark:border-slate-800">
         <h3 class="text-lg font-semibold mb-4 text-gray-900 dark:text-slate-100">Tren Bulanan</h3>
-        <canvas id="chartKeuangan" height="120"></canvas>
+        <div class="min-h-[240px]">
+            <canvas id="chartKeuangan" height="120"></canvas>
+        </div>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">

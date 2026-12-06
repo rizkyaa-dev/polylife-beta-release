@@ -75,7 +75,10 @@ final class ScienceExecutionBroker
         if (! $run->science_execution_id || $run->status !== 'running') {
             return null;
         }
-        $execution = AiScienceExecution::query()->where('run_id', $run->id)->find($run->science_execution_id);
+        $execution = AiScienceExecution::query()
+            ->select(['id', 'run_id', 'status', 'lease_expires_at'])
+            ->where('run_id', $run->id)
+            ->find($run->science_execution_id);
         if (! $execution || ! in_array($execution->status, ['waiting_client', 'running_client'], true) || $execution->lease_expires_at->lessThanOrEqualTo(now())) {
             return null;
         }

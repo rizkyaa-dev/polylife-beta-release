@@ -86,8 +86,24 @@ final class AiRunStateManager
      */
     public function failIfWorkerDidNotStart(AiChatRun|int $run, bool $force = false): bool
     {
-        $runId = $run instanceof AiChatRun ? $run->id : $run;
         $cutoff = now()->subSeconds($this->workerStartTimeoutSeconds());
+
+        if (! $force && $run instanceof AiChatRun) {
+            if ($run->status !== 'running'
+                || $run->heartbeat_at !== null
+                || $run->last_dispatched_at === null) {
+                return false;
+            }
+
+            $waitAnchor = $run->started_at !== null && $run->started_at->lessThan($run->last_dispatched_at)
+                ? $run->started_at
+                : $run->last_dispatched_at;
+            if ($waitAnchor->isAfter($cutoff)) {
+                return false;
+            }
+        }
+
+        $runId = $run instanceof AiChatRun ? $run->id : $run;
 
         return DB::transaction(function () use ($runId, $cutoff, $force): bool {
             $lockedRun = AiRunLock::find($runId);

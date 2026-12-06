@@ -30,6 +30,7 @@ void main() {
   );
 
   setUp(() {
+    LocalStorage.resetMemoryCacheForTest();
     SharedPreferences.setMockInitialValues({});
     secureStore.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

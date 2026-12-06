@@ -1,5 +1,5 @@
-@import './ai-workspace.css';
 @import './workspace-sidebar.css';
+@import './app-shell.css';
 
 @tailwind base;
 @tailwind components;

@@ -29,7 +29,7 @@
         <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
             <div class="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 text-sm font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-100">
                 @if ($creatorAvatarUrl)
-                    <img src="{{ $creatorAvatarUrl }}" alt="Foto profil {{ $creatorName }}" class="h-full w-full object-cover">
+                    <img src="{{ $creatorAvatarUrl }}" alt="Foto profil {{ $creatorName }}" width="36" height="36" decoding="async" class="h-full w-full object-cover">
                 @else
                     {{ $creatorInitial }}
                 @endif
@@ -48,6 +48,8 @@
         @if ($broadcast->image_path)
             <img src="{{ $broadcast->image_url }}"
                  alt="Gambar pengumuman"
+                 decoding="async"
+                 fetchpriority="high"
                  class="mt-4 max-h-[420px] w-full rounded-xl object-cover">
         @endif
 

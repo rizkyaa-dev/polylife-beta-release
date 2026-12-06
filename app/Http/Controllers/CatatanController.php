@@ -94,11 +94,11 @@ class CatatanController extends Controller
         }
 
         if ($dateFrom !== '') {
-            $query->whereDate('tanggal', '>=', $dateFrom);
+            $query->where('tanggal', '>=', Carbon::parse($dateFrom)->toDateString());
         }
 
         if ($dateTo !== '') {
-            $query->whereDate('tanggal', '<=', $dateTo);
+            $query->where('tanggal', '<', Carbon::parse($dateTo)->addDay()->toDateString());
         }
 
         match ($sort) {

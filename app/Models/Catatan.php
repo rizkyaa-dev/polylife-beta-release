@@ -29,9 +29,17 @@ class Catatan extends Model
         'status_sampah',
     ];
 
+    private ?string $decryptedIsiRaw = null;
+
+    private ?string $decryptedIsiCache = null;
+
     protected static function booted(): void
     {
         static::saved(function (Catatan $catatan): void {
+            if (! $catatan->wasRecentlyCreated && ! $catatan->wasChanged('isi')) {
+                return;
+            }
+
             app(CatatanSearchIndexer::class)->sync($catatan);
         });
     }
@@ -110,8 +118,16 @@ class Catatan extends Model
             return '';
         }
 
+        if ($this->decryptedIsiRaw === $value && $this->decryptedIsiCache !== null) {
+            return $this->decryptedIsiCache;
+        }
+
         try {
-            return Crypt::decryptString($value);
+            $decrypted = Crypt::decryptString($value);
+            $this->decryptedIsiRaw = $value;
+            $this->decryptedIsiCache = $decrypted;
+
+            return $decrypted;
         } catch (\Throwable) {
             return $value;
         }

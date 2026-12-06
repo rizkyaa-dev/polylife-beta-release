@@ -33,12 +33,12 @@ class JadwalController extends Controller
 
         $from = $request->query('from');
         if (is_string($from) && trim($from) !== '') {
-            $query->whereDate('tanggal_selesai', '>=', $from);
+            $query->where('tanggal_selesai', '>=', \Illuminate\Support\Carbon::parse($from)->toDateString());
         }
 
         $to = $request->query('to');
         if (is_string($to) && trim($to) !== '') {
-            $query->whereDate('tanggal_mulai', '<=', $to);
+            $query->where('tanggal_mulai', '<', \Illuminate\Support\Carbon::parse($to)->addDay()->toDateString());
         }
 
         $paginator = $query->paginate($perPage);

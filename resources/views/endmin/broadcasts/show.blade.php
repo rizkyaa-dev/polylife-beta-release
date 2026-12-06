@@ -103,6 +103,8 @@
                 <p class="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Gambar</p>
                 <img src="{{ $broadcast->image_url }}"
                      alt="Gambar broadcast"
+                     loading="lazy"
+                     decoding="async"
                      class="max-h-96 w-full rounded-xl border border-slate-200 object-contain dark:border-slate-700">
             </div>
         @endif

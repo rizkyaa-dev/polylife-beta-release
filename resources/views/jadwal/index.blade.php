@@ -732,7 +732,63 @@
                 || window.location.hash === '#agenda-akademik'
                 || window.location.hash === '#kalender-interaktif';
 
-            document.addEventListener('click', async (event) => {
+            let activeCalendarController = null;
+
+            const loadCalendarUrl = async (urlString, { pushHistory = true } = {}) => {
+                if (activeCalendarController) {
+                    activeCalendarController.abort();
+                }
+                activeCalendarController = new AbortController();
+                const { signal } = activeCalendarController;
+
+                const currentCalendar = document.querySelector('[data-jadwal-calendar]');
+                currentCalendar?.classList.add('opacity-70');
+
+                try {
+                    const response = await fetch(urlString, {
+                        signal,
+                        headers: {
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'text/html',
+                        },
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`Calendar request failed: ${response.status}`);
+                    }
+
+                    const html = await response.text();
+                    if (signal.aborted) {
+                        return;
+                    }
+
+                    const nextDocument = new DOMParser().parseFromString(html, 'text/html');
+                    const nextHero = nextDocument.querySelector('[data-jadwal-hero]');
+                    const nextCalendar = nextDocument.querySelector('[data-jadwal-calendar]');
+                    const currentHero = document.querySelector('[data-jadwal-hero]');
+                    const activeCalendar = document.querySelector('[data-jadwal-calendar]');
+
+                    if (!nextHero || !nextCalendar || !currentHero || !activeCalendar) {
+                        throw new Error('Calendar markup is incomplete.');
+                    }
+
+                    currentHero.replaceWith(nextHero);
+                    activeCalendar.replaceWith(nextCalendar);
+                    if (pushHistory) {
+                        window.history.pushState({}, '', urlString);
+                    }
+                } catch (error) {
+                    if (error?.name === 'AbortError') {
+                        return;
+                    }
+                    console.warn(error);
+                    window.location.href = urlString;
+                } finally {
+                    document.querySelector('[data-jadwal-calendar]')?.classList.remove('opacity-70');
+                }
+            };
+
+            document.addEventListener('click', (event) => {
                 const clickedElement = event.target instanceof Element ? event.target : event.target.parentElement;
                 const link = clickedElement?.closest('[data-calendar-day-link]');
                 if (!link) {
@@ -753,36 +809,11 @@
                     return;
                 }
 
-                try {
-                    const response = await fetch(targetUrl.toString(), {
-                        headers: {
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'Accept': 'text/html',
-                        },
-                    });
+                loadCalendarUrl(targetUrl.toString(), { pushHistory: true });
+            });
 
-                    if (!response.ok) {
-                        throw new Error(`Calendar request failed: ${response.status}`);
-                    }
-
-                    const html = await response.text();
-                    const nextDocument = new DOMParser().parseFromString(html, 'text/html');
-                    const nextHero = nextDocument.querySelector('[data-jadwal-hero]');
-                    const nextCalendar = nextDocument.querySelector('[data-jadwal-calendar]');
-                    const currentHero = document.querySelector('[data-jadwal-hero]');
-                    const currentCalendar = document.querySelector('[data-jadwal-calendar]');
-
-                    if (!nextHero || !nextCalendar || !currentHero || !currentCalendar) {
-                        throw new Error('Calendar markup is incomplete.');
-                    }
-
-                    currentHero.replaceWith(nextHero);
-                    currentCalendar.replaceWith(nextCalendar);
-                    window.history.pushState({}, '', targetUrl.toString());
-                } catch (error) {
-                    console.warn(error);
-                    window.location.href = link.href;
-                }
+            window.addEventListener('popstate', () => {
+                loadCalendarUrl(window.location.href, { pushHistory: false });
             });
 
             if (!shouldFocusAgenda) {

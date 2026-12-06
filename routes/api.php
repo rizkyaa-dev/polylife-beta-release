@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Ai\AiChatController;
+use App\Http\Controllers\Ai\AiRunStatusController;
 use App\Http\Controllers\Api\AiConversationController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CatatanController;
@@ -51,7 +52,7 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             Route::middleware(['throttle:90,1,ai-mobile-read', 'cache.headers:private;no_store'])->group(function () {
                 Route::get('sessions', [AiConversationController::class, 'index'])->name('sessions.index');
                 Route::get('sessions/{session}', [AiConversationController::class, 'show'])->whereNumber('session')->name('sessions.show');
-                Route::get('runs/{run}', [AiChatController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');
+                Route::get('runs/{run}', [AiRunStatusController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');
             });
 
             Route::post('chat', [AiChatController::class, 'sendMobileMessage'])

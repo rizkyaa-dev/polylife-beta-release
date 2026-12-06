@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -124,6 +125,13 @@ class AuthController extends StateNotifier<bool> {
 
     final token = await LocalStorage.getToken();
     if (token != null) {
+      final cachedUser = await LocalStorage.getCachedUser();
+      if (cachedUser != null) {
+        ref.read(userProvider.notifier).state = cachedUser;
+        state = true;
+        ref.read(authLoadingProvider.notifier).state = false;
+      }
+
       try {
         final response = await _apiClient.get('/auth/me');
         if (response.statusCode == 200) {
@@ -133,14 +141,10 @@ class AuthController extends StateNotifier<bool> {
           ref.read(authNoticeProvider.notifier).state = null;
           ref.read(userProvider.notifier).state = user;
           state = true;
-          await _syncService.recoverAuthRequiredOperations(user.id);
-          await _syncService.syncNow(user.id);
-          try {
-            await ReminderNotificationService.instance
-                .scheduleUserRemindersFromDatabase(user.id);
-          } catch (_) {}
+          ref.read(authLoadingProvider.notifier).state = false;
+          unawaited(_syncAfterAuth(user.id));
         } else if (response.statusCode == 401 || response.statusCode == 403) {
-          final cachedUser = await LocalStorage.getCachedUser();
+          final latestCachedUser = cachedUser ?? await LocalStorage.getCachedUser();
           await _handleAuthRejection(
             statusCode: response.statusCode,
             message: _messageFromResponse(
@@ -149,15 +153,15 @@ class AuthController extends StateNotifier<bool> {
                   ? 'Akses akun ditolak. Silakan login ulang.'
                   : 'Sesi berakhir. Silakan login kembali.',
             ),
-            currentUser: cachedUser,
+            currentUser: latestCachedUser,
           );
         } else {
           await _restoreCachedSessionOffline();
         }
       } on StateError {
-        final cachedUser =
-            ref.read(userProvider) ?? await LocalStorage.getCachedUser();
-        await _clearLocalSession(cachedUser);
+        final latestCachedUser =
+            ref.read(userProvider) ?? cachedUser ?? await LocalStorage.getCachedUser();
+        await _clearLocalSession(latestCachedUser);
       } catch (_) {
         // Keep local session on transient network/startup failure.
         await _restoreCachedSessionOffline();
@@ -167,6 +171,15 @@ class AuthController extends StateNotifier<bool> {
       state = false;
     }
     ref.read(authLoadingProvider.notifier).state = false;
+  }
+
+  Future<void> _syncAfterAuth(int userId) async {
+    try {
+      await _syncService.recoverAuthRequiredOperations(userId);
+      await _syncService.syncNow(userId);
+      await ReminderNotificationService.instance
+          .scheduleUserRemindersFromDatabase(userId);
+    } catch (_) {}
   }
 
   Future<void> _restoreCachedSessionOffline() async {

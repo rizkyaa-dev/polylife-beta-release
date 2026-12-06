@@ -76,7 +76,9 @@ function initWorkspace(root) {
         if (!busy && input.value.trim()) form.requestSubmit();
     });
 
-    const resize = () => {
+    let resizeRaf = 0;
+    const applyResize = () => {
+        resizeRaf = 0;
         const activeRunId = pendingTurns.activeRunId;
         input.style.height = 'auto';
         input.style.height = `${input.scrollHeight}px`;
@@ -87,8 +89,15 @@ function initWorkspace(root) {
         stopIcon.hidden = !processing;
         send.setAttribute('aria-label', processing ? 'Hentikan respons' : 'Kirim pesan');
         send.title = processing ? 'Hentikan respons' : 'Kirim pesan';
-        tokenCounter.updateDraft();
         scroller.refresh();
+    };
+    const resize = () => {
+        if (typeof window.requestAnimationFrame !== 'function') {
+            applyResize();
+            return;
+        }
+        if (resizeRaf) return;
+        resizeRaf = window.requestAnimationFrame(applyResize);
     };
     send.addEventListener('click', async event => {
         const activeRunId = pendingTurns.activeRunId;

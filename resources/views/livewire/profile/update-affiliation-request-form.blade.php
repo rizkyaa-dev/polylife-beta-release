@@ -117,11 +117,6 @@ new class extends Component
                 ->where('status', AffiliationRequest::STATUS_REJECTED)
                 ->latest()
                 ->first(),
-            'templates' => AffiliationTemplate::query()
-                ->where('is_active', true)
-                ->orderBy('affiliation_name')
-                ->limit(50)
-                ->get(['affiliation_name']),
             'templateSuggestions' => AffiliationTemplate::query()
                 ->where('is_active', true)
                 ->orderBy('affiliation_name')
@@ -298,7 +293,7 @@ new class extends Component
                 <div>
                     <label for="affiliation_type" class="form-label">Jenis Afiliasi</label>
                     <select id="affiliation_type"
-                            wire:model.live="affiliation_type"
+                            wire:model="affiliation_type"
                             class="mt-1 form-input"
                             data-affiliation-type-select>
                         @foreach ($this->affiliationTypeOptions() as $value => $label)
@@ -323,7 +318,7 @@ new class extends Component
                 <label for="affiliation_name" class="form-label">Nama Afiliasi</label>
                 <div class="relative mt-1" data-affiliation-combobox>
                     <input id="affiliation_name"
-                           wire:model.live.debounce.150ms="affiliation_name"
+                           wire:model="affiliation_name"
                            type="text"
                            autocomplete="off"
                            spellcheck="false"

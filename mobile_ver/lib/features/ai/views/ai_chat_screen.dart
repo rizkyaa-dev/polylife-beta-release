@@ -23,10 +23,12 @@ class _AiChatScreenState extends State<AiChatScreen> {
   final List<_ChatMessage> _messages = [];
   List<Map<String, dynamic>> _sessions = [];
   int? _sessionId;
+  final ValueNotifier<String?> _partialReplyNotifier = ValueNotifier<String?>(
+    null,
+  );
   bool _loading = true;
   bool _sending = false;
   String? _error;
-  String? _partialReply;
 
   @override
   void initState() {
@@ -36,6 +38,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   @override
   void dispose() {
+    _partialReplyNotifier.dispose();
     _focus.dispose();
     _input.dispose();
     _scroll.dispose();
@@ -107,10 +110,10 @@ class _AiChatScreenState extends State<AiChatScreen> {
     final prompt = _input.text.trim();
     if (prompt.isEmpty || _sending || _loading) return;
     _input.clear();
+    _partialReplyNotifier.value = null;
     setState(() {
       _sending = true;
       _error = null;
-      _partialReply = null;
       _messages.add(_ChatMessage(role: 'user', content: prompt));
     });
     _scrollToEnd();
@@ -123,10 +126,21 @@ class _AiChatScreenState extends State<AiChatScreen> {
         throw Exception('AI tidak mengembalikan status proses.');
       }
       Map<String, dynamic> result = const {};
+      var transientErrors = 0;
       for (var attempt = 0; attempt < 360; attempt++) {
-        await Future<void>.delayed(const Duration(seconds: 1));
+        final delayMs = attempt < 15 ? 1000 : 1500;
+        await Future<void>.delayed(Duration(milliseconds: delayMs));
         if (!mounted) return;
-        result = await _service.run(runId);
+        try {
+          result = await _service.run(runId);
+          transientErrors = 0;
+        } catch (error) {
+          transientErrors++;
+          if (transientErrors >= 3) {
+            rethrow;
+          }
+          continue;
+        }
         if (!mounted) return;
         if (result['status'] == 'success') break;
         if (result['status'] == 'failed' || result['status'] == 'cancelled') {
@@ -136,9 +150,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
         }
         final partial = result['partial_reply'];
         final preview = partial is String ? partial : null;
-        if (preview != _partialReply) {
+        if (preview != _partialReplyNotifier.value) {
           final follow = _nearEnd;
-          setState(() => _partialReply = preview);
+          _partialReplyNotifier.value = preview;
           if (follow) _scrollToEnd();
         }
       }
@@ -147,8 +161,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
       }
       if (!mounted) return;
       final follow = _nearEnd;
+      _partialReplyNotifier.value = null;
       setState(() {
-        _partialReply = null;
         _messages.add(
           _ChatMessage(
             role: 'assistant',
@@ -170,8 +184,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
       setState(() => _error = _messageFor(error));
     } finally {
       if (mounted && _sending) {
+        _partialReplyNotifier.value = null;
         setState(() {
-          _partialReply = null;
           _sending = false;
         });
       }
@@ -290,7 +304,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
                           itemCount: _messages.length + (waiting ? 1 : 0),
                           itemBuilder: (_, index) {
                             if (index == _messages.length) {
-                              return AiChatReply(text: _partialReply);
+                              return ValueListenableBuilder<String?>(
+                                valueListenable: _partialReplyNotifier,
+                                builder: (_, partial, _) =>
+                                    AiChatReply(text: partial),
+                              );
                             }
                             final message = _messages[index];
                             return message.role == 'user'

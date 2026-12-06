@@ -55,6 +55,7 @@
     $aiMode = ! $guestMode && request()->routeIs('ai.*');
 
     $user = Auth::user();
+    $user?->loadMissing('profile');
     $userProfile = $user ? $user->profile : null;
     $userName = $user ? trim((string) ($user->name ?? '')) : '';
     $userEmail = $user ? trim((string) ($user->email ?? '')) : '';

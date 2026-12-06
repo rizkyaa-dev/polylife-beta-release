@@ -26,9 +26,17 @@ class PengumumanCreatorAvatarController extends Controller
         $avatar = $user->profileAvatar;
         abort_if(! $avatar, 404);
 
+        $etag = '"'.sha1('creator-avatar:'.$avatar->id.':'.$avatar->updated_at.':'.$avatar->size).'"';
+        if (trim((string) $request->header('If-None-Match')) === $etag) {
+            return response('', 304)
+                ->header('ETag', $etag)
+                ->header('Cache-Control', 'private, max-age=3600');
+        }
+
         return response($avatar->image)
             ->header('Content-Type', $avatar->mime_type)
             ->header('Content-Length', (string) $avatar->size)
+            ->header('ETag', $etag)
             ->header('Cache-Control', 'private, max-age=3600');
     }
 }

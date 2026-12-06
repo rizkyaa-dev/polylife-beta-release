@@ -28,55 +28,90 @@ class ReminderPushService
 
         $referenceNow = $now ? $now->copy() : Carbon::now();
         $clock = app(WorkspaceClock::class);
-        $reminders = $this->dueReminders($referenceNow);
         $webPush = $this->buildWebPush();
 
         $totalSent = 0;
 
-        foreach ($reminders as $reminder) {
-            $deadline = $clock->parseWallClockFromRaw(
-                $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
-                $reminder->user
-            );
-            if (! $deadline) {
-                continue;
+        $this->dueRemindersQuery($referenceNow)->chunkById(100, function (Collection $reminders) use ($referenceNow, $clock, $webPush, &$totalSent): void {
+            $reminderIds = $reminders->pluck('id')->all();
+            $sentLogs = [];
+            if ($reminderIds !== []) {
+                $existingLogs = ReminderPushLog::query()
+                    ->whereIn('reminder_id', $reminderIds)
+                    ->get(['reminder_id', 'user_id', 'milestone_seconds']);
+                foreach ($existingLogs as $log) {
+                    $sentLogs[$log->reminder_id.':'.$log->user_id.':'.$log->milestone_seconds] = true;
+                }
             }
 
-            $nowForUser = $referenceNow->copy()->setTimezone($deadline->getTimezone());
-            $secondsLeft = $nowForUser->diffInSeconds($deadline, false);
-            if ($secondsLeft < -86400 || $secondsLeft > 86400) {
-                continue;
-            }
+            $pendingLogRows = [];
+            $chunkQueued = 0;
 
-            foreach (self::MILESTONES as $milestone) {
-                if ($secondsLeft > $milestone) {
+            foreach ($reminders as $reminder) {
+                $deadline = $clock->parseWallClockFromRaw(
+                    $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
+                    $reminder->user
+                );
+                if (! $deadline) {
                     continue;
                 }
 
-                if ($this->alreadySent($reminder->id, $reminder->user_id, $milestone)) {
+                $nowForUser = $referenceNow->copy()->setTimezone($deadline->getTimezone());
+                $secondsLeft = $nowForUser->diffInSeconds($deadline, false);
+                if ($secondsLeft < -86400 || $secondsLeft > 86400) {
                     continue;
                 }
 
-                $sentForReminder = $this->queueReminderNotifications($reminder, $milestone, $webPush, $deadline);
+                foreach (self::MILESTONES as $milestone) {
+                    if ($secondsLeft > $milestone) {
+                        continue;
+                    }
 
-                if ($sentForReminder > 0) {
-                    $this->markSent($reminder->id, $reminder->user_id, $milestone, $referenceNow->copy()->utc());
-                    $totalSent += $sentForReminder;
+                    $logKey = $reminder->id.':'.$reminder->user_id.':'.$milestone;
+                    if (isset($sentLogs[$logKey])) {
+                        continue;
+                    }
+
+                    $sentForReminder = $this->queueReminderNotifications($reminder, $milestone, $webPush, $deadline);
+
+                    if ($sentForReminder > 0) {
+                        $sentLogs[$logKey] = true;
+                        $pendingLogRows[] = [
+                            'reminder_id' => $reminder->id,
+                            'user_id' => $reminder->user_id,
+                            'milestone_seconds' => $milestone,
+                            'sent_at' => $referenceNow->copy()->utc(),
+                        ];
+                        $chunkQueued += $sentForReminder;
+                    }
                 }
             }
-        }
 
-        if ($totalSent > 0) {
+            if ($chunkQueued === 0) {
+                return;
+            }
+
+            $expiredEndpoints = [];
             try {
                 foreach ($webPush->flush() as $report) {
                     if ($report->isSubscriptionExpired()) {
-                        $this->dropExpiredSubscription($report->getEndpoint());
+                        $expiredEndpoints[] = (string) $report->getEndpoint();
                     }
                 }
             } catch (\Throwable $e) {
                 Log::warning('reminder.push.flush_failed', ['error' => $e->getMessage()]);
             }
-        }
+
+            if ($expiredEndpoints !== []) {
+                PushSubscription::query()->whereIn('endpoint', array_values(array_unique($expiredEndpoints)))->delete();
+            }
+
+            if ($pendingLogRows !== []) {
+                ReminderPushLog::query()->insertOrIgnore($pendingLogRows);
+            }
+
+            $totalSent += $chunkQueued;
+        });
 
         return $totalSent;
     }
@@ -101,7 +136,7 @@ class ReminderPushService
         return app(PushEndpointValidator::class)->createWebPush($options);
     }
 
-    protected function dueReminders(Carbon $now): Collection
+    protected function dueRemindersQuery(Carbon $now)
     {
         $nowUtc = $now->copy()->utc();
 
@@ -110,8 +145,12 @@ class ReminderPushService
             ->whereBetween('waktu_reminder', [
                 $nowUtc->copy()->subHours(40)->format('Y-m-d H:i:s'),
                 $nowUtc->copy()->addHours(40)->format('Y-m-d H:i:s'),
-            ])
-            ->get();
+            ]);
+    }
+
+    protected function dueReminders(Carbon $now): Collection
+    {
+        return $this->dueRemindersQuery($now)->get();
     }
 
     protected function resolveTitle(Reminder $reminder): string

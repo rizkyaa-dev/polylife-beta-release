@@ -1,5 +1,7 @@
-import Chart from 'chart.js/auto';
+import { ArcElement, Chart, PieController } from 'chart.js';
 import { runWhenPageIsActive } from './support/page-activation';
+
+Chart.register(PieController, ArcElement);
 
 window.Chart = window.Chart || Chart;
 
@@ -194,18 +196,37 @@ const initDashboardInteractive = () => {
         const seconds = entry.seconds;
         const state = getReminderUrgencyState(seconds);
         if (badgeEl) {
-            badgeEl.className = `${REMINDER_BADGE_BASE} ${state.badge}`;
-            badgeEl.classList.toggle('reminder-blink', state.blink);
+            const nextBadgeClass = `${REMINDER_BADGE_BASE} ${state.badge}${state.blink ? ' reminder-blink' : ''}`;
+            if (badgeEl.className !== nextBadgeClass) {
+                badgeEl.className = nextBadgeClass;
+            }
         }
         if (dotEl) {
-            dotEl.className = `${REMINDER_DOT_BASE} ${state.dot}`;
+            const nextDotClass = `${REMINDER_DOT_BASE} ${state.dot}`;
+            if (dotEl.className !== nextDotClass) {
+                dotEl.className = nextDotClass;
+            }
         }
         if (timeTextEl) {
-            timeTextEl.textContent = formatTimeLeftText(seconds);
+            const nextText = formatTimeLeftText(seconds);
+            if (timeTextEl.textContent !== nextText) {
+                timeTextEl.textContent = nextText;
+            }
+        }
+    };
+
+    const stopReminderTick = () => {
+        if (reminderTickInterval) {
+            clearInterval(reminderTickInterval);
+            reminderTickInterval = null;
         }
     };
 
     const updateReminderCountdowns = () => {
+        if (document.hidden || reminderCountdowns.size === 0) {
+            stopReminderTick();
+            return;
+        }
         reminderCountdowns.forEach((entry) => {
             const previousSeconds = entry.seconds;
             entry.seconds = Math.max(0, entry.seconds - 1);
@@ -217,6 +238,10 @@ const initDashboardInteractive = () => {
     };
 
     const ensureReminderTick = () => {
+        if (document.hidden || reminderCountdowns.size === 0) {
+            stopReminderTick();
+            return;
+        }
         if (!reminderTickInterval) {
             reminderTickInterval = setInterval(updateReminderCountdowns, 1000);
         }
@@ -307,8 +332,10 @@ const initDashboardInteractive = () => {
         registerReminderItems();
     };
 
+    let lastReminderFetchAt = Date.now();
     const fetchReminders = async () => {
         if (!reminderListEl) return;
+        lastReminderFetchAt = Date.now();
         try {
             const response = await fetch(reminderEndpoint, {
                 headers: {
@@ -337,13 +364,16 @@ const initDashboardInteractive = () => {
 
     if (reminderListEl) {
         registerReminderItems();
-        fetchReminders();
         startReminderInterval();
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) {
                 stopReminderInterval();
+                stopReminderTick();
             } else {
-                fetchReminders();
+                ensureReminderTick();
+                if (Date.now() - lastReminderFetchAt >= 15000) {
+                    fetchReminders();
+                }
                 startReminderInterval();
             }
         });
@@ -509,7 +539,9 @@ const initDashboardInteractive = () => {
         pieChart.update('none');
     };
 
+    let lastFinanceFetchAt = Date.now();
     const fetchAndUpdate = async () => {
+        lastFinanceFetchAt = Date.now();
         try {
             const response = await fetch(endpoint, {
                 headers: {
@@ -550,7 +582,9 @@ const initDashboardInteractive = () => {
         if (document.hidden) {
             clearIntervalIfNeeded();
         } else {
-            fetchAndUpdate();
+            if (Date.now() - lastFinanceFetchAt >= 15000) {
+                fetchAndUpdate();
+            }
             startInterval();
         }
     });
@@ -565,7 +599,6 @@ const initDashboardInteractive = () => {
     };
 
     initializeIndicators();
-    fetchAndUpdate();
     startInterval();
 
     loadChartJs()

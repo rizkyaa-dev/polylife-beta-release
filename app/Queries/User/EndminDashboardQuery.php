@@ -26,18 +26,31 @@ class EndminDashboardQuery
             ->selectRaw('SUM(CASE WHEN email_verified_at IS NULL THEN 1 ELSE 0 END) as unverified_emails')
             ->first();
 
-        $activeSessions = fn () => DB::table('sessions')
+        $activeSessions = DB::table('sessions')
             ->select('user_id', DB::raw('MAX(last_activity) as last_activity'))
             ->whereNotNull('user_id')
             ->where('last_activity', '>=', $activeSince)
-            ->groupBy('user_id');
+            ->groupBy('user_id')
+            ->orderByDesc('last_activity')
+            ->get();
+
+        $activeUserCount = $activeSessions->count();
+        $topSessionMap = $activeSessions->take(8)->pluck('last_activity', 'user_id');
+        $activeUsers = $topSessionMap->isEmpty()
+            ? collect()
+            : User::query()
+                ->whereIn('id', $topSessionMap->keys()->all())
+                ->get(['id', 'name', 'email', 'is_admin', 'role', 'account_status', 'affiliation_name'])
+                ->each(function (User $user) use ($topSessionMap): void {
+                    $user->setAttribute('last_activity', $topSessionMap[$user->id] ?? null);
+                })
+                ->sortByDesc('last_activity')
+                ->values();
 
         return [
             'stats' => [
                 'total_users' => (int) ($userStats->total_users ?? 0),
-                'active_users' => DB::query()
-                    ->fromSub($activeSessions(), 'active_sessions')
-                    ->count(),
+                'active_users' => $activeUserCount,
                 'super_admins' => (int) ($userStats->super_admins ?? 0),
                 'admins' => (int) ($userStats->admins ?? 0),
                 'regular_users' => (int) ($userStats->regular_users ?? 0),
@@ -64,22 +77,7 @@ class EndminDashboardQuery
                 ->orderByDesc('created_at')
                 ->limit(10)
                 ->get(['id', 'name', 'email', 'affiliation_name', 'affiliation_status', 'email_verified_at', 'created_at']),
-            'activeUsers' => User::query()
-                ->joinSub($activeSessions(), 'active_sessions', function ($join) {
-                    $join->on('users.id', '=', 'active_sessions.user_id');
-                })
-                ->orderByDesc('active_sessions.last_activity')
-                ->limit(8)
-                ->get([
-                    'users.id',
-                    'users.name',
-                    'users.email',
-                    'users.is_admin',
-                    'users.role',
-                    'users.account_status',
-                    'users.affiliation_name',
-                    DB::raw('active_sessions.last_activity as last_activity'),
-                ]),
+            'activeUsers' => $activeUsers,
             'activeWindowMinutes' => self::ACTIVE_WINDOW_MINUTES,
         ];
     }

@@ -116,8 +116,10 @@ final class EcoContextAssembler
             }
         }
         $entries = collect($entries)->reject(fn ($entry) => $selected->has($entry['message_id']))
-            ->filter(fn ($entry) => $this->relevance->score($entry['quote'], $terms) > 0)
-            ->sortByDesc(fn ($entry) => $this->relevance->score($entry['quote'], $terms));
+            ->map(fn ($entry) => ['entry' => $entry, 'score' => $this->relevance->score($entry['quote'], $terms)])
+            ->filter(fn (array $item) => $item['score'] > 0)
+            ->sortByDesc('score')
+            ->pluck('entry');
         foreach ($entries as $entry) {
             $candidate = $data;
             unset($entry['source_hash']);

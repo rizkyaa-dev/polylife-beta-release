@@ -20,24 +20,16 @@ class KegiatanController extends Controller
 
     public function index()
     {
+        $userId = Auth::id();
         $jadwals = Jadwal::query()
-            ->where('user_id', Auth::id())
+            ->where('user_id', $userId)
             ->with(['kegiatans' => function ($query) {
                 $query->orderBy('waktu');
             }])
             ->orderBy('tanggal_mulai')
             ->get();
 
-        $this->userJadwalReferenceService->forUser(Auth::id())
-            ->keyBy('id')
-            ->each(function ($referenceJadwal, $id) use ($jadwals) {
-                $jadwal = $jadwals->firstWhere('id', $id);
-                if ($jadwal) {
-                    $jadwal->matkul_names = $referenceJadwal->matkul_names ?? [];
-                    $jadwal->primary_matkul = $referenceJadwal->primary_matkul ?? null;
-                    $jadwal->matkul_details = $referenceJadwal->matkul_details ?? collect();
-                }
-            });
+        app(\App\Services\Jadwal\KuliahScheduleService::class)->appendMatkulDetailsForUser($jadwals, (int) $userId);
 
         return view('kegiatan.index', compact('jadwals'));
     }

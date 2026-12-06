@@ -26,6 +26,8 @@
     display: flex;
     gap: .85rem;
     min-width: 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
 }
 
 .ai-message-user + .ai-message-assistant {

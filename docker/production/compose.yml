@@ -12,13 +12,20 @@ x-app: &app
     DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME}
     DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
     APP_KEY: ${APP_KEY:?Set APP_KEY}
-    CACHE_STORE: database
-    SESSION_DRIVER: database
-    QUEUE_CONNECTION: database
+    CACHE_STORE: ${CACHE_STORE:-redis}
+    SESSION_DRIVER: ${SESSION_DRIVER:-redis}
+    QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
+    REDIS_CLIENT: ${REDIS_CLIENT:-phpredis}
+    REDIS_HOST: ${REDIS_HOST:-redis}
+    REDIS_PORT: ${REDIS_PORT:-6379}
+    LOG_STACK: ${LOG_STACK:-daily}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
   volumes:
     - storage_data:/var/www/html/storage
   depends_on:
     db:
+      condition: service_healthy
+    redis:
       condition: service_healthy
   networks:
     - polylife
@@ -44,15 +51,64 @@ services:
     <<: *app
     command: php artisan queue:work --queue=default --sleep=3 --tries=3 --timeout=90 --max-time=3600
     stop_grace_period: 100s
+    healthcheck:
+      test: ['CMD-SHELL', 'grep -qa artisan /proc/1/cmdline']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   ai-worker:
     <<: *app
-    command: php artisan ai:work --ai-only --sleep=1 --max-time=3600
+    command: php artisan ai:work --ai-only --queue=ai-fast,ai-compute --sleep=1 --max-time=3600
+    stop_grace_period: 360s
+    healthcheck:
+      test: ['CMD-SHELL', 'grep -qa artisan /proc/1/cmdline']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  ai-worker-heavy:
+    <<: *app
+    command: php artisan ai:work --ai-only --queue=ai-heavy,ai-fast,ai-compute --sleep=1 --max-time=3600
     stop_grace_period: 1020s
+    healthcheck:
+      test: ['CMD-SHELL', 'grep -qa artisan /proc/1/cmdline']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   scheduler:
     <<: *app
     command: php artisan schedule:work
+    healthcheck:
+      test: ['CMD-SHELL', 'grep -qa artisan /proc/1/cmdline']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - polylife
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
 
   db:
     image: mysql:8.4
@@ -83,4 +139,5 @@ networks:
 
 volumes:
   db_data:
+  redis_data:
   storage_data:

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:mobile_ver/core/storage/local_storage.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
@@ -23,6 +24,7 @@ void main() {
   final secureStore = <String, String>{};
 
   setUp(() {
+    LocalStorage.resetMemoryCacheForTest();
     SharedPreferences.setMockInitialValues({});
     secureStore.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

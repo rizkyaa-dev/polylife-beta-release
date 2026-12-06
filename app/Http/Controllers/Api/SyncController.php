@@ -79,12 +79,30 @@ class SyncController extends Controller
     {
         $userId = $request->user()->id;
         $cursor = $this->parseCursor($request->query('cursor'));
+        $limit = min(max((int) $request->integer('limit', 0), 0), 1000);
+        $replayBoundary = $request->boolean('replay_boundary');
         $nextCursor = $cursor->copy();
+        $truncatedCursor = null;
+        $hasMore = false;
         $entities = [];
 
         foreach (array_keys($this->models) as $entityType) {
-            $rows = $this->queryChangedRows($entityType, $userId, $cursor, $request->boolean('replay_boundary'))->get();
-            $entities[$entityType] = $this->serializeCollection($entityType, $rows);
+            $query = $this->queryChangedRows($entityType, $userId, $cursor, $replayBoundary);
+            if ($limit > 0) {
+                $rows = $query->limit($limit + 1)->get();
+                if ($rows->count() > $limit) {
+                    $hasMore = true;
+                    $rows = $rows->take($limit)->values();
+                    $lastUpdated = $rows->last()?->updated_at ? Carbon::parse($rows->last()->updated_at) : null;
+                    if ($lastUpdated && ($truncatedCursor === null || $lastUpdated->lessThan($truncatedCursor))) {
+                        $truncatedCursor = $lastUpdated->copy();
+                    }
+                }
+            } else {
+                $rows = $query->get();
+            }
+
+            $entities[$entityType] = $this->serializeCollection($entityType, $rows, $userId);
 
             foreach ($rows as $row) {
                 $updatedAt = $row->updated_at ? Carbon::parse($row->updated_at) : null;
@@ -94,11 +112,21 @@ class SyncController extends Controller
             }
         }
 
+        // Never advance the shared multi-entity cursor past the earliest truncated entity boundary.
+        if ($hasMore && $truncatedCursor !== null) {
+            $nextCursor = $truncatedCursor->greaterThan($cursor) ? $truncatedCursor : $cursor->copy();
+        }
+
+        $data = [
+            'cursor' => $nextCursor->toIso8601String(),
+            'entities' => $entities,
+        ];
+        if ($limit > 0) {
+            $data['has_more'] = $hasMore;
+        }
+
         return response()->json([
-            'data' => [
-                'cursor' => $nextCursor->toIso8601String(),
-                'entities' => $entities,
-            ],
+            'data' => $data,
         ]);
     }
 
@@ -423,7 +451,6 @@ class SyncController extends Controller
         ]);
         $jadwal->save();
         $fresh = $jadwal->fresh() ?? $jadwal;
-        $this->kuliahScheduleService->appendMatkulDetailsForUser([$fresh], $userId);
 
         return $fresh;
     }
@@ -574,27 +601,37 @@ class SyncController extends Controller
     private function queryChangedRows(string $entityType, int $userId, Carbon $cursor, bool $replayBoundary = false)
     {
         $class = $this->models[$entityType];
-
-        return $class::query()
+        $query = $class::query()
             ->withTrashed()
             ->where('user_id', $userId)
             // Version-aware clients can replay second-precision timestamps safely.
             ->where('updated_at', $replayBoundary ? '>=' : '>', $cursor)
             ->orderBy('updated_at')
             ->orderBy('id');
+
+        if ($entityType === 'todolist') {
+            $query->with('reminders');
+        } elseif ($entityType === 'reminder') {
+            $query->with(['todolist', 'tugas', 'jadwal', 'kegiatan']);
+        }
+
+        return $query;
     }
 
     /**
      * @return array<int, array<string, mixed>>
      */
-    private function serializeCollection(string $entityType, iterable $rows): array
+    private function serializeCollection(string $entityType, iterable $rows, ?int $userId = null): array
     {
+        $matkulPreloaded = false;
         if ($entityType === 'jadwal') {
-            $this->kuliahScheduleService->appendMatkulDetailsForUser($rows, request()->user()->id);
+            $resolvedUserId = $userId ?? (int) request()->user()->id;
+            $this->kuliahScheduleService->appendMatkulDetailsForUser($rows, $resolvedUserId);
+            $matkulPreloaded = true;
         }
 
         return collect($rows)
-            ->map(fn (Model $row) => $this->serializeRecord($entityType, $row))
+            ->map(fn (Model $row) => $this->serializeRecord($entityType, $row, $matkulPreloaded))
             ->values()
             ->all();
     }
@@ -602,9 +639,9 @@ class SyncController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function serializeRecord(string $entityType, Model $record): array
+    private function serializeRecord(string $entityType, Model $record, bool $matkulPreloaded = false): array
     {
-        if ($entityType === 'jadwal' && $record instanceof Jadwal) {
+        if (! $matkulPreloaded && $entityType === 'jadwal' && $record instanceof Jadwal) {
             $this->kuliahScheduleService->appendMatkulDetailsForUser([$record], (int) $record->user_id);
         }
 

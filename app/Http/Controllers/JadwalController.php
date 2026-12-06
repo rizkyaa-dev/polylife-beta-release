@@ -80,22 +80,26 @@ class JadwalController extends Controller
         $dateTo = trim((string) $request->string('date_to'));
         $sort = trim((string) $request->string('sort'));
 
-        $summaryQuery = Jadwal::query()->where('user_id', $userId);
+        $todayStart = $today->toDateString();
+        $todayEndExclusive = $today->copy()->addDay()->toDateString();
+        $isOffDayToday = Auth::user()->isOffDay($today);
+
+        $summaryRow = Jadwal::query()
+            ->where('user_id', $userId)
+            ->selectRaw('COUNT(*) as total_count')
+            ->selectRaw(
+                'SUM(CASE WHEN tanggal_mulai < ? AND tanggal_selesai >= ?'.($isOffDayToday ? " AND jenis != 'kuliah'" : '').' THEN 1 ELSE 0 END) as today_count',
+                [$todayEndExclusive, $todayStart]
+            )
+            ->selectRaw("SUM(CASE WHEN jenis = 'kuliah' THEN 1 ELSE 0 END) as kuliah_count")
+            ->selectRaw('SUM(CASE WHEN is_completed = 1 OR tanggal_selesai < ? THEN 1 ELSE 0 END) as completed_count', [$todayStart])
+            ->first();
 
         $summary = [
-            'total' => (clone $summaryQuery)->count(),
-            'today' => (clone $summaryQuery)
-                ->whereDate('tanggal_mulai', '<=', $today)
-                ->whereDate('tanggal_selesai', '>=', $today)
-                ->when(Auth::user()->isOffDay($today), fn ($query) => $query->where('jenis', '!=', 'kuliah'))
-                ->count(),
-            'kuliah' => (clone $summaryQuery)->where('jenis', 'kuliah')->count(),
-            'completed' => (clone $summaryQuery)
-                ->where(function ($query) use ($today) {
-                    $query->where('is_completed', true)
-                        ->orWhereDate('tanggal_selesai', '<', $today);
-                })
-                ->count(),
+            'total' => (int) ($summaryRow->total_count ?? 0),
+            'today' => (int) ($summaryRow->today_count ?? 0),
+            'kuliah' => (int) ($summaryRow->kuliah_count ?? 0),
+            'completed' => (int) ($summaryRow->completed_count ?? 0),
         ];
 
         $jadwalsQuery = Jadwal::query()
@@ -108,24 +112,24 @@ class JadwalController extends Controller
                 });
             })
             ->when($jenis !== '', fn ($query) => $query->where('jenis', $jenis))
-            ->when($status !== '', function ($query) use ($status, $today) {
+            ->when($status !== '', function ($query) use ($status, $todayStart, $todayEndExclusive) {
                 match ($status) {
                     'running' => $query
                         ->where('is_completed', false)
-                        ->whereDate('tanggal_mulai', '<=', $today)
-                        ->whereDate('tanggal_selesai', '>=', $today),
+                        ->where('tanggal_mulai', '<', $todayEndExclusive)
+                        ->where('tanggal_selesai', '>=', $todayStart),
                     'upcoming' => $query
                         ->where('is_completed', false)
-                        ->whereDate('tanggal_mulai', '>', $today),
-                    'completed' => $query->where(function ($innerQuery) use ($today) {
+                        ->where('tanggal_mulai', '>=', $todayEndExclusive),
+                    'completed' => $query->where(function ($innerQuery) use ($todayStart) {
                         $innerQuery->where('is_completed', true)
-                            ->orWhereDate('tanggal_selesai', '<', $today);
+                            ->orWhere('tanggal_selesai', '<', $todayStart);
                     }),
                     default => null,
                 };
             })
-            ->when($dateFrom !== '', fn ($query) => $query->whereDate('tanggal_selesai', '>=', $dateFrom))
-            ->when($dateTo !== '', fn ($query) => $query->whereDate('tanggal_mulai', '<=', $dateTo));
+            ->when($dateFrom !== '', fn ($query) => $query->where('tanggal_selesai', '>=', Carbon::parse($dateFrom)->toDateString()))
+            ->when($dateTo !== '', fn ($query) => $query->where('tanggal_mulai', '<', Carbon::parse($dateTo)->addDay()->toDateString()));
 
         match ($sort) {
             'oldest' => $jadwalsQuery->orderBy('tanggal_mulai'),

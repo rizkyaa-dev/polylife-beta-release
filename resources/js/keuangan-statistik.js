@@ -1,4 +1,27 @@
-import Chart from 'chart.js/auto';
+import {
+    BarController,
+    BarElement,
+    CategoryScale,
+    Chart,
+    Legend,
+    LinearScale,
+    LineController,
+    LineElement,
+    PointElement,
+    Tooltip,
+} from 'chart.js';
+
+Chart.register(
+    BarController,
+    BarElement,
+    LineController,
+    LineElement,
+    PointElement,
+    CategoryScale,
+    LinearScale,
+    Legend,
+    Tooltip
+);
 
 const chartDataElement = document.getElementById('keuangan-statistik-data');
 const printButton = document.querySelector('[data-statistik-print]');

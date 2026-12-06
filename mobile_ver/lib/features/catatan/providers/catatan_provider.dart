@@ -53,7 +53,10 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
 
     if (userId > 0) {
       final previous = state.valueOrNull;
-      if (showLoader || previous == null) {
+      final localRows = await _readLocalCatatan();
+      if (localRows.isNotEmpty || !showLoader) {
+        state = AsyncValue.data(localRows);
+      } else if (previous == null) {
         state = const AsyncValue.loading();
       }
 
@@ -62,7 +65,7 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
         state = AsyncValue.data(await _readLocalCatatan());
         return true;
       } catch (e, st) {
-        if (previous != null && !showLoader) {
+        if (localRows.isNotEmpty || (previous != null && !showLoader)) {
           return false;
         }
         state = AsyncValue.error(e, st);
@@ -639,6 +642,6 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
 
 final catatanProvider =
     StateNotifierProvider<CatatanNotifier, AsyncValue<List<Catatan>>>((ref) {
-      final user = ref.watch(userProvider);
-      return CatatanNotifier(userId: user?.id ?? 0);
+      final userId = ref.watch(userProvider.select((u) => u?.id ?? 0));
+      return CatatanNotifier(userId: userId);
     });

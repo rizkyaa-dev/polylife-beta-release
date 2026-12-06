@@ -18,8 +18,8 @@ self.addEventListener('push', (event) => {
     const options = {
         body,
         tag,
-        icon: data.icon || '/favicon.ico',
-        badge: data.badge || data.icon || '/favicon.ico',
+        icon: data.icon || '/images/polylife.png',
+        badge: data.badge || data.icon || '/images/polylife.png',
         data: {
             url,
             ...data.data,

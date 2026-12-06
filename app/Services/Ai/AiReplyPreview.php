@@ -25,10 +25,14 @@ final class AiReplyPreview
                 return;
             }
 
+            $now = hrtime(true) / 1_000_000_000;
+            if ($now < $nextUpdateAt) {
+                return;
+            }
+
             // Leave code fences to the final response, after delegation validation.
             $preview = mb_substr(explode('`', $text, 2)[0], 0, 16_000);
-            $now = hrtime(true) / 1_000_000_000;
-            if (trim($preview) === '' || $preview === $published || $now < $nextUpdateAt) {
+            if (trim($preview) === '' || $preview === $published) {
                 return;
             }
 

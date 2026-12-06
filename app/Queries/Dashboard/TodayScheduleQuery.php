@@ -22,11 +22,14 @@ class TodayScheduleQuery
      */
     public function forUser(int $userId, Carbon $date): array
     {
+        $dateStart = $date->toDateString();
+        $dateEndExclusive = $date->copy()->addDay()->toDateString();
+
         $jadwalHariIni = Jadwal::query()
             ->with('kegiatans')
             ->where('user_id', $userId)
-            ->whereDate('tanggal_mulai', '<=', $date->toDateString())
-            ->whereDate('tanggal_selesai', '>=', $date->toDateString())
+            ->where('tanggal_mulai', '<', $dateEndExclusive)
+            ->where('tanggal_selesai', '>=', $dateStart)
             ->orderBy('tanggal_mulai')
             ->get();
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mobile_ver/core/storage/local_storage.dart';
 import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
 
 void main() {
@@ -12,6 +13,7 @@ void main() {
   const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
 
   setUp(() {
+    LocalStorage.resetMemoryCacheForTest();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       storage,
       (_) async => 'fixture-token',

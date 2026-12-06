@@ -13,12 +13,30 @@ class HolidayService
 
     private const CACHE_KEY_PREFIX = 'national_holidays_';
 
+    /** @var array<int, array<int, array<string, mixed>>> */
+    private array $memo = [];
+
     /**
      * Get all holidays for a specific year (local DB + API fallback).
      */
     public function getHolidays(int $year): array
     {
-        return Cache::remember(self::CACHE_KEY_PREFIX.$year, now()->addDay(), function () use ($year) {
+        if (array_key_exists($year, $this->memo)) {
+            return $this->memo[$year];
+        }
+
+        $cacheKey = self::CACHE_KEY_PREFIX.$year;
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $this->memo[$year] = $cached;
+        }
+
+        $resolved = Cache::lock('national_holidays_fetch:'.$year, 10)->block(5, function () use ($year, $cacheKey): array {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+
             // Priority 1: Local database
             $localHolidays = NationalHoliday::forYear($year)
                 ->orderBy('date')
@@ -31,18 +49,22 @@ class HolidayService
                 ->all();
 
             if (! empty($localHolidays)) {
+                Cache::put($cacheKey, $localHolidays, now()->addDay());
+
                 return $localHolidays;
             }
 
-            // Priority 2: External API fallback
+            // Priority 2: External API fallback (short failure TTL to recover quickly)
             try {
-                $response = Http::timeout(10)->get(self::API_URL, [
+                $response = Http::timeout(3)->get(self::API_URL, [
                     'year' => $year,
                 ]);
 
                 if ($response->successful()) {
                     $data = $response->json();
                     if (is_array($data) && ! empty($data)) {
+                        Cache::put($cacheKey, $data, now()->addDay());
+
                         return $data;
                     }
                 }
@@ -50,8 +72,12 @@ class HolidayService
                 \Log::warning('HolidayService: API fetch failed for year '.$year.': '.$e->getMessage());
             }
 
+            Cache::put($cacheKey, [], now()->addMinutes(5));
+
             return [];
         });
+
+        return $this->memo[$year] = $resolved;
     }
 
     /**

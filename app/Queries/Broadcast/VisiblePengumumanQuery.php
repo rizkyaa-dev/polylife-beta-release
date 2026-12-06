@@ -10,7 +10,7 @@ class VisiblePengumumanQuery
     public function paginateForUser(User $user, string $search = '', int $perPage = 12)
     {
         $query = AffiliationBroadcast::query()
-            ->with(['creator:id,name,email', 'creator.profileAvatar', 'targets'])
+            ->with(['creator:id,name,email', 'creator.profileAvatar:id,user_id,updated_at', 'targets'])
             ->visibleToUser($user)
             ->latest('published_at')
             ->latest('id');
@@ -32,7 +32,7 @@ class VisiblePengumumanQuery
     public function findVisibleForUser(User $user, int $broadcastId): ?AffiliationBroadcast
     {
         return AffiliationBroadcast::query()
-            ->with(['creator:id,name,email', 'creator.profileAvatar', 'targets'])
+            ->with(['creator:id,name,email', 'creator.profileAvatar:id,user_id,updated_at', 'targets'])
             ->visibleToUser($user)
             ->whereKey($broadcastId)
             ->first();

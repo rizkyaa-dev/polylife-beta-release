@@ -60,15 +60,25 @@ class DashboardController extends Controller
         $userId = Auth::id();
         $today = Carbon::today($this->dashboardTimezone());
         $selectedMonth = $this->resolveMonthSelection(request()->input('bulan'), $today);
-        $keuanganBulan = $this->monthlyKeuanganRecordsQuery->forUser($userId, $selectedMonth);
-        $summary = $this->monthlyFinanceSummaryService->build($keuanganBulan, $selectedMonth);
+        $startDate = $selectedMonth->copy()->startOfMonth()->toDateString();
+        $endDate = $selectedMonth->copy()->endOfMonth()->toDateString();
+
+        $aggregate = \App\Models\Keuangan::query()
+            ->where('user_id', $userId)
+            ->whereBetween('tanggal', [$startDate, $endDate])
+            ->selectRaw("COALESCE(SUM(CASE WHEN jenis = 'pemasukan' THEN nominal ELSE 0 END), 0) as total_pemasukan")
+            ->selectRaw("COALESCE(SUM(CASE WHEN jenis = 'pengeluaran' THEN nominal ELSE 0 END), 0) as total_pengeluaran")
+            ->first();
+
+        $totalPemasukan = (float) ($aggregate->total_pemasukan ?? 0);
+        $totalPengeluaran = (float) ($aggregate->total_pengeluaran ?? 0);
 
         return response()->json([
             'success' => true,
             'data' => [
-                'total_pemasukan' => $summary['total_pemasukan'],
-                'total_pengeluaran' => $summary['total_pengeluaran'],
-                'saldo_bulan_ini' => $summary['saldo_bulan_ini'],
+                'total_pemasukan' => $totalPemasukan,
+                'total_pengeluaran' => $totalPengeluaran,
+                'saldo_bulan_ini' => $totalPemasukan - $totalPengeluaran,
             ],
         ]);
     }

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_ver/core/config/api_config.dart';
 import 'package:mobile_ver/core/media/local_image_cache.dart';
+import 'package:mobile_ver/core/storage/local_storage.dart';
 import 'package:mobile_ver/features/auth/models/user_model.dart';
 import 'package:mobile_ver/features/auth/providers/auth_provider.dart';
 import 'package:mobile_ver/features/pengumuman/providers/pengumuman_provider.dart';
@@ -47,6 +48,7 @@ void main() {
   final secureStorage = <String, String>{};
 
   setUp(() {
+    LocalStorage.resetMemoryCacheForTest();
     SharedPreferences.setMockInitialValues({});
     secureStorage.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

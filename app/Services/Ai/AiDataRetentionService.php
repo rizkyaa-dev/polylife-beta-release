@@ -60,13 +60,19 @@ final class AiDataRetentionService
             ->select(['id', 'tool_calls_json'])
             ->chunkById(100, function ($messages) use (&$updated): void {
                 foreach ($messages as $message) {
-                    $proposals = array_map(static function (array $proposal): array {
-                        unset($proposal['payload'], $proposal['signature']);
+                    $changed = false;
+                    $proposals = array_map(static function (array $proposal) use (&$changed): array {
+                        if (array_key_exists('payload', $proposal) || array_key_exists('signature', $proposal)) {
+                            $changed = true;
+                            unset($proposal['payload'], $proposal['signature']);
+                        }
 
                         return $proposal;
                     }, (array) $message->tool_calls_json);
-                    $message->update(['tool_calls_json' => $proposals]);
-                    $updated++;
+                    if ($changed) {
+                        $message->update(['tool_calls_json' => $proposals]);
+                        $updated++;
+                    }
                 }
             });
 

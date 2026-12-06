@@ -57,8 +57,13 @@ final class EcoContextTools
             $matches = $messages->whereIn('id', $ids);
         } else {
             $terms = $this->relevance->terms($validated['query']);
-            $matches = $messages->filter(fn ($message) => $this->relevance->score($message->content, $terms) > 0)
-                ->sortByDesc(fn ($message) => $this->relevance->score($message->content, $terms))->take(4)->sortBy('id');
+            $matches = $messages
+                ->map(fn ($message) => ['message' => $message, 'score' => $this->relevance->score($message->content, $terms)])
+                ->filter(fn (array $item) => $item['score'] > 0)
+                ->sortByDesc('score')
+                ->take(4)
+                ->pluck('message')
+                ->sortBy('id');
         }
         $results = [];
         $used = 0;

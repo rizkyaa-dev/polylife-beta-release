@@ -21,6 +21,9 @@ class MainLayout extends ConsumerStatefulWidget {
 
 class _MainLayoutState extends ConsumerState<MainLayout>
     with WidgetsBindingObserver {
+  DateTime? _lastSilentRefreshAt;
+  bool _refreshInFlight = false;
+
   @override
   void initState() {
     super.initState();
@@ -39,19 +42,30 @@ class _MainLayoutState extends ConsumerState<MainLayout>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_refreshWorkspaceSilently());
+      final last = _lastSilentRefreshAt;
+      if (last == null ||
+          DateTime.now().difference(last) >= const Duration(seconds: 15)) {
+        unawaited(_refreshWorkspaceSilently());
+      }
     }
   }
 
   Future<void> _refreshWorkspaceSilently() async {
-    await Future.wait<Object?>([
-      _refreshKegiatanSilently(force: true),
-      _refreshReminderSilently(force: true),
-      _refreshTodoSilently(),
-      ref.read(jadwalProvider.notifier).load(),
-      ref.read(catatanProvider.notifier).fetchCatatan(showLoader: false),
-      ref.read(keuanganProvider.notifier).fetchKeuangan(showLoader: false),
-    ]);
+    if (_refreshInFlight) return;
+    _refreshInFlight = true;
+    _lastSilentRefreshAt = DateTime.now();
+    try {
+      await Future.wait<Object?>([
+        _refreshKegiatanSilently(force: true),
+        _refreshReminderSilently(force: true),
+        _refreshTodoSilently(),
+        ref.read(jadwalProvider.notifier).load(),
+        ref.read(catatanProvider.notifier).fetchCatatan(showLoader: false),
+        ref.read(keuanganProvider.notifier).fetchKeuangan(showLoader: false),
+      ]);
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   Future<void> _refreshKegiatanSilently({bool force = false}) {

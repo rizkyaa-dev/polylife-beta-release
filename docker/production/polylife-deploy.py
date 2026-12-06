@@ -73,7 +73,7 @@ def main():
         # The caller can select a digest only within this fixed image repository.
         os.environ['POLYLIFE_IMAGE'] = image
         run(DOCKER + ['pull', image])
-        run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '210', 'db'])
+        run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '210', 'db', 'redis'])
         gateway = subprocess.check_output(
             DOCKER + ['network', 'inspect', 'polylife_polylife', '--format',
                       '{{(index .IPAM.Config 0).Gateway}}'], text=True, timeout=20,
@@ -90,7 +90,7 @@ def main():
         run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '180', 'app'])
         run(COMPOSE + ['exec', '-T', 'app', 'php', 'artisan', 'storage:link', '--force'])
         run(COMPOSE + ['exec', '-T', 'app', 'php', 'artisan', 'optimize'])
-        run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '90', 'queue', 'ai-worker', 'scheduler'])
+        run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '90', 'queue', 'ai-worker', 'ai-worker-heavy', 'scheduler'])
         # Remember the successful digest for admin operations and machine restarts.
         temporary = ROOT / '.image.env.pending'
         temporary.write_text('POLYLIFE_IMAGE=' + image + '\n', encoding='utf-8')

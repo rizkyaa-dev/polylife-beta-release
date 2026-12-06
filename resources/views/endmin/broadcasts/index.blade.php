@@ -101,6 +101,10 @@
                                     @if ($broadcast->image_path)
                                         <img src="{{ $broadcast->image_url }}"
                                              alt="Preview broadcast"
+                                             width="96"
+                                             height="64"
+                                             loading="lazy"
+                                             decoding="async"
                                              class="h-16 w-24 shrink-0 rounded-lg border border-slate-200 object-cover dark:border-slate-700">
                                     @endif
                                     <div class="min-w-0">

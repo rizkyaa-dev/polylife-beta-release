@@ -17,9 +17,6 @@
             @php
                 $hasReminders = isset($remindersMendatang) && count($remindersMendatang);
             @endphp
-            @php
-                $hasReminders = isset($remindersMendatang) && count($remindersMendatang);
-            @endphp
             <ul class="divide-y divide-gray-100 dark:divide-slate-800" data-reminder-list>
                 @forelse($remindersMendatang as $r)
                     <li class="py-3 space-y-2"

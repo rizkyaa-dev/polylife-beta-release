@@ -19,6 +19,15 @@ final class AiTokenUsageSummary
 
     public static function session(?int $sessionId): array
     {
+        if ($sessionId === null) {
+            return [
+                'prompt' => 0,
+                'completion' => 0,
+                'total' => 0,
+                'status' => 'unknown',
+            ];
+        }
+
         // Legacy answers may predate run tracking; complete runs alone do not cover them.
         $untrackedAnswers = AiChatMessage::query()->selectRaw('1')
             ->where('session_id', $sessionId)

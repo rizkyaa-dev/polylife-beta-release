@@ -8,7 +8,7 @@ use Monolog\Processor\PsrLogMessageProcessor;
 $logLevel = env('LOG_LEVEL');
 
 if ($logLevel === null) {
-    $logLevel = env('APP_ENV') === 'production' ? 'warning' : 'debug';
+    $logLevel = env('APP_ENV') === 'production' ? 'info' : 'debug';
 }
 
 return [
@@ -60,7 +60,7 @@ return [
 
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', (string) env('LOG_STACK', 'single')),
+            'channels' => explode(',', (string) env('LOG_STACK', 'daily')),
             'ignore_exceptions' => false,
         ],
 

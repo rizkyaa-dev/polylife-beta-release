@@ -11,6 +11,7 @@ final class WorkAiQueue extends Command
     protected $signature = 'ai:work
         {--once : Process at most one job}
         {--ai-only : Consume only AI queues without the default queue}
+        {--queue= : Comma-separated queues to consume}
         {--sleep=1 : Number of seconds to sleep when no job is available}
         {--max-time=0 : The maximum number of seconds the worker should run}';
 
@@ -29,11 +30,14 @@ final class WorkAiQueue extends Command
             return self::FAILURE;
         }
         // CLI execution has its own timeout, independent of the HTTP PHP limit.
-        $queues = [
-            (string) config('services.ai_fast_queue', 'ai-fast'),
-            (string) config('services.ai_compute_queue', 'ai-compute'),
-            (string) config('services.ai_heavy_queue', 'ai-heavy'),
-        ];
+        $customQueues = array_values(array_filter(array_map('trim', explode(',', (string) $this->option('queue')))));
+        $queues = $customQueues !== []
+            ? $customQueues
+            : [
+                (string) config('services.ai_fast_queue', 'ai-fast'),
+                (string) config('services.ai_compute_queue', 'ai-compute'),
+                (string) config('services.ai_heavy_queue', 'ai-heavy'),
+            ];
 
         if (! $this->option('ai-only')) {
             $queues[] = 'default';

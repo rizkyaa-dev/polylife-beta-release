@@ -715,8 +715,10 @@ class AiAgentOrchestrator
                         $this->scienceBroker->settle($execution);
                     }
                 }
-                $session->update(['active_branch_id' => $branch->id]);
-                $session->touch();
+                $session->forceFill([
+                    'active_branch_id' => $branch->id,
+                    'updated_at' => now(),
+                ])->save();
 
                 return $assistantMessage;
             }, 3);

@@ -8,22 +8,28 @@ use App\Models\User;
 use App\Services\BroadcastImageService;
 use App\Support\Security\BroadcastMediaPath;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class BroadcastImageController extends Controller
 {
+    private static ?bool $broadcastTableExists = null;
+
     public function __construct(
         private readonly BroadcastImageService $broadcastImageService
     ) {
     }
 
-    public function __invoke(Request $request, string $path): StreamedResponse
+    public function __invoke(Request $request, string $path): StreamedResponse|Response
     {
         $canonicalPath = BroadcastMediaPath::canonicalizeForRequest($path);
         abort_if($canonicalPath === null, 404);
-        abort_unless(Schema::hasTable('affiliation_broadcasts'), 404);
+        $hasTable = app()->runningUnitTests()
+            ? Schema::hasTable('affiliation_broadcasts')
+            : (self::$broadcastTableExists ??= Schema::hasTable('affiliation_broadcasts'));
+        abort_unless($hasTable, 404);
 
         $matchingBroadcasts = AffiliationBroadcast::query()
             ->whereIn('image_path', BroadcastMediaPath::lookupVariants($canonicalPath))
@@ -76,7 +82,17 @@ class BroadcastImageController extends Controller
         $resolved = $this->broadcastImageService->resolveDiskAndPath($canonicalPath);
         abort_if($resolved === null, 404);
 
-        return Storage::disk($resolved['disk'])->response($resolved['path'], null, $headers);
+        $disk = Storage::disk($resolved['disk']);
+        $lastModified = $disk->lastModified($resolved['path']);
+        $size = $disk->size($resolved['path']);
+        $etag = '"'.sha1($resolved['path'].':'.$lastModified.':'.$size).'"';
+        $headers['ETag'] = $etag;
+
+        if (trim((string) $request->header('If-None-Match')) === $etag) {
+            return response('', 304, $headers);
+        }
+
+        return $disk->response($resolved['path'], null, $headers);
     }
 
     private function resolveAuthenticatedUser(Request $request): ?User

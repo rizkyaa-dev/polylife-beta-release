@@ -26,8 +26,8 @@ class JadwalCalendarQuery
         $jadwals = Jadwal::query()
             ->with('kegiatans')
             ->where('user_id', $userId)
-            ->whereDate('tanggal_selesai', '>=', $startCalendar->toDateString())
-            ->whereDate('tanggal_mulai', '<=', $endCalendar->toDateString())
+            ->where('tanggal_selesai', '>=', $startCalendar->toDateString())
+            ->where('tanggal_mulai', '<', $endCalendar->copy()->addDay()->toDateString())
             ->orderBy('tanggal_mulai')
             ->get();
 
@@ -38,7 +38,10 @@ class JadwalCalendarQuery
 
         $this->kuliahScheduleService->appendMatkulDetails($jadwals, $matkuls);
 
-        $user = \App\Models\User::find($userId);
+        $user = auth()->user();
+        if (! $user || (int) $user->id !== $userId) {
+            $user = \App\Models\User::find($userId);
+        }
         $offDays = $user ? $user->offDays() : [0, 6];
 
         $jadwalsByDate = $this->kuliahScheduleService->deduplicateKuliahByDate(

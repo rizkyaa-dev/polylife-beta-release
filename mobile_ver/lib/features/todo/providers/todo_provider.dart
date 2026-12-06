@@ -172,12 +172,12 @@ class TodoNotifier extends StateNotifier<TodoState> {
 }
 
 final todoProvider = StateNotifierProvider<TodoNotifier, TodoState>((ref) {
-  final user = ref.watch(userProvider);
+  final userId = ref.watch(userProvider.select((u) => u?.id));
   return TodoNotifier(
     repository: AppMode.uiOnly
         ? InMemoryTodoRepository()
-        : user == null
+        : userId == null
         ? ApiTodoRepository()
-        : OfflineFirstTodoRepository(userId: user.id),
+        : OfflineFirstTodoRepository(userId: userId),
   );
 });

@@ -2,7 +2,11 @@
 
 namespace App\Actions\Catatan;
 
+use App\Models\Catatan;
+use App\Models\CatatanSearchToken;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class BulkForceDeleteCatatanAction
 {
@@ -12,17 +16,21 @@ class BulkForceDeleteCatatanAction
     }
 
     /**
-     * @param  Collection<int, \App\Models\Catatan>  $catatans
+     * @param  Collection<int, Catatan>  $catatans
      */
     public function __invoke(Collection $catatans): int
     {
-        $affected = 0;
-
-        foreach ($catatans as $catatan) {
-            ($this->deleteCatatanAction)($catatan);
-            $affected++;
+        $ids = $catatans->pluck('id')->filter()->values()->all();
+        if ($ids === []) {
+            return 0;
         }
 
-        return $affected;
+        return DB::transaction(function () use ($ids): int {
+            if (Schema::hasTable('catatan_search_tokens')) {
+                CatatanSearchToken::query()->whereIn('catatan_id', $ids)->delete();
+            }
+
+            return (int) Catatan::query()->withTrashed()->whereKey($ids)->forceDelete();
+        });
     }
 }

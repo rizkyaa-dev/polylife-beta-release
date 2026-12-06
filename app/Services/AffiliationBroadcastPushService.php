@@ -30,18 +30,32 @@ class AffiliationBroadcastPushService
         $query = $this->recipientQuery($broadcast);
         $webPush = $this->buildWebPush();
         $endpointValidator = app(PushEndpointValidator::class);
+        $payload = $this->buildPayload($broadcast);
 
         $successCount = 0;
         $failedCount = 0;
 
-        $query->chunkById(100, function ($users) use ($broadcast, $webPush, $endpointValidator, &$successCount, &$failedCount): void {
-            $payload = $this->buildPayload($broadcast);
+        $query->chunkById(100, function ($users) use ($broadcast, $webPush, $endpointValidator, $payload, &$successCount, &$failedCount): void {
             $endpointUserMap = [];
             $logs = [];
+            $userIds = $users->pluck('id')->all();
+            $alreadyProcessed = [];
+            if ($userIds !== []) {
+                $existingLogs = AffiliationBroadcastPushLog::query()
+                    ->where('broadcast_id', $broadcast->id)
+                    ->whereIn('user_id', $userIds)
+                    ->get(['user_id', 'endpoint']);
+                foreach ($existingLogs as $existingLog) {
+                    $alreadyProcessed[$existingLog->user_id.':'.$existingLog->endpoint] = true;
+                }
+            }
 
             /** @var User $user */
             foreach ($users as $user) {
                 foreach ($user->pushSubscriptions as $subscription) {
+                    if (isset($alreadyProcessed[$user->id.':'.$subscription->endpoint])) {
+                        continue;
+                    }
                     if (! $endpointValidator->isSafeForDelivery((string) $subscription->endpoint)) {
                         $failedCount++;
                         $logs[] = [
@@ -85,6 +99,7 @@ class AffiliationBroadcastPushService
                 }
             }
 
+            $expiredEndpoints = [];
             try {
                 foreach ($webPush->flush() as $report) {
                     $endpoint = (string) $report->getEndpoint();
@@ -110,7 +125,7 @@ class AffiliationBroadcastPushService
                     ];
 
                     if ($report->isSubscriptionExpired()) {
-                        PushSubscription::where('endpoint', $endpoint)->delete();
+                        $expiredEndpoints[] = $endpoint;
                     }
                 }
             } catch (\Throwable $e) {
@@ -118,6 +133,10 @@ class AffiliationBroadcastPushService
                     'broadcast_id' => $broadcast->id,
                     'error' => $e->getMessage(),
                 ]);
+            }
+
+            if ($expiredEndpoints !== []) {
+                PushSubscription::query()->whereIn('endpoint', array_values(array_unique($expiredEndpoints)))->delete();
             }
 
             if (! empty($logs)) {

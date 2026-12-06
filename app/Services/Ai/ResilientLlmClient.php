@@ -106,8 +106,10 @@ final class ResilientLlmClient implements LlmClientInterface
     {
         $slots = max(1, (int) config('services.ai_provider_max_concurrency', 20));
         $owner = (string) str()->uuid();
+        $start = random_int(0, $slots - 1);
 
-        for ($index = 0; $index < $slots; $index++) {
+        for ($offset = 0; $offset < $slots; $offset++) {
+            $index = ($start + $offset) % $slots;
             $lock = Cache::lock($this->cacheKey("slot:{$index}"), $timeoutSeconds + 15, $owner);
             if ($lock->get()) {
                 return $lock;
@@ -119,8 +121,9 @@ final class ResilientLlmClient implements LlmClientInterface
 
     private function recordSuccess(): void
     {
-        Cache::forget($this->cacheKey('failures'));
-        Cache::forget($this->cacheKey('circuit-open'));
+        if (Cache::forget($this->cacheKey('failures'))) {
+            Cache::forget($this->cacheKey('circuit-open'));
+        }
     }
 
     private function recordFailure(AiProviderException $exception): void

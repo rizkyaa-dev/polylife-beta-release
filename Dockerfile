@@ -42,8 +42,9 @@ RUN composer install --optimize-autoloader --no-dev
 
 # ─── TAMBAHKAN DUA BARIS INI ───
 # Install module frontend dan compile assets menggunakan Vite
-RUN npm install
+RUN npm ci
 RUN npm run build
+RUN rm -rf node_modules
 # ───────────────────────────────
 
 # Set permission
@@ -52,6 +53,8 @@ RUN chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cac
 # Copy konfigurasi Nginx dan Supervisor
 COPY docker/nginx.conf /etc/nginx/nginx.conf
 COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+COPY docker/php/opcache.ini /usr/local/etc/php/conf.d/99-opcache.ini
+COPY docker/php/php-fpm-pool.conf /usr/local/etc/php-fpm.d/zz-polylife.conf
 
 EXPOSE 80
 

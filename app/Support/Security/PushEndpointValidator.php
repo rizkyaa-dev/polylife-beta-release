@@ -282,6 +282,13 @@ class PushEndpointValidator
         return $host;
     }
 
+    private const DNS_CACHE_TTL_SECONDS = 60;
+
+    private const DNS_CACHE_MAX_ENTRIES = 256;
+
+    /** @var array<string, array{expires_at: int, ips: list<string>}> */
+    private array $dnsCache = [];
+
     /**
      * @return list<string>
      */
@@ -292,6 +299,11 @@ class PushEndpointValidator
                 ($this->dnsResolver)($host),
                 static fn (mixed $ip): bool => is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) !== false
             ));
+        }
+
+        $now = time();
+        if (isset($this->dnsCache[$host]) && $this->dnsCache[$host]['expires_at'] > $now) {
+            return $this->dnsCache[$host]['ips'];
         }
 
         $ips = [];
@@ -314,7 +326,18 @@ class PushEndpointValidator
             }
         }
 
-        return array_values(array_unique($ips));
+        $uniqueIps = array_values(array_unique($ips));
+        if ($uniqueIps !== []) {
+            if (count($this->dnsCache) >= self::DNS_CACHE_MAX_ENTRIES) {
+                $this->dnsCache = [];
+            }
+            $this->dnsCache[$host] = [
+                'expires_at' => $now + self::DNS_CACHE_TTL_SECONDS,
+                'ips' => $uniqueIps,
+            ];
+        }
+
+        return $uniqueIps;
     }
 
     private function fail(string $message): never

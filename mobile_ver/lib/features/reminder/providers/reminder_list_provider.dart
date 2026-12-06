@@ -87,6 +87,15 @@ class ReminderListNotifier extends StateNotifier<ReminderListState> {
     }
 
     if (userId > 0) {
+      final localItems = await _readLocalReminders();
+      if (localItems.isNotEmpty) {
+        state = state.copyWith(
+          isLoading: false,
+          items: localItems,
+          clearError: true,
+        );
+      }
+
       try {
         await const SyncService().syncNow(userId);
         final items = await _readLocalReminders();
@@ -97,7 +106,7 @@ class ReminderListNotifier extends StateNotifier<ReminderListState> {
         );
         unawaited(ReminderNotificationService.instance.scheduleAll(items));
       } catch (_) {
-        final items = await _readLocalReminders();
+        final items = localItems.isNotEmpty ? localItems : await _readLocalReminders();
         state = state.copyWith(
           isLoading: false,
           items: items,
@@ -621,6 +630,6 @@ class ReminderListNotifier extends StateNotifier<ReminderListState> {
 
 final reminderListProvider =
     StateNotifierProvider<ReminderListNotifier, ReminderListState>((ref) {
-      final user = ref.watch(userProvider);
-      return ReminderListNotifier(userId: user?.id ?? 0);
+      final userId = ref.watch(userProvider.select((u) => u?.id ?? 0));
+      return ReminderListNotifier(userId: userId);
     });

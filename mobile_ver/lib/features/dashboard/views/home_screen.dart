@@ -709,7 +709,7 @@ class _AnimatedScheduleStatusBadgeState
   @override
   void initState() {
     super.initState();
-    _startTicker();
+    _syncTicker();
   }
 
   @override
@@ -718,23 +718,42 @@ class _AnimatedScheduleStatusBadgeState
     if (oldWidget.entry.effectiveStartAt != widget.entry.effectiveStartAt ||
         oldWidget.entry.effectiveEndAt != widget.entry.effectiveEndAt) {
       _showCountdown = false;
-      _restartTicker();
+      _syncTicker();
     }
   }
 
-  void _startTicker() {
-    _timer?.cancel();
+  bool _needsCountdownTicker() {
+    final now = DateTime.now();
+    final status = _homeScheduleStatus(widget.entry, now);
+    final isRunning = status.label == 'BERLANGSUNG';
+    final isUpcomingSoon =
+        status.label == 'MENDATANG' &&
+        widget.entry.effectiveStartAt.isAfter(now) &&
+        widget.entry.effectiveStartAt.difference(now).inMinutes < 31;
+    return isRunning || isUpcomingSoon;
+  }
+
+  void _syncTicker() {
+    if (!_needsCountdownTicker()) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer != null) return;
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!mounted) return;
+      if (!_needsCountdownTicker()) {
+        _timer?.cancel();
+        _timer = null;
+        if (_showCountdown) {
+          setState(() => _showCountdown = false);
+        }
+        return;
+      }
       setState(() {
         _showCountdown = !_showCountdown;
       });
     });
-  }
-
-  void _restartTicker() {
-    _timer?.cancel();
-    _startTicker();
   }
 
   @override

@@ -204,6 +204,17 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
 
     if (userId > 0) {
       try {
+        final localItems = await _readLocalMonth(selectedMonth);
+        final localOptions = await _localMonthOptions(selectedMonth);
+        state = state.copyWith(
+          isLoading: false,
+          items: localItems,
+          summary: _buildSummary(localItems),
+          selectedMonth: selectedMonth,
+          monthOptions: localOptions,
+          clearError: true,
+        );
+
         await const SyncService().syncNow(userId);
         final items = await _readLocalMonth(selectedMonth);
         final options = await _localMonthOptions(selectedMonth);
@@ -772,8 +783,8 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
 
 final keuanganProvider = StateNotifierProvider<KeuanganNotifier, KeuanganState>(
   (ref) {
-    final user = ref.watch(userProvider);
-    return KeuanganNotifier(userId: user?.id ?? 0);
+    final userId = ref.watch(userProvider.select((u) => u?.id ?? 0));
+    return KeuanganNotifier(userId: userId);
   },
 );
 

@@ -9,8 +9,9 @@ class AppDatabase {
 
   static final AppDatabase instance = AppDatabase._();
 
-  static const int _version = 6;
+  static const int _version = 7;
   Database? _database;
+  Future<Database>? _openingDatabase;
 
   Future<Database> get database async {
     final existing = _database;
@@ -18,6 +19,23 @@ class AppDatabase {
       return existing;
     }
 
+    final opening = _openingDatabase;
+    if (opening != null) {
+      return opening;
+    }
+
+    final future = _openDatabase();
+    _openingDatabase = future;
+    try {
+      final db = await future;
+      _database = db;
+      return db;
+    } finally {
+      _openingDatabase = null;
+    }
+  }
+
+  Future<Database> _openDatabase() async {
     final String dbPath;
 
     if (kIsWeb) {
@@ -27,14 +45,20 @@ class AppDatabase {
       dbPath = p.join(root, 'polylife_mobile.db');
     }
 
-    final db = await openDatabase(
+    return openDatabase(
       dbPath,
       version: _version,
+      onConfigure: (db) async {
+        if (!kIsWeb) {
+          await db.execute('PRAGMA journal_mode=WAL');
+          await db.execute('PRAGMA synchronous=NORMAL');
+          await db.execute('PRAGMA temp_store=MEMORY');
+          await db.execute('PRAGMA foreign_keys=ON');
+        }
+      },
       onCreate: _create,
       onUpgrade: _upgrade,
     );
-    _database = db;
-    return db;
   }
 
   Future<T> transaction<T>(Future<T> Function(Transaction txn) action) async {
@@ -309,6 +333,22 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX idx_pengumuman_user ON pengumuman_local(user_id, published_at)',
     );
+    await _createPerformanceIndexes(db);
+  }
+
+  Future<void> _createPerformanceIndexes(Database db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending ON sync_outbox(user_id, status, next_retry_at, created_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_catatan_user_trash_updated ON catatan_local(user_id, deleted_locally, status_sampah, updated_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_keuangan_user_del_date ON keuangan_local(user_id, deleted_locally, tanggal)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_todo_user_del_status ON todolist_local(user_id, deleted_locally, status, tenggat)',
+    );
   }
 
   Future<void> _upgrade(Database db, int oldVersion, int newVersion) async {
@@ -401,6 +441,10 @@ class AppDatabase {
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_pengumuman_user ON pengumuman_local(user_id, published_at)',
       );
+    }
+
+    if (oldVersion < 7) {
+      await _createPerformanceIndexes(db);
     }
   }
 

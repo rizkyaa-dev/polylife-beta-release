@@ -150,8 +150,7 @@
         readFlushTimer = window.setTimeout(flushReadQueue, 250);
     };
 
-    const isInReadingZone = (element) => {
-        const rect = element.getBoundingClientRect();
+    const isInReadingZone = (rect) => {
         const topZone = window.innerHeight * 0.38;
         const bottomZone = window.innerHeight * 0.68;
 
@@ -168,12 +167,12 @@
                 continue;
             }
 
-            if (entry.isIntersecting && isInReadingZone(item)) {
+            if (entry.isIntersecting && isInReadingZone(entry.boundingClientRect)) {
                 if (!readTimers.has(id)) {
                     const timer = window.setTimeout(() => {
                         readTimers.delete(id);
 
-                        if (isInReadingZone(item)) {
+                        if (isInReadingZone(item.getBoundingClientRect())) {
                             item.dataset.pengumumanReadState = 'read';
                             readObserver.unobserve(item);
                             queueRead(id);
