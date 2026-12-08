@@ -19,6 +19,9 @@ class AiUsageLedger extends Model
         'window_ends_at',
         'reset_at',
         'bank_settled_at',
+        'bank_source_limit',
+        'bank_credit_ceiling',
+        'bank_credited_tokens',
     ];
 
     protected $casts = [
@@ -30,6 +33,9 @@ class AiUsageLedger extends Model
         'window_ends_at' => 'datetime',
         'reset_at' => 'datetime',
         'bank_settled_at' => 'datetime',
+        'bank_source_limit' => 'integer',
+        'bank_credit_ceiling' => 'integer',
+        'bank_credited_tokens' => 'integer',
     ];
 
     public function user(): BelongsTo

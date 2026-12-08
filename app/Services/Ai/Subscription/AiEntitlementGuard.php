@@ -120,6 +120,7 @@ final class AiEntitlementGuard
             }
 
             $hasWeeklyGate = $entitlement->weeklyTokenLimit !== null;
+            $bankSource = AiResetBankWindowSettlement::sourceWindow($entitlement->weeklyTokenLimit, $entitlement->monthlyTokenLimit);
 
             $windowChecks = [
                 [AiUsageLedgerService::PERIOD_FIVE_HOUR, $entitlement->fiveHourTokenLimit, fn ($resetsAt) => AiEntitlementException::fiveHourTokenLimitExceeded($resetsAt)],
@@ -135,7 +136,8 @@ final class AiEntitlementGuard
                 $window = $this->ledgerService->findOrCreateActiveWindowLocked(
                     $user->id,
                     $periodType,
-                    $entitlement->windowScopePrefix
+                    $entitlement->windowScopePrefix,
+                    $periodType === $bankSource ? $limit : 0
                 );
 
                 $shouldEnforce = ! ($periodType === AiUsageLedgerService::PERIOD_MONTHLY && $hasWeeklyGate);

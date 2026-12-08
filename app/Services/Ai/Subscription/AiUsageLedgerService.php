@@ -6,6 +6,7 @@ use App\Models\AiUsageLedger;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Schema;
 
 final class AiUsageLedgerService
@@ -65,7 +66,7 @@ final class AiUsageLedgerService
         return $query->first();
     }
 
-    public function findOrCreateActiveWindowLocked(int $userId, string $periodType, string $scopePrefix): AiUsageLedger
+    public function findOrCreateActiveWindowLocked(int $userId, string $periodType, string $scopePrefix, ?int $bankSourceLimit = null): AiUsageLedger
     {
         $existing = $this->findActiveWindow($userId, $periodType, $scopePrefix, lock: true);
         if ($existing !== null) {
@@ -76,19 +77,23 @@ final class AiUsageLedgerService
         $endsAt = $this->windowEndFrom($now, $periodType);
         $periodKey = $scopePrefix.':'.$now->copy()->utc()->format('YmdHis');
 
+        $attributes = [
+            'user_id' => $userId,
+            'period_type' => $periodType,
+            'chat_count' => 0,
+            'prompt_tokens' => 0,
+            'completion_tokens' => 0,
+            'total_tokens' => 0,
+            'window_starts_at' => $now,
+            'window_ends_at' => $endsAt,
+        ];
+        if (Schema::hasColumn('ai_usage_ledgers', 'bank_source_limit')) {
+            $attributes['bank_source_limit'] = $bankSourceLimit;
+        }
+
         try {
-            return AiUsageLedger::query()->create([
-                'user_id' => $userId,
-                'period_type' => $periodType,
-                'period_key' => $periodKey,
-                'chat_count' => 0,
-                'prompt_tokens' => 0,
-                'completion_tokens' => 0,
-                'total_tokens' => 0,
-                'window_starts_at' => $now,
-                'window_ends_at' => $endsAt,
-            ]);
-        } catch (QueryException) {
+            return AiUsageLedger::query()->create($attributes + ['period_key' => $periodKey]);
+        } catch (UniqueConstraintViolationException) {
             $existing = $this->findOrCreateLocked($userId, $periodType, $periodKey);
             if ($existing->window_ends_at !== null && $existing->window_ends_at->isFuture()) {
                 return $existing;
@@ -100,17 +105,7 @@ final class AiUsageLedgerService
                 64
             );
 
-            return AiUsageLedger::query()->create([
-                'user_id' => $userId,
-                'period_type' => $periodType,
-                'period_key' => $retryKey,
-                'chat_count' => 0,
-                'prompt_tokens' => 0,
-                'completion_tokens' => 0,
-                'total_tokens' => 0,
-                'window_starts_at' => $now,
-                'window_ends_at' => $endsAt,
-            ]);
+            return AiUsageLedger::query()->create($attributes + ['period_key' => $retryKey]);
         }
     }
 
@@ -280,6 +275,9 @@ final class AiUsageLedgerService
         int $effectiveTotal
     ): void {
         $ledger = $this->findOrCreateLocked($userId, $periodType, $periodKey);
+        if ($effectiveTotal > 0) {
+            AiResetBankWindowSettlement::reopenAfterUsage($ledger);
+        }
         $ledger->update([
             'prompt_tokens' => $ledger->prompt_tokens + max(0, $promptTokens),
             'completion_tokens' => $ledger->completion_tokens + max(0, $completionTokens),

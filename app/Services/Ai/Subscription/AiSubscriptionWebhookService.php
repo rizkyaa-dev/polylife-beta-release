@@ -70,6 +70,11 @@ final class AiSubscriptionWebhookService
                 throw new HttpException(422, 'Nominal transaksi tidak sesuai.');
             }
 
+            // A refund can arrive before its settlement, including through status sync.
+            if ($transaction->status === 'refunded') {
+                return $transaction;
+            }
+
             $isSuccess = $transactionStatus === 'settlement'
                 || ($transactionStatus === 'capture' && ($fraudStatus === '' || $fraudStatus === 'accept'));
 

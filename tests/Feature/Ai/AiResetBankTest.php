@@ -9,11 +9,19 @@ use App\Models\AiResetTicket;
 use App\Models\AiUsageLedger;
 use App\Models\User;
 use App\Models\UserAiSubscription;
+use App\Services\Ai\AiConversationBranchService;
+use App\Services\Ai\AiRunStateManager;
+use App\Services\Ai\AiTokenAccounting;
+use App\Services\Ai\DTOs\LlmTokenUsage;
+use App\Services\Ai\Enums\ResponseMode;
+use App\Services\Ai\Subscription\AiEntitlementGuard;
 use App\Services\Ai\Subscription\AiEntitlementResolver;
 use App\Services\Ai\Subscription\AiResetBankService;
 use App\Services\Ai\Subscription\AiUsageLedgerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AiResetBankTest extends TestCase
@@ -42,6 +50,154 @@ class AiResetBankTest extends TestCase
             'weekly_token_limit_snapshot' => $plan->weekly_token_limit,
             'monthly_token_limit_snapshot' => $plan->monthly_token_limit,
         ]);
+    }
+
+    private function openPlusWindow(): array
+    {
+        $this->travelTo(now()->startOfSecond());
+        $user = User::factory()->create();
+        $this->grantPlan($user, 'plus');
+        app(AiResetBankService::class)->settleForUser($user);
+        $keys = DB::transaction(fn () => app(AiEntitlementGuard::class)->admitTurnInsideTransaction(
+            User::query()->lockForUpdate()->findOrFail($user->id), ResponseMode::Eco
+        ));
+
+        return [$user, $keys];
+    }
+
+    private function reportUsage(User $user, array $keys, int $tokens): void
+    {
+        DB::transaction(fn () => app(AiUsageLedgerService::class)->recordTokenUsage(
+            $user->id, $keys['usage_daily_key'], $keys['usage_cycle_key'], 0, 0, $tokens, $keys['usage_window_keys']
+        ));
+    }
+
+    public static function planChanges(): array
+    {
+        return ['upgraded to Pro' => ['pro', 900000], 'expired to Free with current cap' => ['free', 60000]];
+    }
+
+    #[DataProvider('planChanges')]
+    public function test_finished_window_keeps_its_original_limit_after_a_plan_change(string $nextPlan, int $expected): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        $this->reportUsage($user, $keys, 125000);
+        $this->travel(7)->days();
+        UserAiSubscription::where('user_id', $user->id)->update(['ends_at' => now()]);
+        if ($nextPlan === 'pro') {
+            $this->grantPlan($user, 'pro');
+        }
+
+        $bank = app(AiResetBankService::class);
+        $this->assertSame($expected, $bank->settleForUser($user)->balance_tokens);
+        $this->assertSame($expected, $bank->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_refunded_zero_token_window_receives_the_idle_credit_once(): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        app(AiUsageLedgerService::class)->refundChatStart(
+            $user->id, $keys['usage_daily_key'], $keys['usage_cycle_key'], $keys['usage_window_keys']
+        );
+        $this->travel(7)->days();
+        $bank = app(AiResetBankService::class);
+        $this->assertSame(500000, $bank->settleForUser($user)->balance_tokens);
+        $this->assertSame(500000, $bank->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_upgrade_does_not_bank_a_week_before_the_new_grant_started(): void
+    {
+        $user = User::factory()->create();
+        $bank = app(AiResetBankService::class);
+        $bank->settleForUser($user);
+        $this->travel(7)->days();
+        $this->grantPlan($user, 'pro'); // This grant starts one day ago.
+        $this->assertSame(0, $bank->settleForUser($user)->balance_tokens);
+        $this->travel(6)->days();
+        $this->assertSame(1000000, $bank->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_legacy_subscription_key_recovers_terms_even_if_the_user_now_has_pro(): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        $this->reportUsage($user, $keys, 125000);
+        AiUsageLedger::where('user_id', $user->id)->update(['bank_source_limit' => null]);
+        $this->travel(7)->days();
+        UserAiSubscription::where('user_id', $user->id)->update(['status' => 'expired']);
+        $this->grantPlan($user, 'pro');
+        $this->assertSame(900000, app(AiResetBankService::class)->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_capacity_clipped_credit_does_not_reappear_after_a_ticket_is_claimed(): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        $this->reportUsage($user, $keys, 125000);
+        AiResetBank::where('user_id', $user->id)->update(['balance_tokens' => 4900000]);
+        $this->travel(7)->days();
+        $bank = app(AiResetBankService::class);
+        $this->assertSame(5000000, $bank->settleForUser($user)->balance_tokens);
+        $ticket = $bank->claimCheckpoint($user, 'weekly');
+        $this->reportUsage($user, $keys, 125000);
+        $this->assertSame(5000000 - $ticket->token_cost, $bank->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_late_report_reconciles_a_credit_booked_before_the_migration(): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        $this->reportUsage($user, $keys, 125000);
+        $this->travel(7)->days();
+        // Legacy settlement stored the actual credit only on the banked event.
+        $ledger = AiUsageLedger::where('period_type', 'weekly')->where('user_id', $user->id)->sole();
+        $ledger->update(['bank_settled_at' => now(), 'bank_source_limit' => null]);
+        AiResetBank::where('user_id', $user->id)->update(['balance_tokens' => 900000, 'last_settled_at' => now()]);
+        AiResetBankEvent::create([
+            'user_id' => $user->id, 'window_type' => 'weekly', 'event_type' => 'banked',
+            'tokens_delta' => 900000, 'meta' => ['ledger_id' => $ledger->id], 'created_at' => now(),
+        ]);
+        $this->reportUsage($user, $keys, 125000);
+        $this->assertSame(800000, app(AiResetBankService::class)->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_report_on_failed_turn_reprices_a_previously_idle_week(): void
+    {
+        [$user] = $this->openPlusWindow();
+        $this->travel(7)->days();
+        $this->travel(-15)->seconds();
+        $run = app(AiConversationBranchService::class)->beginTurn($user, 'Test billing', responseMode: ResponseMode::Eco)['run'];
+        $step = $run->steps()->create(['sequence' => 1, 'kind' => 'reasoning_summary', 'status' => 'running', 'label' => 'AI']);
+        app(AiRunStateManager::class)->fail($run, 'provider_timeout', true);
+        $this->travel(15)->seconds();
+        $bank = app(AiResetBankService::class);
+        $this->assertSame(500000, $bank->settleForUser($user)->balance_tokens);
+        app(AiTokenAccounting::class)->record($run->id, $step->id, $run->fresh()->attempts, new LlmTokenUsage(promptTokens: 250000));
+        $this->assertSame(900000, $bank->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_late_usage_reconciles_the_original_credit_and_never_charges_it_twice(): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        $bank = app(AiResetBankService::class);
+        $this->reportUsage($user, $keys, 125000);
+        $this->travel(7)->days();
+        $this->assertSame(900000, $bank->settleForUser($user)->balance_tokens);
+        $this->reportUsage($user, $keys, 125000);
+        $this->assertSame(800000, $bank->settleForUser($user)->balance_tokens);
+        $this->assertSame(800000, $bank->settleForUser($user)->balance_tokens);
+    }
+
+    public function test_late_usage_after_ticket_claim_offsets_future_credits(): void
+    {
+        [$user, $keys] = $this->openPlusWindow();
+        $bank = app(AiResetBankService::class);
+        $this->reportUsage($user, $keys, 125000);
+        $this->travel(7)->days();
+        $ticket = $bank->claimCheckpoint($user, 'five_hour');
+        $this->reportUsage($user, $keys, 875000); // Exactly 20% remaining, hence zero credit.
+        $this->assertSame(0, $bank->settleForUser($user)->balance_tokens);
+        $this->travel(7)->days();
+        // The expired ticket refunds 20%, and a new idle week earns 500k.
+        $expected = 500000 + intdiv($ticket->token_cost, 5) - $ticket->token_cost;
+        $this->assertSame($expected, $bank->settleForUser($user)->balance_tokens);
     }
 
     public function test_weekly_source_banks_90_percent_on_used_and_ignores_five_hour_and_manual_resets(): void

@@ -34,6 +34,7 @@ class AiResetBankService
     public function __construct(
         private readonly AiEntitlementResolver $entitlementResolver,
         private readonly AiUsageLedgerService $ledgerService,
+        private readonly AiResetBankWindowSettlement $windowSettlement,
     ) {}
 
     public function isSchemaReady(): bool
@@ -42,24 +43,17 @@ class AiResetBankService
             && Schema::hasTable('ai_reset_banks')
             && Schema::hasTable('ai_reset_tickets')
             && Schema::hasTable('ai_reset_bank_events')
-            && Schema::hasColumn('ai_usage_ledgers', 'bank_settled_at');
+            && Schema::hasColumn('ai_reset_banks', 'adjustment_debt_tokens')
+            && Schema::hasColumns('ai_usage_ledgers', ['bank_settled_at', 'bank_source_limit', 'bank_credit_ceiling', 'bank_credited_tokens']);
     }
 
     public function lowestActiveWindowType(array $entitlement): ?string
     {
-        if ((bool) ($entitlement['bypass_limits'] ?? false)) {
-            return null;
-        }
-
-        if (($entitlement['weekly_token_limit'] ?? null) !== null) {
-            return AiUsageLedgerService::PERIOD_WEEKLY;
-        }
-
-        if (($entitlement['monthly_token_limit'] ?? null) !== null) {
-            return AiUsageLedgerService::PERIOD_MONTHLY;
-        }
-
-        return null;
+        return AiResetBankWindowSettlement::sourceWindow(
+            $entitlement['weekly_token_limit'] ?? null,
+            $entitlement['monthly_token_limit'] ?? null,
+            (bool) ($entitlement['bypass_limits'] ?? false),
+        );
     }
 
     public function limitForWindow(array $entitlement, string $windowType): ?int
@@ -137,11 +131,7 @@ class AiResetBankService
 
             foreach ($overdueTickets as $ticket) {
                 $refund = (int) floor($ticket->token_cost * self::EXPIRED_TICKET_REFUND_RATIO);
-                $nextBalance = $cap > 0
-                    ? min($cap, $bank->balance_tokens + $refund)
-                    : ($bank->balance_tokens + $refund);
-                $actualRefund = max(0, $nextBalance - $bank->balance_tokens);
-                $bank->balance_tokens = $nextBalance;
+                $actualRefund = $bank->applyTokenDelta($refund, $cap);
 
                 $ticket->status = 'expired';
                 $ticket->expired_at = $now;
@@ -163,56 +153,13 @@ class AiResetBankService
             $sourceType = $this->lowestActiveWindowType($entitlement);
             $anchor = ($bank->last_settled_at ?? $bank->created_at ?? $now)->copy();
 
-            $unsettledLedgers = AiUsageLedger::query()
-                ->where('user_id', $user->id)
-                ->where('window_ends_at', '<=', $now)
-                ->whereNull('bank_settled_at')
-                ->lockForUpdate()
-                ->get();
+            $anchor = $this->windowSettlement->settle($bank, $cap, $entitlement, $now, $anchor);
 
-            foreach ($unsettledLedgers as $ledger) {
-                if ($ledger->reset_at === null && $sourceType !== null && $ledger->period_type === $sourceType) {
-                    $limit = $this->limitForWindow($entitlement, $sourceType);
-                    if ($limit !== null && $limit > 0) {
-                        $used = max(0, (int) $ledger->total_tokens);
-                        $remaining = max(0, $limit - $used);
-                        $remainingRatio = $remaining / $limit;
-
-                        if ($used > 0 && $remainingRatio > self::MIN_REMAINING_RATIO) {
-                            $banked = (int) floor($remaining * self::BANK_CAPTURE_RATIO);
-                            $nextBalance = $cap > 0
-                                ? min($cap, $bank->balance_tokens + $banked)
-                                : ($bank->balance_tokens + $banked);
-                            $actualAdded = max(0, $nextBalance - $bank->balance_tokens);
-                            $bank->balance_tokens = $nextBalance;
-
-                            if ($actualAdded > 0) {
-                                AiResetBankEvent::query()->create([
-                                    'user_id' => $user->id,
-                                    'event_type' => 'banked',
-                                    'window_type' => $sourceType,
-                                    'tokens_delta' => $actualAdded,
-                                    'meta' => [
-                                        'ledger_id' => $ledger->id,
-                                        'capture_ratio' => self::BANK_CAPTURE_RATIO,
-                                    ],
-                                    'created_at' => $now,
-                                ]);
-                            }
-                        }
-                    }
-
-                    if ($ledger->window_ends_at !== null && $ledger->window_ends_at->gt($anchor)) {
-                        $anchor = $ledger->window_ends_at->copy();
-                    }
-                }
-
-                $ledger->bank_settled_at = $now;
-                $ledger->save();
-            }
-
-            // 3. Settle completely unused (fresh 100%) full cycles at 50% capture.
+            // 3. Settle complete idle cycles without a usage ledger.
             if ($sourceType !== null && isset(self::CYCLE_DAYS[$sourceType])) {
+                if (isset($entitlement['starts_at'])) {
+                    $anchor = $anchor->max(Carbon::parse($entitlement['starts_at']));
+                }
                 $limit = $this->limitForWindow($entitlement, $sourceType);
                 $cycleDays = self::CYCLE_DAYS[$sourceType];
                 $cycleSeconds = $cycleDays * 86400;
@@ -230,11 +177,7 @@ class AiResetBankService
 
                         if ($idleCycles > 0) {
                             $idleBanked = (int) floor($limit * self::IDLE_CAPTURE_RATIO) * $idleCycles;
-                            $nextBalance = $cap > 0
-                                ? min($cap, $bank->balance_tokens + $idleBanked)
-                                : ($bank->balance_tokens + $idleBanked);
-                            $actualAdded = max(0, $nextBalance - $bank->balance_tokens);
-                            $bank->balance_tokens = $nextBalance;
+                            $actualAdded = $bank->applyTokenDelta($idleBanked, $cap);
 
                             if ($actualAdded > 0) {
                                 AiResetBankEvent::query()->create([
@@ -375,14 +318,9 @@ class AiResetBankService
             throw new DomainException('Checkpoint reset ini tidak tersedia pada paket aktif Anda.');
         }
 
-        $this->settleForUser($user, $entitlement);
-
-        return DB::transaction(function () use ($user, $windowType, $cost): AiResetTicket {
+        return DB::transaction(function () use ($user, $windowType, $cost, $entitlement): AiResetTicket {
             $now = Carbon::now();
-            $bank = AiResetBank::query()
-                ->where('user_id', $user->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $bank = $this->settleForUser($user, $entitlement);
 
             if ($windowType === AiUsageLedgerService::PERIOD_FIVE_HOUR) {
                 $nextAt = $this->nextFiveHourClaimAt($user->id, $now);

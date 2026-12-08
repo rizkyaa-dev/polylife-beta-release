@@ -144,6 +144,28 @@ class AiSubscriptionMidtransTest extends TestCase
 
         $this->assertSame('refunded', $tx->fresh()->status);
         $this->assertSame('cancelled', UserAiSubscription::query()->where('payment_transaction_id', $tx->id)->value('status'));
+
+        foreach (['settlement', 'pending', 'capture', 'expire', 'refund'] as $lateStatus) {
+            $this->postJson(route('api.webhooks.midtrans'), [
+                'order_id' => $tx->order_id,
+                'status_code' => '200',
+                'gross_amount' => '69000.00',
+                'transaction_status' => $lateStatus,
+                'signature_key' => $validSig,
+            ])->assertOk();
+            $this->assertSame('refunded', $tx->fresh()->status);
+            $this->assertSame('refund', $tx->fresh()->raw_notification['transaction_status']);
+            $this->assertSame('cancelled', UserAiSubscription::query()->where('payment_transaction_id', $tx->id)->sole()->status);
+        }
+
+        Http::fake(['*/status' => Http::response([
+            'order_id' => $tx->order_id,
+            'status_code' => '200',
+            'gross_amount' => '69000.00',
+            'transaction_status' => 'settlement',
+        ])]);
+        $this->actingAs($user)->postJson(route('ai-subscription.sync', ['orderId' => $tx->order_id]))
+            ->assertOk()->assertJsonPath('transaction_status', 'refunded')->assertJsonPath('entitlement.plan_code', 'free');
     }
 
     public function test_sync_endpoint_enforces_user_ownership(): void
