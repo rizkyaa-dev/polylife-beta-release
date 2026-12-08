@@ -232,7 +232,8 @@ class AiAgentOrchestrator
             );
         }
         $minimumOutputTokens = 0;
-        $thinkingEffort = $assistant->thinking_effort ?? ThinkingEffort::High;
+        $thinkingEffort = app(\App\Services\Ai\Subscription\AiEntitlementGuard::class)
+            ->clampThinkingEffort($user, $assistant->thinking_effort ?? ThinkingEffort::High);
         $rootThinkingEffort = $this->effectiveRootEffort($thinkingEffort, $isCompactEco);
         $runStartedAt = hrtime(true) / 1_000_000_000;
         $deadlineAt = $runStartedAt + $this->inferencePolicy->runTimeoutSeconds($thinkingEffort);

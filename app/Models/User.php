@@ -317,4 +317,19 @@ class User extends Authenticatable implements MustVerifyEmail
     {
         return $this->hasMany(AiChatSession::class);
     }
+
+    public function aiSubscriptions(): HasMany
+    {
+        return $this->hasMany(UserAiSubscription::class);
+    }
+
+    public function aiPaymentTransactions(): HasMany
+    {
+        return $this->hasMany(AiPaymentTransaction::class);
+    }
+
+    public function aiUsageLedgers(): HasMany
+    {
+        return $this->hasMany(AiUsageLedger::class);
+    }
 }

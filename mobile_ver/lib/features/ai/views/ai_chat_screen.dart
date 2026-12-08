@@ -29,11 +29,14 @@ class _AiChatScreenState extends State<AiChatScreen> {
   bool _loading = true;
   bool _sending = false;
   String? _error;
+  bool _errorNeedsUpgrade = false;
+  Map<String, dynamic>? _entitlement;
 
   @override
   void initState() {
     super.initState();
     _loadSessions();
+    _loadEntitlement();
   }
 
   @override
@@ -43,6 +46,16 @@ class _AiChatScreenState extends State<AiChatScreen> {
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadEntitlement() async {
+    try {
+      final info = await _service.entitlement();
+      if (!mounted || info == null) return;
+      setState(() => _entitlement = info);
+    } catch (_) {
+      // Entitlement banner is supplemental; chat must still load if unavailable.
+    }
   }
 
   Future<void> _loadSessions() async {
@@ -114,6 +127,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
     setState(() {
       _sending = true;
       _error = null;
+      _errorNeedsUpgrade = false;
       _messages.add(_ChatMessage(role: 'user', content: prompt));
     });
     _scrollToEnd();
@@ -170,18 +184,31 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 result['reply']?.toString() ?? 'AI tidak memberikan jawaban.',
           ),
         );
+        if (result['entitlement'] is Map) {
+          _entitlement = Map<String, dynamic>.from(result['entitlement'] as Map);
+        }
       });
       if (follow) _scrollToEnd();
       await _loadSessions();
+      if (result['entitlement'] == null) {
+        await _loadEntitlement();
+      }
     } on TimeoutException {
       if (!mounted) return;
       setState(() {
+        _errorNeedsUpgrade = false;
         _error =
             'Koneksi ke PolyBot terlalu lama. Buka Riwayat untuk memeriksa jawaban.';
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = _messageFor(error));
+      setState(() {
+        _errorNeedsUpgrade = error is AiChatApiException && error.isEntitlementBlocked;
+        _error = _messageFor(error);
+      });
+      if (_errorNeedsUpgrade) {
+        await _loadEntitlement();
+      }
     } finally {
       if (mounted && _sending) {
         _partialReplyNotifier.value = null;
@@ -283,6 +310,8 @@ class _AiChatScreenState extends State<AiChatScreen> {
         bottom: false,
         child: Column(
           children: [
+            if (_entitlement != null)
+              AiEntitlementBanner(entitlement: _entitlement!),
             Expanded(
               child: _loading
                   ? const Center(
@@ -320,7 +349,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
                     ),
             ),
             if (_error != null)
-              Container(
+              _errorNeedsUpgrade
+                  ? AiUpgradeNotice(message: _error!)
+                  : Container(
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.sizeOf(context).height * .14,
                   maxWidth: 720,

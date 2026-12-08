@@ -37,6 +37,12 @@
             'active' => ['endmin.affiliations.*'],
             'icon' => '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3.75 9l8.25-6 8.25 6v9.75A2.25 2.25 0 0118 21H6a2.25 2.25 0 01-2.25-2.25V9z" />',
         ],
+        [
+            'label' => 'Langganan AI',
+            'route' => 'endmin.ai-subscriptions.index',
+            'active' => ['endmin.ai-subscriptions.*'],
+            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />',
+        ],
     ];
 
     $user = Auth::user();

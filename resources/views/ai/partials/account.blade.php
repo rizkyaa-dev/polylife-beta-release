@@ -11,7 +11,7 @@
                 data-profile-avatar-initial="{{ $initial }}"
                 data-profile-avatar-alt="">
                 @if ($avatarUrl)
-                    <img src="{{ $avatarUrl }}" alt="" width="36" height="36" decoding="sync" fetchpriority="high" class="h-full w-full object-cover">
+                    <img src="{{ $avatarUrl }}" alt="" width="40" height="40" decoding="sync" fetchpriority="high" class="h-full w-full object-cover">
                 @else
                     {{ $initial }}
                 @endif

@@ -1,3 +1,7 @@
+@php
+    $sessions = $sessions ?? collect();
+    $currentSession = $currentSession ?? null;
+@endphp
 <nav class="ai-sidebar-nav" aria-label="Percakapan AI" data-ai-sidebar data-ai-session-base-url="{{ route('ai.workspace') }}/sessions">
     <a class="ai-sidebar-action ai-new-chat" href="{{ route('ai.workspace', ['new' => 1]) }}" title="Percakapan baru" aria-label="Percakapan baru">
         <x-ai.icon name="plus" /><span class="sidebar-link-text">Percakapan baru</span>

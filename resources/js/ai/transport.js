@@ -19,6 +19,8 @@ export async function sendJson(url, method, payload = null) {
         const error = new Error(errors[response.status] ?? data?.message ?? 'Permintaan belum berhasil. Coba kembali sebentar lagi.');
         error.httpStatus = response.status;
         error.code = data?.code;
+        error.upgradeUrl = data?.upgrade_url;
+        error.entitlement = data?.entitlement;
         error.activeRunId = data?.active_run_id;
         throw error;
     }

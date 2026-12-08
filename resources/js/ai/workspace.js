@@ -46,6 +46,7 @@ function initWorkspace(root) {
     void renderMessageMath(list).then(scroller.refresh);
     const error = root.querySelector('[data-ai-error]');
     const errorText = error.querySelector('[data-ai-error-text]');
+    const upgradeLink = error.querySelector('[data-ai-upgrade-link]');
     const sendIcon = send.querySelector('[data-ai-send-icon]');
     const stopIcon = send.querySelector('[data-ai-stop-icon]');
     const history = initHistory(root.dataset.workspaceUrl);
@@ -53,16 +54,103 @@ function initWorkspace(root) {
     initSettingsEffortSlider(root);
     initModeControl(root);
     const tokenCounter = initTokenCounter(root, input);
-    const onRunStatus = data => tokenCounter.update(data.run?.tokens, data.session_tokens);
+    const formatQuotaCountdown = iso => {
+        if (!iso) return 'Mulai saat chat pertama';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return 'Mulai saat chat pertama';
+        const diffSec = Math.max(0, Math.floor((d.getTime() - Date.now()) / 1000));
+        if (diffSec < 60) return 'Reset sebentar lagi';
+        const totalMin = Math.floor(diffSec / 60);
+        const days = Math.floor(totalMin / 1440);
+        const hours = Math.floor((totalMin % 1440) / 60);
+        const minutes = totalMin % 60;
+        if (days > 0) return hours > 0 ? `Reset dalam ${days} hari ${hours} jam` : `Reset dalam ${days} hari`;
+        if (hours > 0) return minutes > 0 ? `Reset dalam ${hours} jam ${minutes} mnt` : `Reset dalam ${hours} jam`;
+        return `Reset dalam ${minutes} mnt`;
+    };
+    const updateEntitlementBadge = entitlement => {
+        if (!entitlement) return;
+        const planEl = root.querySelector('[data-ai-entitlement-plan]');
+        const quotaPlanEl = root.querySelector('[data-ai-quota-plan]');
+        if (planEl) planEl.textContent = entitlement.plan_name ?? 'Free';
+        if (quotaPlanEl) quotaPlanEl.textContent = entitlement.plan_name ?? 'Free';
+
+        const pillTrigger = root.querySelector('[data-ai-token-trigger]');
+        const pillText = root.querySelector('[data-ai-quota-pill-text]');
+        const ringEl = root.querySelector('[data-ai-quota-ring-progress]');
+
+        if (entitlement.bypass_limits) {
+            if (pillText) pillText.textContent = 'Unlimited';
+            if (pillTrigger) pillTrigger.dataset.quotaTone = 'normal';
+            return;
+        }
+
+        const hasWeeklyGate = entitlement.weekly_token_limit != null && Number(entitlement.weekly_token_limit) > 0;
+        const bucketSpecs = [
+            { key: 'five_hour', limit: entitlement.five_hour_token_limit, used: entitlement.five_hour_tokens_used ?? 0, resetAt: entitlement.five_hour_resets_at },
+            { key: 'weekly', limit: entitlement.weekly_token_limit, used: entitlement.weekly_tokens_used ?? 0, resetAt: entitlement.weekly_resets_at },
+            ...(!hasWeeklyGate ? [{ key: 'monthly', limit: entitlement.monthly_token_limit, used: entitlement.monthly_tokens_used ?? 0, resetAt: entitlement.monthly_resets_at }] : []),
+        ].filter(b => b.limit != null && Number(b.limit) > 0);
+
+        let primary = null;
+        for (const b of bucketSpecs) {
+            const limit = Number(b.limit);
+            const used = Math.max(0, Number(b.used));
+            const usedPct = Math.min(100, Math.round((used / limit) * 100));
+            const remainingPct = Math.max(0, 100 - usedPct);
+            const tone = remainingPct < 10 ? 'danger' : (remainingPct < 25 ? 'warn' : 'normal');
+            b.remainingPct = remainingPct;
+            b.tone = tone;
+
+            const bucketEl = root.querySelector(`[data-ai-quota-bucket="${b.key}"]`);
+            if (bucketEl) {
+                bucketEl.dataset.quotaTone = tone;
+                const pctEl = bucketEl.querySelector('[data-ai-quota-pct]');
+                const itemRingEl = bucketEl.querySelector('[data-ai-quota-item-ring]');
+                const resetEl = bucketEl.querySelector('[data-ai-quota-reset]');
+                if (pctEl) pctEl.textContent = `${remainingPct}% tersisa`;
+                if (itemRingEl) itemRingEl.setAttribute('stroke-dashoffset', (47.12 * (1 - remainingPct / 100)).toFixed(2));
+                if (resetEl) resetEl.textContent = formatQuotaCountdown(b.resetAt);
+            }
+
+            if (!primary) {
+                primary = b;
+            }
+        }
+
+        if (primary) {
+            if (pillText) pillText.textContent = `${primary.remainingPct}%`;
+            if (ringEl) {
+                ringEl.setAttribute('stroke-dashoffset', (43.98 * (1 - primary.remainingPct / 100)).toFixed(2));
+            }
+            if (pillTrigger) {
+                pillTrigger.dataset.quotaTone = primary.tone;
+            }
+        }
+    };
+    const onRunStatus = data => {
+        tokenCounter.update(data.run?.tokens, data.session_tokens);
+        updateEntitlementBadge(data.entitlement);
+    };
     let sessionId = Number(root.dataset.sessionId) || null;
     let busy = false;
     let stopping = false;
     const pendingTurns = new PendingAiTurns();
-    const showError = message => {
+    const showError = (message, exception = null) => {
         errorText.textContent = message;
+        if (upgradeLink) {
+            const needsUpgrade = exception && (exception.httpStatus === 402 || exception.httpStatus === 403);
+            upgradeLink.hidden = !needsUpgrade;
+            if (needsUpgrade && exception.upgradeUrl) upgradeLink.href = exception.upgradeUrl;
+        }
+        if (exception?.entitlement) updateEntitlementBadge(exception.entitlement);
         error.hidden = false;
     };
-    const hideError = () => { error.hidden = true; errorText.textContent = ''; };
+    const hideError = () => {
+        error.hidden = true;
+        errorText.textContent = '';
+        if (upgradeLink) upgradeLink.hidden = true;
+    };
     const showThinking = () => {
         const existing = list.querySelector('[data-ai-thinking-indicator]');
         if (existing) return existing;
@@ -265,7 +353,7 @@ function initWorkspace(root) {
             }
             input.value = prompt;
             if (exception.name !== 'AbortError') {
-                showError((exception instanceof TypeError ? 'Koneksi terputus. Periksa jaringanmu.' : exception.message) + ' Draft tetap tersedia.');
+                showError((exception instanceof TypeError ? 'Koneksi terputus. Periksa jaringanmu.' : exception.message) + ' Draft tetap tersedia.', exception);
             }
         } finally {
             busy = false;

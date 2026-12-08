@@ -9,6 +9,7 @@ use App\Services\Ai\DTOs\LlmMessage;
 use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\DTOs\LlmResponse;
 use App\Services\Ai\Exceptions\AiProviderException;
+use Illuminate\Support\Facades\Log;
 
 final class AiCodeGenerationAgent
 {
@@ -70,6 +71,12 @@ final class AiCodeGenerationAgent
             if ($errors === []) {
                 return $response;
             }
+            Log::warning('ai.coding.artifact_validation_failed', [
+                'attempt' => $attempt + 1,
+                'language' => $brief->language,
+                'files' => $brief->files,
+                'errors' => $errors,
+            ]);
             if ($attempt === 0) {
                 // Repair within the same deadline and isolated envelope, never renew it.
                 $envelope = json_decode($payload, true, 32, JSON_THROW_ON_ERROR);

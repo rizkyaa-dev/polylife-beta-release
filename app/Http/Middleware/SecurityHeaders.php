@@ -13,7 +13,7 @@ class SecurityHeaders
         $response = $next($request);
 
         if (config('security.headers.csp.enabled', true)) {
-            $response->headers->set('Content-Security-Policy', $this->contentSecurityPolicy());
+            $response->headers->set('Content-Security-Policy', $this->contentSecurityPolicy($request));
         }
 
         if (config('security.headers.hsts.enabled', true) && $request->isSecure()) {
@@ -28,12 +28,19 @@ class SecurityHeaders
         return $response;
     }
 
-    private function contentSecurityPolicy(): string
+    private function contentSecurityPolicy(Request $request): string
     {
         $directives = $this->parsePolicy((string) config('security.headers.csp.policy', "default-src 'self'"));
         $this->appendSources($directives, 'script-src', $this->configuredSources('security.headers.csp.extra_script_sources'));
         $this->appendSources($directives, 'style-src', $this->configuredSources('security.headers.csp.extra_style_sources'));
         $this->appendSources($directives, 'font-src', $this->configuredSources('security.headers.csp.extra_font_sources'));
+
+        if ($request->routeIs('ai-subscription.*')) {
+            $midtransOrigins = app(\App\Services\Ai\Subscription\MidtransSnapClient::class)->cspOrigins();
+            $this->appendSources($directives, 'script-src', $midtransOrigins);
+            $this->appendSources($directives, 'frame-src', $midtransOrigins);
+            $this->appendSources($directives, 'connect-src', $midtransOrigins);
+        }
 
         if ($this->allowsViteDevServer()) {
             $devHosts = $this->configuredSources('security.headers.csp.dev_hosts');

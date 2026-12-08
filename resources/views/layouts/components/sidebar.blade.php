@@ -52,7 +52,7 @@
         ],
     ];
 
-    $aiMode = ! $guestMode && request()->routeIs('ai.*');
+    $aiMode = ! $guestMode && request()->routeIs('ai.*', 'ai-subscription.*');
 
     $user = Auth::user();
     $user?->loadMissing('profile');

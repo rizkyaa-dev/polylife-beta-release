@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 
 class AiConversationController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, \App\Services\Ai\Subscription\AiEntitlementResolver $resolver): JsonResponse
     {
         $sessions = $request->user()->aiChatSessions()
             ->latest('updated_at')
@@ -18,7 +18,10 @@ class AiConversationController extends Controller
             ->limit(15)
             ->get(['id', 'title']);
 
-        return response()->json(['sessions' => $sessions]);
+        return response()->json([
+            'sessions' => $sessions,
+            'entitlement' => $resolver->summaryFor($request->user()),
+        ]);
     }
 
     public function show(Request $request, int $session, AiConversationBranchService $branches): JsonResponse

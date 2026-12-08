@@ -14,9 +14,20 @@
     $displayName = auth()->user()->profile?->display_name ?: auth()->user()->name;
     $proposalStates = $currentSession?->proposals->keyBy('action_id') ?? collect();
     $activeThinkingEffort = $assistant->thinking_effort ?? \App\Services\Ai\Enums\ThinkingEffort::High;
+    $subscriptionEnforced = (bool) config('ai_subscription.enforced', true);
+    $entitlement = $aiEntitlement ?? ['plan_code' => 'free', 'plan_name' => 'Free', 'allowed_modes' => ['eco'], 'default_mode' => 'eco', 'max_thinking_effort' => 'low', 'bypass_limits' => false, 'five_hour_token_limit' => null, 'five_hour_tokens_remaining' => null, 'weekly_token_limit' => null, 'weekly_tokens_remaining' => null, 'monthly_token_limit' => 60000, 'monthly_tokens_remaining' => 60000];
+    $defaultMode = $subscriptionEnforced ? ($entitlement['default_mode'] ?? 'eco') : 'default';
+    $allowedModes = $subscriptionEnforced ? ($entitlement['allowed_modes'] ?? ['eco']) : ['default', 'eco'];
+    $maxAllowedEffort = $subscriptionEnforced
+        ? (\App\Services\Ai\Enums\ThinkingEffort::tryFrom((string) ($entitlement['max_thinking_effort'] ?? 'low')) ?? \App\Services\Ai\Enums\ThinkingEffort::Low)
+        : \App\Services\Ai\Enums\ThinkingEffort::Max;
+    $effectiveThinkingEffort = $activeThinkingEffort->clampTo($maxAllowedEffort);
 @endphp
 <main class="ai-workspace {{ $hasMessages ? 'has-messages' : '' }}" data-ai-workspace
-    data-ai-response-mode="default"
+    data-ai-response-mode="{{ $defaultMode }}"
+    data-allowed-modes="{{ implode(',', $allowedModes) }}"
+    data-max-thinking-effort="{{ $maxAllowedEffort->value }}"
+    data-subscription-url="{{ route('ai-subscription.index') }}"
     data-mode-preference-scope="{{ $assistant->user_id }}"
     data-science-kernel-enabled="{{ $scienceKernelEnabled ? 'true' : 'false' }}"
     data-science-client-auto-execute="{{ $scienceClientAutoExecute ? 'true' : 'false' }}"
@@ -61,7 +72,7 @@
             </div>
         </section>
         <div class="ai-compose-area">
-            <div class="ai-request-error" data-ai-error hidden role="alert"><span data-ai-error-text></span><button type="button" data-ai-retry>Coba lagi</button></div>
+            <div class="ai-request-error" data-ai-error hidden role="alert"><span data-ai-error-text></span><a class="ai-upgrade-link" data-ai-upgrade-link href="{{ route('ai-subscription.index') }}" hidden>Lihat Paket AI</a><button type="button" data-ai-retry>Coba lagi</button></div>
             @include('ai.partials.composer')
             @include('ai.partials.suggestions')
             <p class="ai-composer-note">AI bisa keliru. Periksa jawabannya.</p>

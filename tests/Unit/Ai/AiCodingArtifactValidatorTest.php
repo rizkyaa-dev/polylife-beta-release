@@ -39,4 +39,33 @@ class AiCodingArtifactValidatorTest extends TestCase
         $this->assertStringContainsString('data-code-filename="style.css"', $html);
         $this->assertStringNotContainsString('data-code-run aria-label', $html);
     }
+
+    public function test_markdown_file_with_nested_fences_passes_with_four_backtick_outer_fence_and_renders_cleanly(): void
+    {
+        $brief = new AiCodingBrief('javascript', 'cli', ['calculator.js', 'README.md'], [], [], [], true);
+        $source = "```javascript\nconsole.log(1 + 2);\n```\n\n````markdown\n# Calculator\n```bash\nnode calculator.js \"1 + 2\"\n```\n````";
+
+        $this->assertSame([], app(AiCodingArtifactValidator::class)->errors(new LlmResponse($source), $brief));
+
+        $html = app(AiMarkdownRenderer::class)->render($source, ['files' => ['calculator.js', 'README.md'], 'execution' => ['runnable' => false]]);
+        $this->assertStringContainsString('data-code-filename="calculator.js"', $html);
+        $this->assertStringContainsString('data-code-filename="README.md"', $html);
+        $this->assertStringContainsString('node calculator.js', $html);
+    }
+
+    public function test_nested_three_backtick_markdown_fence_and_extra_blocks_return_actionable_repair_feedback(): void
+    {
+        $brief = new AiCodingBrief('javascript', 'cli', ['calculator.js', 'README.md'], [], [], [], true);
+        $validator = app(AiCodingArtifactValidator::class);
+
+        $nested = "```javascript\nconsole.log(1);\n```\n\n```markdown\n# Calculator\n```bash\nnode calculator.js\n```\n```";
+        $nestedErrors = $validator->errors(new LlmResponse($nested), $brief);
+        $this->assertArrayHasKey('files', $nestedErrors);
+        $this->assertStringContainsString('4 backticks', $nestedErrors['files']);
+
+        $extra = "```bash\nnode calculator.js\n```\n\n```javascript\nconsole.log(1);\n```\n\n```markdown\n# Calculator\n```";
+        $extraErrors = $validator->errors(new LlmResponse($extra), $brief);
+        $this->assertArrayHasKey('files', $extraErrors);
+        $this->assertStringContainsString('Expected exactly 2 fenced block(s) matching brief.files in order, found 3', $extraErrors['files']);
+    }
 }

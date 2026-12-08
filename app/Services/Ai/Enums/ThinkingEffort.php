@@ -38,4 +38,24 @@ enum ThinkingEffort: string
     {
         return $this === self::Off ? 'none' : $this->value;
     }
+
+    public function rank(): int
+    {
+        return match ($this) {
+            self::Off => 0,
+            self::Low => 1,
+            self::High => 2,
+            self::Max => 3,
+        };
+    }
+
+    public function exceeds(self $max): bool
+    {
+        return $this->rank() > $max->rank();
+    }
+
+    public function clampTo(self $max): self
+    {
+        return $this->exceeds($max) ? $max : $this;
+    }
 }

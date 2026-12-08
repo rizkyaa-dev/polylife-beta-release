@@ -19,8 +19,11 @@ final class AiCodingArtifactValidator
         }
         $parsed = $this->fences->parse($source);
         $blocks = $parsed['blocks'];
-        if (! $parsed['complete'] || $blocks === [] || count($blocks) !== count($brief->files)) {
-            return ['files' => 'Return one complete, closed, language-labelled fenced block per requested file.'];
+        if (! $parsed['complete']) {
+            return ['files' => 'Detected an unclosed or prematurely closed fenced block. Return one complete, closed, language-labelled fenced block per requested file. If a Markdown file (such as README.md) contains inner ``` code examples, wrap its outer file block in 4 backticks (````markdown) or tildes (~~~markdown).'];
+        }
+        if ($blocks === [] || count($blocks) !== count($brief->files)) {
+            return ['files' => sprintf('Expected exactly %d fenced block(s) matching brief.files in order, found %d. Do not add extra fenced blocks in the explanation, and wrap Markdown files containing inner ``` examples in 4 backticks (````markdown) or tildes (~~~markdown).', count($brief->files), count($blocks))];
         }
         $languages = ['htm' => 'html', 'js' => 'javascript', 'node' => 'javascript', 'nodejs' => 'javascript', 'ts' => 'typescript', 'py' => 'python',
             'sh' => 'bash', 'shell' => 'bash', 'zsh' => 'bash', 'cs' => 'csharp', 'c#' => 'csharp', 'c++' => 'cpp', 'rs' => 'rust', 'md' => 'markdown', 'txt' => 'text'];

@@ -157,3 +157,42 @@ body[data-ai-mode="1"] {
 .ai-welcome h1 span {
     color: var(--ai-brand);
 }
+
+.ai-topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.ai-plan-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .35rem .75rem;
+    border-radius: 9999px;
+    border: 1px solid var(--ai-line);
+    background: var(--ai-surface);
+    color: var(--ai-text);
+    font-size: .75rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.ai-plan-pill:hover {
+    border-color: var(--ai-brand);
+    color: var(--ai-brand);
+}
+
+.ai-upgrade-link {
+    display: inline-flex;
+    align-items: center;
+    margin-left: .5rem;
+    padding: .25rem .65rem;
+    border-radius: .5rem;
+    background: var(--ai-primary);
+    color: var(--ai-on-primary);
+    font-size: .75rem;
+    font-weight: 600;
+    text-decoration: none;
+}

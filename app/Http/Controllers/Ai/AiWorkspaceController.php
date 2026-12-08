@@ -17,8 +17,15 @@ use Illuminate\View\View;
 
 class AiWorkspaceController extends Controller
 {
-    public function __construct(private readonly AiConversationBranchService $branchService,
-        private readonly ScienceCacheScope $scienceCacheScope) {}
+    public function __construct(
+        private readonly AiConversationBranchService $branchService,
+        private readonly ScienceCacheScope $scienceCacheScope,
+        private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null,
+        private ?\App\Services\Ai\Subscription\AiEntitlementGuard $entitlementGuard = null
+    ) {
+        $this->entitlementResolver ??= app(\App\Services\Ai\Subscription\AiEntitlementResolver::class);
+        $this->entitlementGuard ??= app(\App\Services\Ai\Subscription\AiEntitlementGuard::class);
+    }
 
     public function index(Request $request): View
     {
@@ -101,6 +108,7 @@ class AiWorkspaceController extends Controller
             'scienceCacheScope' => config('services.ai_science_browser_enabled') && config('services.ai_science_kernel_enabled', true)
                 ? $this->scienceCacheScope->forUser((int) $user->id) : null,
             'hasEarlierMessages' => isset($lineage) && $lineage->count() > 100,
+            'aiEntitlement' => $this->entitlementResolver->summaryFor($user),
         ]);
     }
 
@@ -140,6 +148,15 @@ class AiWorkspaceController extends Controller
             'custom_instructions' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        try {
+            $this->entitlementGuard->assertThinkingEffortAllowed(
+                $request->user(),
+                ThinkingEffort::from($validated['thinking_effort'])
+            );
+        } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {
+            return back()->withErrors(['thinking_effort' => $exception->getMessage()])->withInput();
+        }
+
         UserAiAssistant::query()->updateOrCreate(
             ['user_id' => $request->user()->id],
             $validated
@@ -153,6 +170,20 @@ class AiWorkspaceController extends Controller
         $validated = $request->validate([
             'thinking_effort' => ['required', Rule::enum(ThinkingEffort::class)],
         ]);
+
+        try {
+            $this->entitlementGuard->assertThinkingEffortAllowed(
+                $request->user(),
+                ThinkingEffort::from($validated['thinking_effort'])
+            );
+        } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {
+            return response()->json([
+                'status' => 'error',
+                'code' => $exception->errorCode,
+                'message' => $exception->getMessage(),
+                'upgrade_url' => route('ai-subscription.index'),
+            ], $exception->httpStatus);
+        }
 
         $assistant = UserAiAssistant::query()->updateOrCreate(
             ['user_id' => $request->user()->id],

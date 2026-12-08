@@ -81,7 +81,14 @@ class AiRunStatusController extends Controller
         if ($chatRun->status === 'completed') {
             $assistantMessage = $chatRun->assistantMessage;
             if ($assistantMessage !== null) {
-                return response()->json(['status' => 'success', 'run_id' => $chatRun->id, 'reply' => $assistantMessage->content]);
+                $user = $chatRun->session?->user;
+
+                return response()->json([
+                    'status' => 'success',
+                    'run_id' => $chatRun->id,
+                    'reply' => $assistantMessage->content,
+                    'entitlement' => $user ? app(\App\Services\Ai\Subscription\AiEntitlementResolver::class)->summaryFor($user) : null,
+                ]);
             }
 
             report(new \LogicException('Run AI selesai tanpa pesan asisten.'));

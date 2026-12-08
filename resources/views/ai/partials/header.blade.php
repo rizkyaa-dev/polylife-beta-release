@@ -7,6 +7,14 @@
                 <span class="ai-assistant-tone">{{ $assistant->personaLabel() }}</span>
             </div>
         </div>
-        <button type="button" class="ai-icon-button" data-ai-settings-open aria-label="Pengaturan asisten" title="Pengaturan asisten"><x-ai.icon name="settings" /></button>
+        <div class="ai-topbar-actions">
+            @php
+                $badgePlan = $entitlement['plan_name'] ?? 'Free';
+            @endphp
+            <a href="{{ route('ai-subscription.index') }}" class="ai-plan-pill" data-ai-entitlement-badge title="Kelola langganan & kuota AI">
+                <span data-ai-entitlement-plan>{{ $badgePlan }}</span>
+            </a>
+            <button type="button" class="ai-icon-button" data-ai-settings-open aria-label="Pengaturan asisten" title="Pengaturan asisten"><x-ai.icon name="settings" /></button>
+        </div>
     </div>
 </header>

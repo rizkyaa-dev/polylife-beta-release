@@ -83,6 +83,13 @@ return Application::configure(basePath: dirname(__DIR__))
             ->withoutOverlapping();
 
         $schedule->call(function () {
+            app(\App\Services\Ai\Subscription\AiSubscriptionExpirationService::class)->expireDue();
+        })
+            ->name('ai.subscriptions.expire-due')
+            ->everyFiveMinutes()
+            ->withoutOverlapping();
+
+        $schedule->call(function () {
             app(AiDataRetentionService::class)->prune();
         })
             ->name('ai.data.prune-sensitive')

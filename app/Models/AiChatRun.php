@@ -32,6 +32,10 @@ class AiChatRun extends Model
         'total_tokens',
         'model_calls',
         'measured_model_calls',
+        'usage_daily_key',
+        'usage_cycle_key',
+        'usage_window_keys',
+        'usage_chat_refunded',
         'error_code',
         'retryable',
         'started_at',
@@ -45,6 +49,7 @@ class AiChatRun extends Model
 
     protected $casts = [
         'context_policy' => 'array',
+        'usage_window_keys' => 'array',
         'started_at' => 'datetime',
         'heartbeat_at' => 'datetime',
         'last_dispatched_at' => 'datetime',
@@ -60,6 +65,7 @@ class AiChatRun extends Model
         'total_tokens' => 'integer',
         'model_calls' => 'integer',
         'measured_model_calls' => 'integer',
+        'usage_chat_refunded' => 'boolean',
     ];
 
     public function steps(): HasMany

@@ -234,6 +234,23 @@
     background: transparent;
 }
 
+/* Track dots follow the number of effort levels allowed by the active plan. */
+.ai-effort-slider[data-effort-stops="2"]::-webkit-slider-runnable-track {
+    background: radial-gradient(circle at 14px 50%, var(--ai-effort-dot) 2px, transparent 2px), radial-gradient(circle at calc(100% - 14px) 50%, var(--ai-effort-dot) 2px, transparent 2px), var(--ai-effort-track);
+}
+
+.ai-effort-slider[data-effort-stops="2"]::-moz-range-track {
+    background: radial-gradient(circle at 14px 50%, var(--ai-effort-dot) 2px, transparent 2px), radial-gradient(circle at calc(100% - 14px) 50%, var(--ai-effort-dot) 2px, transparent 2px), var(--ai-effort-track);
+}
+
+.ai-effort-slider[data-effort-stops="3"]::-webkit-slider-runnable-track {
+    background: radial-gradient(circle at 14px 50%, var(--ai-effort-dot) 2px, transparent 2px), radial-gradient(circle at 50% 50%, var(--ai-effort-dot) 2px, transparent 2px), radial-gradient(circle at calc(100% - 14px) 50%, var(--ai-effort-dot) 2px, transparent 2px), var(--ai-effort-track);
+}
+
+.ai-effort-slider[data-effort-stops="3"]::-moz-range-track {
+    background: radial-gradient(circle at 14px 50%, var(--ai-effort-dot) 2px, transparent 2px), radial-gradient(circle at 50% 50%, var(--ai-effort-dot) 2px, transparent 2px), radial-gradient(circle at calc(100% - 14px) 50%, var(--ai-effort-dot) 2px, transparent 2px), var(--ai-effort-track);
+}
+
 .ai-effort-slider::-webkit-slider-thumb {
     appearance: none;
     box-sizing: border-box;
@@ -434,10 +451,10 @@
     z-index: 50;
     right: 0;
     bottom: calc(100% + .55rem);
-    width: min(280px, calc(100vw - 2rem));
+    width: min(296px, calc(100vw - 2rem));
     max-height: min(26rem, 65dvh);
     overflow-y: auto;
-    padding: 10px 12px;
+    padding: 12px 14px;
     border: 1px solid var(--ai-line);
     border-radius: 16px;
     background: var(--ai-surface);
@@ -513,6 +530,121 @@
     font-weight: 600;
     color: var(--ai-accent);
     font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
+.ai-quota-ring {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    transform: rotate(-90deg);
+}
+
+.ai-quota-ring-track {
+    fill: none;
+    stroke: var(--ai-line);
+    stroke-width: 2.4;
+}
+
+.ai-quota-ring-progress {
+    fill: none;
+    stroke: var(--ai-accent);
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 220ms ease, stroke 150ms ease;
+}
+
+.ai-token-pill[data-quota-tone="warn"] .ai-quota-ring-progress,
+.ai-quota-item[data-quota-tone="warn"] .ai-quota-ring-progress {
+    stroke: #f59e0b;
+}
+
+.ai-token-pill[data-quota-tone="danger"] .ai-quota-ring-progress,
+.ai-quota-item[data-quota-tone="danger"] .ai-quota-ring-progress {
+    stroke: #ef4444;
+}
+
+.ai-quota-infinity {
+    color: var(--ai-accent);
+    font-size: .95rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.ai-quota-pill-text {
+    white-space: nowrap;
+}
+
+.ai-quota-list {
+    display: grid;
+    gap: 14px;
+    margin-top: 2px;
+}
+
+.ai-quota-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ai-quota-item-meta {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ai-quota-item-title {
+    font-size: .84rem;
+    font-weight: 500;
+    color: var(--ai-text);
+    line-height: 1.25;
+}
+
+.ai-quota-item-sub {
+    font-size: .78rem;
+    color: var(--ai-muted);
+    line-height: 1.25;
+}
+
+.ai-quota-item-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.ai-quota-item-pct {
+    font-size: .82rem;
+    font-weight: 500;
+    color: var(--ai-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ai-quota-item-ring {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    transform: rotate(-90deg);
+}
+
+.ai-quota-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .5rem;
+    font-size: .75rem;
+    color: var(--ai-muted);
+}
+
+.ai-quota-link {
+    color: var(--ai-accent);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.ai-quota-link:hover {
+    text-decoration: underline;
 }
 
 .ai-send-button {

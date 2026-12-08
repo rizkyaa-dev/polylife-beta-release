@@ -7,12 +7,14 @@ use App\Http\Controllers\Ai\AiRunStatusController;
 use App\Http\Controllers\Ai\AiChatSessionController;
 use App\Http\Controllers\Ai\AiScienceExecutionController;
 use App\Http\Controllers\Ai\AiScienceWorkerBootstrapController;
+use App\Http\Controllers\Ai\AiSubscriptionController;
 use App\Http\Controllers\Ai\AiWorkspaceController;
 use App\Http\Controllers\BroadcastImageController;
 use App\Http\Controllers\CatatanController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Endmin\AdminManagementController as EndminAdminManagementController;
 use App\Http\Controllers\Endmin\AffiliationController as EndminAffiliationController;
+use App\Http\Controllers\Endmin\AiSubscriptionController as EndminAiSubscriptionController;
 use App\Http\Controllers\Endmin\AuditLogController as EndminAuditLogController;
 use App\Http\Controllers\Endmin\BroadcastVerificationController as EndminBroadcastVerificationController;
 use App\Http\Controllers\Endmin\DashboardController as EndminDashboardController;
@@ -140,6 +142,12 @@ Route::prefix('workspace')->middleware(['auth', 'active-account', 'workspace-acc
     Route::delete('ai/sessions/{session}', [AiChatSessionController::class, 'destroy'])->whereNumber('session')->middleware($userWriteMiddleware)->name('ai.sessions.destroy');
     Route::post('ai/action/confirm', [AiChatController::class, 'confirmAction'])->middleware($userWriteMiddleware)->name('ai.action.confirm');
     Route::post('ai/action/reject', [AiChatController::class, 'rejectAction'])->middleware($userWriteMiddleware)->name('ai.action.reject');
+
+    Route::get('ai-subscription', [AiSubscriptionController::class, 'index'])->name('ai-subscription.index');
+    Route::post('ai-subscription/checkout', [AiSubscriptionController::class, 'checkout'])->middleware($userWriteMiddleware)->name('ai-subscription.checkout');
+    Route::post('ai-subscription/transactions/{orderId}/sync', [AiSubscriptionController::class, 'sync'])->middleware($userWriteMiddleware)->name('ai-subscription.sync');
+    Route::post('ai-subscription/reset-bank/claim', [AiSubscriptionController::class, 'claimReset'])->middleware($userWriteMiddleware)->name('ai-subscription.reset-bank.claim');
+    Route::post('ai-subscription/reset-bank/use', [AiSubscriptionController::class, 'useReset'])->middleware($userWriteMiddleware)->name('ai-subscription.reset-bank.use');
 });
 
 Route::get('ai/workspace', fn () => redirect()->route('ai.workspace'))
@@ -219,6 +227,18 @@ Route::prefix('endmin')
         Route::get('verifikasi-users/{user}/edit', [EndminUserController::class, 'verificationEdit'])->name('verifications.edit');
         Route::patch('verifikasi-users/{user}', [EndminUserController::class, 'verificationUpdate'])->middleware($userWriteMiddleware)->name('verifications.update');
         Route::put('verifikasi-users/{user}', [EndminUserController::class, 'verificationDetailUpdate'])->middleware($userWriteMiddleware)->name('verifications.detail-update');
+
+        Route::get('ai-subscriptions', [EndminAiSubscriptionController::class, 'index'])->name('ai-subscriptions.index');
+        Route::patch('ai-subscriptions/plans/{plan}', [EndminAiSubscriptionController::class, 'updatePlan'])->middleware($userWriteMiddleware)->name('ai-subscriptions.plans.update');
+        Route::put('ai-subscriptions/roles/{roleKey}', [EndminAiSubscriptionController::class, 'upsertRoleEntitlement'])->middleware($userWriteMiddleware)->name('ai-subscriptions.roles.update');
+        Route::post('ai-subscriptions/affiliations', [EndminAiSubscriptionController::class, 'upsertAffiliationEntitlement'])->middleware($userWriteMiddleware)->name('ai-subscriptions.affiliations.store');
+        Route::delete('ai-subscriptions/affiliations/{affiliationEntitlement}', [EndminAiSubscriptionController::class, 'destroyAffiliationEntitlement'])->middleware($userWriteMiddleware)->name('ai-subscriptions.affiliations.destroy');
+        Route::post('ai-subscriptions/grants', [EndminAiSubscriptionController::class, 'grantUserSubscription'])->middleware($userWriteMiddleware)->name('ai-subscriptions.grants.store');
+        Route::patch('ai-subscriptions/grants/{subscription}/revoke', [EndminAiSubscriptionController::class, 'revokeUserSubscription'])->middleware($userWriteMiddleware)->name('ai-subscriptions.grants.revoke');
+        Route::post('ai-subscriptions/users/{user}/reset-quota', [EndminAiSubscriptionController::class, 'resetUserQuota'])->middleware($userWriteMiddleware)->name('ai-subscriptions.users.reset-quota');
+        Route::post('ai-subscriptions/users/bulk-reset-quota', [EndminAiSubscriptionController::class, 'bulkResetQuota'])->middleware($userWriteMiddleware)->name('ai-subscriptions.users.bulk-reset-quota');
+        Route::post('ai-subscriptions/users/bulk-gift-reset', [EndminAiSubscriptionController::class, 'bulkGiftReset'])->middleware($userWriteMiddleware)->name('ai-subscriptions.users.bulk-gift-reset');
+        Route::post('ai-subscriptions/users/bulk-gift', [EndminAiSubscriptionController::class, 'bulkGiftSubscription'])->middleware($userWriteMiddleware)->name('ai-subscriptions.users.bulk-gift');
     });
 
 Route::get('/', function () {

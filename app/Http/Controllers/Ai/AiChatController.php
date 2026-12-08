@@ -37,8 +37,13 @@ class AiChatController extends Controller
         private readonly AiRunErrorPresenter $errorPresenter,
         private readonly AiRunStateManager $runStateManager,
         private readonly AiActionReceiptPresenter $receiptPresenter,
-        private readonly ScienceExecutionBroker $scienceBroker
-    ) {}
+        private readonly ScienceExecutionBroker $scienceBroker,
+        private ?\App\Services\Ai\Subscription\AiEntitlementGuard $entitlementGuard = null,
+        private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null
+    ) {
+        $this->entitlementGuard ??= app(\App\Services\Ai\Subscription\AiEntitlementGuard::class);
+        $this->entitlementResolver ??= app(\App\Services\Ai\Subscription\AiEntitlementResolver::class);
+    }
 
     public function sendMessage(Request $request): JsonResponse
     {
@@ -66,17 +71,30 @@ class AiChatController extends Controller
         ]);
 
         try {
+            $explicitMode = array_key_exists('response_mode', $validated) && $validated['response_mode'] !== null
+                ? ResponseMode::from($validated['response_mode'])
+                : null;
+            $responseMode = $this->entitlementGuard->resolveRequestedMode($request->user(), $explicitMode);
+
             $result = $this->orchestrator->enqueue(
                 $request->user(),
                 $validated['message'],
                 $validated['session_id'] ?? null,
                 $validated['request_id'] ?? null,
                 ! $mobile && (bool) ($validated['science_client'] ?? false),
-                ResponseMode::from($validated['response_mode'] ?? 'default'),
+                $responseMode,
                 streamReply: (bool) ($validated['stream_reply'] ?? false)
             );
 
             return response()->json($this->acceptedResponse($result), 202);
+        } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {
+            return response()->json([
+                'status' => 'error',
+                'code' => $exception->errorCode,
+                'message' => $exception->getMessage(),
+                'upgrade_url' => route('ai-subscription.index'),
+                'entitlement' => $this->entitlementResolver->summaryFor($request->user()),
+            ], $exception->httpStatus);
         } catch (AiEcoUnavailableException $exception) {
             return response()->json(['status' => 'error', 'code' => 'eco_unavailable', 'message' => $exception->getMessage()], 422);
         } catch (AiConversationBusyException $exception) {
@@ -123,6 +141,11 @@ class AiChatController extends Controller
         ]);
 
         try {
+            $explicitMode = array_key_exists('response_mode', $validated) && $validated['response_mode'] !== null
+                ? ResponseMode::from($validated['response_mode'])
+                : null;
+            $responseMode = $this->entitlementGuard->resolveRequestedMode($request->user(), $explicitMode);
+
             return response()->json($this->acceptedResponse(
                 $this->orchestrator->enqueueEdit(
                     $request->user(),
@@ -130,9 +153,17 @@ class AiChatController extends Controller
                     $validated['message'],
                     $validated['request_id'] ?? null,
                     (bool) ($validated['science_client'] ?? false),
-                    ResponseMode::from($validated['response_mode'] ?? 'default')
+                    $responseMode
                 )
             ), 202);
+        } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {
+            return response()->json([
+                'status' => 'error',
+                'code' => $exception->errorCode,
+                'message' => $exception->getMessage(),
+                'upgrade_url' => route('ai-subscription.index'),
+                'entitlement' => $this->entitlementResolver->summaryFor($request->user()),
+            ], $exception->httpStatus);
         } catch (AiEcoUnavailableException $exception) {
             return response()->json(['status' => 'error', 'code' => 'eco_unavailable', 'message' => $exception->getMessage()], 422);
         } catch (AiConversationBusyException $exception) {

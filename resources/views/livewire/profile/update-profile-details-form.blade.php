@@ -239,7 +239,7 @@ new class extends Component
 
             <div>
                 <x-input-label for="gender" value="Gender" />
-                <select wire:model="gender" id="gender" class="form-input mt-1 block w-full">
+                <select wire:model="gender" id="gender" class="form-input mt-1 w-full">
                     <option value="">Tidak diisi</option>
                     <option value="female">Perempuan</option>
                     <option value="male">Laki-laki</option>
@@ -251,7 +251,7 @@ new class extends Component
 
             <div>
                 <x-input-label for="theme_preference" value="Mode tampilan" />
-                <select wire:model="theme_preference" id="theme_preference" class="form-input mt-1 block w-full">
+                <select wire:model="theme_preference" id="theme_preference" class="form-input mt-1 w-full">
                     <option value="system">Ikuti perangkat</option>
                     <option value="light">Terang</option>
                     <option value="dark">Gelap</option>
@@ -267,7 +267,7 @@ new class extends Component
 
             <div>
                 <x-input-label for="locale" value="Bahasa" />
-                <select wire:model="locale" id="locale" class="form-input mt-1 block w-full">
+                <select wire:model="locale" id="locale" class="form-input mt-1 w-full">
                     <option value="id">Indonesia</option>
                     <option value="en">English</option>
                 </select>

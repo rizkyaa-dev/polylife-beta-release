@@ -73,4 +73,37 @@ void main() {
     );
     expect(calls, 2);
   });
+
+  test('fetches entitlement summary and parses 402 quota error', () async {
+    final entitlement = await http.runWithClient(
+      () => AiChatService().entitlement(),
+      () => MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/api/v1/ai/entitlement');
+        return http.Response(
+          '{"entitlement":{"plan_code":"free","plan_name":"Free","monthly_token_limit":60000,"monthly_tokens_remaining":45000}}',
+          200,
+        );
+      }),
+    );
+
+    expect(entitlement?['plan_name'], 'Free');
+    expect(entitlement?['monthly_tokens_remaining'], 45000);
+
+    await expectLater(
+      http.runWithClient(
+        () => AiChatService().send('Halo'),
+        () => MockClient((_) async => http.Response(
+          '{"status":"error","code":"monthly_token_limit_exceeded","message":"Kuota habis."}',
+          402,
+        )),
+      ),
+      throwsA(
+        isA<AiChatApiException>()
+            .having((e) => e.statusCode, 'statusCode', 402)
+            .having((e) => e.code, 'code', 'monthly_token_limit_exceeded')
+            .having((e) => e.isEntitlementBlocked, 'isEntitlementBlocked', isTrue),
+      ),
+    );
+  });
 }

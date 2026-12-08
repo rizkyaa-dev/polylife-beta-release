@@ -7,7 +7,12 @@ use App\Services\Ai\Science\Client\ClientComputationPresenter;
 
 final class AiChatResponseFactory
 {
-    public function __construct(private readonly AiMarkdownRenderer $markdownRenderer) {}
+    public function __construct(
+        private readonly AiMarkdownRenderer $markdownRenderer,
+        private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null
+    ) {
+        $this->entitlementResolver ??= app(\App\Services\Ai\Subscription\AiEntitlementResolver::class);
+    }
 
     /** @return array<string, mixed> */
     public function completed(AiChatRun $run): array
@@ -34,6 +39,7 @@ final class AiChatResponseFactory
             'status' => 'success',
             'session_id' => $run->session->id,
             'session_tokens' => AiTokenUsageSummary::session($run->session_id),
+            'entitlement' => $run->session->user ? $this->entitlementResolver->summaryFor($run->session->user) : null,
             'active_branch_id' => $run->branch->id,
             'reply' => $assistantMessage->content,
             'reply_html' => $renderedHtml,

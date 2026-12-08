@@ -4,7 +4,33 @@ import 'dart:math';
 
 import 'package:mobile_ver/core/network/api_client.dart';
 
+class AiChatApiException implements Exception {
+  const AiChatApiException(
+    this.message, {
+    required this.statusCode,
+    this.code,
+  });
+
+  final String message;
+  final int statusCode;
+  final String? code;
+
+  bool get isEntitlementBlocked => statusCode == 402 || statusCode == 403;
+
+  @override
+  String toString() => message;
+}
+
 class AiChatService {
+  Future<Map<String, dynamic>?> entitlement() async {
+    final response = await _retryTimeout(
+      () => ApiClient.get('/ai/entitlement'),
+    );
+    final body = _decode(response.body, response.statusCode);
+    final raw = body['entitlement'];
+    return raw is Map ? Map<String, dynamic>.from(raw) : null;
+  }
+
   Future<List<Map<String, dynamic>>> sessions() async {
     final response = await _retryTimeout(() => ApiClient.get('/ai/sessions'));
     final body = _decode(response.body, response.statusCode);
@@ -61,7 +87,11 @@ class AiChatService {
     final body = Map<String, dynamic>.from(decoded);
     final success = statusCode >= 200 && statusCode < 300;
     if (!success && !(acceptRunning && statusCode == 202)) {
-      throw Exception(body['message']?.toString() ?? 'Permintaan AI gagal.');
+      throw AiChatApiException(
+        body['message']?.toString() ?? 'Permintaan AI gagal.',
+        statusCode: statusCode,
+        code: body['code']?.toString(),
+      );
     }
     return body;
   }

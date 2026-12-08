@@ -8,6 +8,15 @@ class _ChatService extends AiChatService {
   int polls = 0;
 
   @override
+  Future<Map<String, dynamic>?> entitlement() async => {
+    'plan_code': 'free',
+    'plan_name': 'Free',
+    'bypass_limits': false,
+    'monthly_token_limit': 60000,
+    'monthly_tokens_remaining': 45000,
+  };
+
+  @override
   Future<List<Map<String, dynamic>>> sessions() async => [
     {'id': 17, 'title': 'Jadwal minggu ini'},
   ];
@@ -97,6 +106,46 @@ void main() {
         expect(find.text('Cek jadwal kuliah'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
+    );
+  }
+
+  testWidgets('renders entitlement banner and upgrade notice on 402 error', (
+    tester,
+  ) async {
+    final service = _QuotaBlockedChatService();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: AiChatScreen(service: service)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Free'), findsOneWidget);
+    expect(find.text('Bulanan: 45K / 60K token'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Tes kuota');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim pesan'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kuota 3 chat harian habis.'), findsOneWidget);
+    expect(
+      find.text('Kelola atau tingkatkan paket AI Anda melalui web PolyLife.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _QuotaBlockedChatService extends _ChatService {
+  @override
+  Future<Map<String, dynamic>> send(String message, {int? sessionId}) async {
+    throw const AiChatApiException(
+      'Kuota 3 chat harian habis.',
+      statusCode: 402,
+      code: 'monthly_token_limit_exceeded',
     );
   }
 }

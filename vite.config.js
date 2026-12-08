@@ -34,6 +34,7 @@ export default defineConfig(({ mode, command }) => {
                     'resources/css/ai-workspace.css',
                     'resources/js/app.js',
                     'resources/js/ai/workspace.js',
+                    'resources/js/ai-subscription.js',
                     'resources/js/dashboard.js',
                     'resources/js/keuangan-statistik.js',
                 ],

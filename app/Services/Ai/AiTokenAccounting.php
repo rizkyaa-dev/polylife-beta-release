@@ -9,6 +9,14 @@ use Illuminate\Support\Facades\DB;
 
 final class AiTokenAccounting
 {
+    public function __construct(
+        private ?\App\Services\Ai\Subscription\AiUsageLedgerService $usageLedger = null,
+        private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null
+    ) {
+        $this->usageLedger ??= app(\App\Services\Ai\Subscription\AiUsageLedgerService::class);
+        $this->entitlementResolver ??= app(\App\Services\Ai\Subscription\AiEntitlementResolver::class);
+    }
+
     public function record(int $runId, int $stepId, int $attempt, ?LlmTokenUsage $usage): void
     {
         // Persist before validation/cancellation. A billed late response still counts,
@@ -37,6 +45,24 @@ final class AiTokenAccounting
                 'completion_tokens' => $total->completionTokens,
                 'total_tokens' => $total->totalTokens,
             ]);
+
+            if ($usage !== null && $run->usage_daily_key !== null && ($usage->totalTokens > 0 || $usage->promptTokens > 0 || $usage->completionTokens > 0)) {
+                $user = $run->session?->user;
+                if ($user !== null) {
+                    $entitlement = $this->entitlementResolver->resolve($user);
+                    $this->usageLedger->recordTokenUsage(
+                        (int) $user->id,
+                        $run->usage_daily_key,
+                        $run->usage_cycle_key,
+                        $usage->promptTokens,
+                        $usage->completionTokens,
+                        $usage->totalTokens,
+                        $run->usage_window_keys,
+                        $entitlement->inputTokenWeight,
+                        $entitlement->outputTokenWeight
+                    );
+                }
+            }
         }, 3);
     }
 }

@@ -8,6 +8,12 @@ use Illuminate\Support\Facades\DB;
 
 final class AiRunStateManager
 {
+    public function __construct(
+        private ?\App\Services\Ai\Subscription\AiUsageLedgerService $usageLedger = null
+    ) {
+        $this->usageLedger ??= app(\App\Services\Ai\Subscription\AiUsageLedgerService::class);
+    }
+
     public function expire(AiChatRun|int $run): void
     {
         $runId = $run instanceof AiChatRun ? $run->id : $run;
@@ -141,6 +147,23 @@ final class AiRunStateManager
         $run->steps()->where('status', 'running')->update(['status' => 'failed']);
         AiScienceExecution::query()->where('run_id', $run->id)->whereNotIn('status', ['completed', 'failed', 'cancelled'])
             ->update(['status' => $errorCode === 'user_cancelled' ? 'cancelled' : 'failed', 'private_payload' => null]);
+
+        $refundedNow = false;
+        if ($retryable
+            && (int) $run->total_tokens === 0
+            && ! $run->usage_chat_refunded
+            && $run->usage_daily_key !== null
+            && $run->session?->user_id !== null
+        ) {
+            $this->usageLedger->refundChatStart(
+                (int) $run->session->user_id,
+                $run->usage_daily_key,
+                $run->usage_cycle_key,
+                $run->usage_window_keys
+            );
+            $refundedNow = true;
+        }
+
         $run->update([
             'status' => 'failed',
             'duration_ms' => $durationMs,
@@ -148,6 +171,7 @@ final class AiRunStateManager
             'retryable' => $retryable,
             'completed_at' => now(),
             'heartbeat_at' => now(),
+            ...($refundedNow ? ['usage_chat_refunded' => true] : []),
             'lease_expires_at' => null,
         ]);
 

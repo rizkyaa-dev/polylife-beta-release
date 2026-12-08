@@ -14,6 +14,7 @@ use App\Services\Ai\Exceptions\AiEcoUnavailableException;
 use App\Services\Ai\Exceptions\AiIdempotencyConflictException;
 use App\Services\Ai\Exceptions\AiSystemCapacityException;
 use App\Services\Ai\Exceptions\AiUserCapacityException;
+use App\Services\Ai\Subscription\AiEntitlementGuard;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -25,8 +26,13 @@ class AiConversationBranchService
 {
     private const CONTEXT_MESSAGE_LIMIT = 240;
 
-    public function __construct(private readonly AiRunStateManager $runStateManager,
-        private readonly AiRunAdmissionGuard $admission) {}
+    public function __construct(
+        private readonly AiRunStateManager $runStateManager,
+        private readonly AiRunAdmissionGuard $admission,
+        private ?AiEntitlementGuard $entitlementGuard = null
+    ) {
+        $this->entitlementGuard ??= app(AiEntitlementGuard::class);
+    }
 
     /**
      * @return array{session: AiChatSession, branch: AiChatBranch, user_message: AiChatMessage, run: AiChatRun, parent_id: ?int}
@@ -80,6 +86,8 @@ class AiConversationBranchService
                     throw new AiConversationBusyException;
                 }
 
+                $usageKeys = $this->entitlementGuard->admitTurnInsideTransaction($user, $responseMode);
+
                 $previousBranchId = $session->active_branch_id;
                 if ($editedMessageId !== null) {
                     $edited = $session->messages()
@@ -123,6 +131,11 @@ class AiConversationBranchService
                     'status' => 'running',
                     'started_at' => now(),
                     'lease_expires_at' => now()->addMinutes(10),
+                    ...($usageKeys['usage_daily_key'] !== null ? [
+                        'usage_daily_key' => $usageKeys['usage_daily_key'],
+                        'usage_cycle_key' => $usageKeys['usage_cycle_key'],
+                        'usage_window_keys' => $usageKeys['usage_window_keys'] !== [] ? $usageKeys['usage_window_keys'] : null,
+                    ] : []),
                     ...($streamReply ? ['stream_reply' => true] : []),
                     ...$modeAttributes,
                 ]);

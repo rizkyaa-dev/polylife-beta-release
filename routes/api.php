@@ -3,7 +3,9 @@
 use App\Http\Controllers\Ai\AiChatController;
 use App\Http\Controllers\Ai\AiRunStatusController;
 use App\Http\Controllers\Api\AiConversationController;
+use App\Http\Controllers\Api\AiEntitlementController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\MidtransWebhookController;
 use App\Http\Controllers\Api\CatatanController;
 use App\Http\Controllers\Api\JadwalController;
 use App\Http\Controllers\Api\KeuanganController;
@@ -16,6 +18,10 @@ use App\Http\Controllers\Api\TodolistController;
 use Illuminate\Support\Facades\Route;
 
 $userWriteMiddleware = ['throttle:api-write', 'prevent-duplicate-write'];
+
+Route::post('webhooks/midtrans', [MidtransWebhookController::class, 'handle'])
+    ->middleware('throttle:120,1')
+    ->name('api.webhooks.midtrans');
 
 Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
     Route::post('auth/register', [AuthController::class, 'register'])
@@ -50,6 +56,7 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
 
         Route::prefix('ai')->name('api.v1.ai.')->group(function () {
             Route::middleware(['throttle:90,1,ai-mobile-read', 'cache.headers:private;no_store'])->group(function () {
+                Route::get('entitlement', [AiEntitlementController::class, 'show'])->name('entitlement');
                 Route::get('sessions', [AiConversationController::class, 'index'])->name('sessions.index');
                 Route::get('sessions/{session}', [AiConversationController::class, 'show'])->whereNumber('session')->name('sessions.show');
                 Route::get('runs/{run}', [AiRunStatusController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');

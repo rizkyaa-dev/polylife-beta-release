@@ -328,18 +328,19 @@
 .ai-sidebar-account {
     display: flex;
     align-items: center;
-    gap: .25rem;
+    gap: .625rem;
     min-width: 0;
 }
 
 .ai-sidebar-account-profile {
     display: flex;
     align-items: center;
-    gap: .65rem;
+    gap: .625rem;
     min-width: 0;
     flex: 1;
+    margin: -.25rem;
     padding: .25rem;
-    border-radius: .75rem;
+    border-radius: 1rem;
 }
 
 .ai-sidebar-account-profile:hover {
@@ -349,13 +350,14 @@
 .ai-sidebar-account-avatar {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    flex: 0 0 36px;
-    border-radius: .75rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    flex: 0 0 2.5rem;
+    border-radius: 1rem;
     overflow: hidden;
     color: var(--ai-accent);
     background: var(--ai-selected);
+    font-size: .875rem;
     font-weight: 600;
 }
 
@@ -367,7 +369,9 @@
 
 .ai-sidebar-account-text {
     min-width: 0;
-    display: grid;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
     gap: .1rem;
 }
 
@@ -380,19 +384,26 @@
 .ai-sidebar-account-name {
     color: var(--ai-text);
     font-size: .875rem;
+    line-height: 1.25;
     font-weight: 600;
 }
 
 .ai-sidebar-account-email {
     color: var(--ai-muted);
     font-size: .8125rem;
+    line-height: 1.5;
 }
 
 .ai-sidebar-account-logout-form {
     flex: 0 0 auto;
 }
 
-.ai-sidebar-account-logout {
+#app-sidebar.sidebar-mode-ai .ai-sidebar-account-logout {
+    width: 2.5rem;
+    height: 2.5rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    border-radius: 1rem;
     color: var(--ai-muted);
 }
 
@@ -403,10 +414,12 @@
 }
 
 #app-sidebar.sidebar-mode-ai .sidebar-footer-controls :is(a, button) {
-    min-width: 44px;
-    min-height: 44px;
+    width: 2.5rem;
+    height: 2.5rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
     border: 1px solid var(--ai-line);
-    border-radius: .75rem;
+    border-radius: 1rem;
     background: var(--ai-control);
     color: var(--ai-muted);
     box-shadow: none;
