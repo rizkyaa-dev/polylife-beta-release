@@ -1008,6 +1008,12 @@ class SyncService {
       return;
     }
 
+    final localId = existing.isEmpty ? null : existing.first['local_int_id'];
+    if (localId is int && (entityType == 'todolist' || entityType == 'jadwal')) {
+      // A visible offline draft can still be addressed by its original ID
+      // after the server assigns an ID and before the next list refresh.
+      row['local_int_id'] = localId;
+    }
     await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:sqflite/sqflite.dart';
 
 import 'package:mobile_ver/core/database/app_database.dart';
+import 'package:mobile_ver/core/sync/cache_first_list_loader.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
@@ -11,7 +12,8 @@ import 'package:mobile_ver/core/utils/local_date_time.dart';
 import 'package:mobile_ver/features/todo/models/todo_item.dart';
 import 'package:mobile_ver/features/todo/repositories/todo_repository.dart';
 
-class OfflineFirstTodoRepository implements TodoRepository {
+class OfflineFirstTodoRepository
+    implements TodoRepository, SyncListCache<TodoItem> {
   OfflineFirstTodoRepository({
     required this.userId,
     SyncService syncService = const SyncService(),
@@ -28,11 +30,19 @@ class OfflineFirstTodoRepository implements TodoRepository {
 
   @override
   Future<List<TodoItem>> fetchAll() async {
+    await synchronize();
+    return readCached();
+  }
+
+  @override
+  Future<void> synchronize() => _syncService.syncNow(userId);
+
+  @override
+  Future<List<TodoItem>> readCached() async {
     if (userId <= 0) {
       return const <TodoItem>[];
     }
 
-    await _syncService.syncNow(userId);
     final db = await _database;
     final rows = await db.query(
       'todo_local',

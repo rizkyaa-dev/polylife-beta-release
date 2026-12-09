@@ -100,6 +100,34 @@ void main() {
   );
 
   test(
+    'login reports a local database failure after a valid API response',
+    () async {
+      final container = ProviderContainer();
+      final controller = AuthController(
+        container.read(Provider<Ref>((ref) => ref)),
+        apiClient: _MockAuthApiClient(getStatusCode: 200, loginUser: testUser),
+        autoCheckAuth: false,
+        clearOtherUsersDataOverride: (_) async {
+          throw _LoginDatabaseException();
+        },
+      );
+      addTearDown(() {
+        controller.dispose();
+        container.dispose();
+      });
+
+      final error = await controller.login(testUser.email, 'test-password');
+
+      expect(
+        error,
+        'Data lokal aplikasi gagal diakses. Login belum dapat diselesaikan.',
+      );
+      expect(controller.state, isFalse);
+      expect(await LocalStorage.getToken(), isNull);
+    },
+  );
+
+  test(
     'V-LAT-11 cold start /auth/me 401 preserves local DB when pending outbox exists and clears when empty',
     () async {
       await LocalStorage.saveToken('expired-token');
@@ -207,6 +235,16 @@ void main() {
       expect(container.read(authNoticeProvider), isNull);
     },
   );
+}
+
+class _LoginDatabaseException extends DatabaseException {
+  _LoginDatabaseException() : super('Synthetic database open failure');
+
+  @override
+  int? getResultCode() => 0;
+
+  @override
+  Object? get result => null;
 }
 
 class _MockAuthApiClient extends FakeHttpApiClient {

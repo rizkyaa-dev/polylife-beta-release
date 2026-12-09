@@ -50,7 +50,8 @@ class AppDatabase {
       version: _version,
       onConfigure: (db) async {
         if (!kIsWeb) {
-          await db.execute('PRAGMA journal_mode=WAL');
+          // journal_mode returns a row, which Android rejects through execute().
+          await db.rawQuery('PRAGMA journal_mode=WAL');
           await db.execute('PRAGMA synchronous=NORMAL');
           await db.execute('PRAGMA temp_store=MEMORY');
           await db.execute('PRAGMA foreign_keys=ON');
@@ -338,7 +339,7 @@ class AppDatabase {
 
   Future<void> _createPerformanceIndexes(Database db) async {
     await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending ON sync_outbox(user_id, status, next_retry_at, created_at)',
+      'CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending ON sync_outbox(user_id, status, locked_until, created_at)',
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_catatan_user_trash_updated ON catatan_local(user_id, deleted_locally, status_sampah, updated_at)',
@@ -347,7 +348,7 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_keuangan_user_del_date ON keuangan_local(user_id, deleted_locally, tanggal)',
     );
     await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_todo_user_del_status ON todolist_local(user_id, deleted_locally, status, tenggat)',
+      'CREATE INDEX IF NOT EXISTS idx_todo_user_del_status ON todo_local(user_id, deleted_locally, completed, due_at)',
     );
   }
 

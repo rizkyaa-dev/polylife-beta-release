@@ -6,6 +6,9 @@ import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
 
 import 'package:mobile_ver/features/ai/widgets/ai_chat_widgets.dart';
 
+import '../models/ai_assistant_preferences.dart';
+import 'ai_assistant_settings_sheet.dart';
+
 class AiChatScreen extends StatefulWidget {
   const AiChatScreen({super.key, this.service});
 
@@ -30,13 +33,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
   bool _sending = false;
   String? _error;
   bool _errorNeedsUpgrade = false;
-  Map<String, dynamic>? _entitlement;
 
   @override
   void initState() {
     super.initState();
     _loadSessions();
-    _loadEntitlement();
   }
 
   @override
@@ -46,16 +47,6 @@ class _AiChatScreenState extends State<AiChatScreen> {
     _input.dispose();
     _scroll.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadEntitlement() async {
-    try {
-      final info = await _service.entitlement();
-      if (!mounted || info == null) return;
-      setState(() => _entitlement = info);
-    } catch (_) {
-      // Entitlement banner is supplemental; chat must still load if unavailable.
-    }
   }
 
   Future<void> _loadSessions() async {
@@ -184,15 +175,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
                 result['reply']?.toString() ?? 'AI tidak memberikan jawaban.',
           ),
         );
-        if (result['entitlement'] is Map) {
-          _entitlement = Map<String, dynamic>.from(result['entitlement'] as Map);
-        }
       });
       if (follow) _scrollToEnd();
       await _loadSessions();
-      if (result['entitlement'] == null) {
-        await _loadEntitlement();
-      }
     } on TimeoutException {
       if (!mounted) return;
       setState(() {
@@ -203,12 +188,10 @@ class _AiChatScreenState extends State<AiChatScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _errorNeedsUpgrade = error is AiChatApiException && error.isEntitlementBlocked;
+        _errorNeedsUpgrade =
+            error is AiChatApiException && error.isEntitlementBlocked;
         _error = _messageFor(error);
       });
-      if (_errorNeedsUpgrade) {
-        await _loadEntitlement();
-      }
     } finally {
       if (mounted && _sending) {
         _partialReplyNotifier.value = null;
@@ -249,6 +232,27 @@ class _AiChatScreenState extends State<AiChatScreen> {
     if (mounted && selected != null) await _openSession(selected);
   }
 
+  Future<void> _openAssistantSettings() async {
+    _focus.unfocus();
+    final saved = await showModalBottomSheet<AiAssistantPreferences>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: context.appSurface,
+      constraints: const BoxConstraints(maxWidth: 520),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (_) => AiAssistantSettingsSheet(service: _service),
+    );
+    if (!mounted || saved == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Pengaturan asisten tersimpan.')),
+    );
+  }
+
   void _useSuggestion(String text) {
     _input.value = TextEditingValue(
       text: text,
@@ -270,22 +274,39 @@ class _AiChatScreenState extends State<AiChatScreen> {
         backgroundColor: context.appSurface,
         surfaceTintColor: Colors.transparent,
         toolbarHeight: 64,
-        title: Row(
-          children: [
-            const PolyBotMark(size: 34),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                'PolyBot',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: context.appText,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
+        title: Tooltip(
+          message: 'Pengaturan asisten',
+          child: TextButton(
+            onPressed: _openAssistantSettings,
+            style: TextButton.styleFrom(
+              foregroundColor: context.appText,
+              padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+              minimumSize: const Size(0, 48),
             ),
-          ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const PolyBotMark(size: 34),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'PolyBot',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.expand_more_rounded,
+                  color: context.appMuted,
+                  size: 18,
+                ),
+              ],
+            ),
+          ),
         ),
         actions: [
           IconButton(
@@ -310,8 +331,6 @@ class _AiChatScreenState extends State<AiChatScreen> {
         bottom: false,
         child: Column(
           children: [
-            if (_entitlement != null)
-              AiEntitlementBanner(entitlement: _entitlement!),
             Expanded(
               child: _loading
                   ? const Center(
@@ -352,38 +371,38 @@ class _AiChatScreenState extends State<AiChatScreen> {
               _errorNeedsUpgrade
                   ? AiUpgradeNotice(message: _error!)
                   : Container(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .14,
-                  maxWidth: 720,
-                ),
-                margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: context.appDangerSoft,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.error_outline,
-                      color: context.appDanger,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        child: Text(
-                          _error!,
-                          style: TextStyle(color: context.appText),
-                        ),
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .14,
+                        maxWidth: 720,
+                      ),
+                      margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.appDangerSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.error_outline,
+                            color: context.appDanger,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              child: Text(
+                                _error!,
+                                style: TextStyle(color: context.appText),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
             AiChatComposer(
               controller: _input,
               focus: _focus,

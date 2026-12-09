@@ -2,14 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:mobile_ver/core/network/api_client.dart';
+import 'package:mobile_ver/core/storage/local_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/ai_assistant_preferences.dart';
+import '../models/ai_settings.dart';
 
 class AiChatApiException implements Exception {
-  const AiChatApiException(
-    this.message, {
-    required this.statusCode,
-    this.code,
-  });
+  const AiChatApiException(this.message, {required this.statusCode, this.code});
 
   final String message;
   final int statusCode;
@@ -22,6 +24,56 @@ class AiChatApiException implements Exception {
 }
 
 class AiChatService {
+  Future<AiAssistantPreferences> assistantPreferences() async {
+    final response = await _retryTimeout(
+      () => ApiClient.get('/ai/assistant-settings'),
+    );
+    return AiAssistantPreferences.fromJson(
+      _decode(response.body, response.statusCode),
+    );
+  }
+
+  Future<AiAssistantPreferences> updateAssistantPreferences(
+    Map<String, String?> changes,
+  ) async {
+    final response = await ApiClient.patch('/ai/assistant-settings', changes);
+    return AiAssistantPreferences.fromJson(
+      _decode(response.body, response.statusCode),
+    );
+  }
+
+  Future<AiResponseMode?> preferredResponseMode() async {
+    final key = await _responseModeKey();
+    if (key == null) return null;
+    final prefs = await SharedPreferences.getInstance();
+    return AiResponseMode.parse(prefs.getString(key));
+  }
+
+  Future<void> saveResponseMode(AiResponseMode mode) async {
+    final key = await _responseModeKey();
+    if (key == null) {
+      throw StateError('Sesi akun tidak tersedia.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(key, mode.value)) {
+      throw StateError('Pilihan mode belum tersimpan.');
+    }
+  }
+
+  Future<String?> _responseModeKey() async {
+    final user = await LocalStorage.getCachedUser();
+    return user == null
+        ? null
+        : 'polylife.ai.mode.${ApiClient.baseUrl}.${user.id}';
+  }
+
+  Future<AiSettings> settings() async {
+    final response = await _retryTimeout(
+      () => ApiClient.get('/ai/entitlement?include=reset_bank'),
+    );
+    return AiSettings.fromJson(_decode(response.body, response.statusCode));
+  }
+
   Future<Map<String, dynamic>?> entitlement() async {
     final response = await _retryTimeout(
       () => ApiClient.get('/ai/entitlement'),
@@ -50,16 +102,37 @@ class AiChatService {
   Future<Map<String, dynamic>> send(String message, {int? sessionId}) async {
     // The server may have accepted the message before the response timed out.
     // Reuse the same request ID so the retry retrieves the original run.
-    final payload = {
+    final payload = <String, Object?>{
       'message': message,
       'session_id': sessionId,
       'request_id': _requestId(),
       'stream_reply': true,
     };
-    final response = await _retryTimeout(
-      () => ApiClient.post('/ai/chat', payload),
-    );
-    return _decode(response.body, response.statusCode);
+    try {
+      final mode = await preferredResponseMode();
+      if (mode != null) payload['response_mode'] = mode.value;
+    } on PlatformException {
+      // Device preferences are optional. The API can select the plan default.
+    }
+
+    Future<Map<String, dynamic>> submit() async {
+      final response = await ApiClient.post('/ai/chat', payload);
+      return _decode(response.body, response.statusCode);
+    }
+
+    try {
+      return await submit();
+    } on TimeoutException {
+      return submit();
+    } on AiChatApiException catch (error) {
+      // This rejection happens before a run is accepted. A plan may have
+      // changed since the mode was saved on this device.
+      if (error.code != 'mode_not_allowed' ||
+          payload.remove('response_mode') == null) {
+        rethrow;
+      }
+      return _retryTimeout(submit);
+    }
   }
 
   Future<Map<String, dynamic>> run(int runId) async {

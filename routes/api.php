@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Ai\AiChatController;
 use App\Http\Controllers\Ai\AiRunStatusController;
+use App\Http\Controllers\Api\AiAssistantSettingsController;
 use App\Http\Controllers\Api\AiConversationController;
 use App\Http\Controllers\Api\AiEntitlementController;
 use App\Http\Controllers\Api\AuthController;
@@ -54,13 +55,18 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             ->middleware('throttle:api-write')
             ->name('api.v1.sync.push');
 
-        Route::prefix('ai')->name('api.v1.ai.')->group(function () {
+        Route::prefix('ai')->name('api.v1.ai.')->group(function () use ($userWriteMiddleware) {
             Route::middleware(['throttle:90,1,ai-mobile-read', 'cache.headers:private;no_store'])->group(function () {
+                Route::get('assistant-settings', [AiAssistantSettingsController::class, 'show'])->name('assistant-settings.show');
                 Route::get('entitlement', [AiEntitlementController::class, 'show'])->name('entitlement');
                 Route::get('sessions', [AiConversationController::class, 'index'])->name('sessions.index');
                 Route::get('sessions/{session}', [AiConversationController::class, 'show'])->whereNumber('session')->name('sessions.show');
                 Route::get('runs/{run}', [AiRunStatusController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');
             });
+
+            Route::patch('assistant-settings', [AiAssistantSettingsController::class, 'update'])
+                ->middleware([...$userWriteMiddleware, 'cache.headers:private;no_store'])
+                ->name('assistant-settings.update');
 
             Route::post('chat', [AiChatController::class, 'sendMobileMessage'])
                 ->middleware(['throttle:api-write', 'throttle:ai-chat'])

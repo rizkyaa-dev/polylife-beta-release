@@ -28,11 +28,15 @@ class UpcomingReminderNotifier
   final int userId;
 
   UpcomingReminderNotifier({required this.userId})
-    : super(const AsyncValue.loading()) {
-    fetchReminder();
+    : super(const AsyncValue.data(null)) {
+    unawaited(fetchReminder());
   }
 
   Future<void> fetchReminder({bool showLoader = true, bool force = false}) {
+    if (!mounted || (!AppMode.uiOnly && userId <= 0)) {
+      return Future<void>.value();
+    }
+
     if (!force &&
         _lastFetchedAt != null &&
         DateTime.now().difference(_lastFetchedAt!) < _freshWindow &&
@@ -68,6 +72,7 @@ class UpcomingReminderNotifier
 
     try {
       final response = await ApiClient.get('/reminder/next');
+      if (!mounted) return;
       if (response.statusCode != 200) {
         state = AsyncValue.error('Failed to load reminder', StackTrace.current);
         return;
@@ -97,7 +102,9 @@ class UpcomingReminderNotifier
 
       state = AsyncValue.error('Invalid reminder response', StackTrace.current);
     } catch (e, st) {
+      if (!mounted) return;
       final localReminder = await _readNextLocalReminder();
+      if (!mounted) return;
       if (localReminder != null || previous == null) {
         state = AsyncValue.data(localReminder);
         _lastFetchedAt = DateTime.now();
@@ -201,6 +208,7 @@ final upcomingReminderProvider =
       UpcomingReminderNotifier,
       AsyncValue<UpcomingReminder?>
     >((ref) {
-      final user = ref.watch(userProvider);
-      return UpcomingReminderNotifier(userId: user?.id ?? 0);
+      // A profile refresh should keep the same account's cache and request.
+      final userId = ref.watch(userProvider.select((user) => user?.id ?? 0));
+      return UpcomingReminderNotifier(userId: userId);
     });

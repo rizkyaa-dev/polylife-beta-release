@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_ver/core/config/app_mode.dart';
+import 'package:mobile_ver/core/sync/cache_first_list_loader.dart';
 import 'package:mobile_ver/features/auth/providers/auth_provider.dart';
 
 import 'package:mobile_ver/features/jadwal/models/jadwal_item.dart';
@@ -70,6 +71,23 @@ class JadwalNotifier extends StateNotifier<JadwalState> {
   final JadwalSchedulerService _scheduler;
   Map<String, List<JadwalItem>> _itemsByDateKey = const {};
   Map<String, JadwalType?> _dominantTypeByDateKey = const {};
+  late final _loader = CacheFirstListLoader<JadwalItem>(
+    fetchAll: _repository.fetchAll,
+    cache: switch (_repository) {
+      SyncListCache<JadwalItem> cache => cache,
+      _ => null,
+    },
+    isActive: () => mounted,
+    onStart: () => state = state.copyWith(
+      isLoading: _repository is! SyncListCache<JadwalItem> || state.isLoading,
+      clearError: true,
+    ),
+    onData: _setAllItems,
+    onError: () => state = state.copyWith(
+      isLoading: false,
+      errorMessage: 'Gagal memuat jadwal.',
+    ),
+  );
 
   JadwalNotifier({
     JadwalRepository? repository,
@@ -85,19 +103,7 @@ class JadwalNotifier extends StateNotifier<JadwalState> {
     load();
   }
 
-  Future<void> load() async {
-    state = state.copyWith(isLoading: true, clearError: true);
-
-    try {
-      final rows = await _repository.fetchAll();
-      _setAllItems(rows, keepLoading: false);
-    } catch (_) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Gagal memuat jadwal.',
-      );
-    }
-  }
+  Future<void> load() => _loader.load();
 
   void selectDate(DateTime value) {
     final normalized = _scheduler.normalizeDate(value);
@@ -126,7 +132,7 @@ class JadwalNotifier extends StateNotifier<JadwalState> {
 
     try {
       final created = await _repository.create(draft);
-      _setAllItems(<JadwalItem>[...state.allItems, created]);
+      await _applyWrite((items) => [...items, created]);
       return const JadwalActionResult(success: true);
     } catch (_) {
       return const JadwalActionResult(
@@ -164,10 +170,9 @@ class JadwalNotifier extends StateNotifier<JadwalState> {
 
     try {
       final saved = await _repository.update(updated);
-      final merged = state.allItems
-          .map((item) => item.id == id ? saved : item)
-          .toList();
-      _setAllItems(merged);
+      await _applyWrite(
+        (items) => items.map((item) => item.id == id ? saved : item).toList(),
+      );
       return const JadwalActionResult(success: true);
     } catch (_) {
       return const JadwalActionResult(
@@ -181,22 +186,37 @@ class JadwalNotifier extends StateNotifier<JadwalState> {
     try {
       final updated = item.copyWith(completed: !item.completed);
       final saved = await _repository.update(updated);
-      final merged = state.allItems
-          .map((row) => row.id == item.id ? saved : row)
-          .toList();
-      _setAllItems(merged);
+      await _applyWrite(
+        (items) => items.map((row) => row.id == item.id ? saved : row).toList(),
+      );
     } catch (_) {
-      state = state.copyWith(errorMessage: 'Gagal mengubah status jadwal.');
+      if (mounted) {
+        state = state.copyWith(errorMessage: 'Gagal mengubah status jadwal.');
+      }
     }
   }
 
   Future<void> delete(int id) async {
     try {
       await _repository.delete(id);
-      final rows = state.allItems.where((item) => item.id != id).toList();
-      _setAllItems(rows);
+      await _applyWrite(
+        (items) => items.where((item) => item.id != id).toList(),
+      );
     } catch (_) {
-      state = state.copyWith(errorMessage: 'Gagal menghapus jadwal.');
+      if (mounted) {
+        state = state.copyWith(errorMessage: 'Gagal menghapus jadwal.');
+      }
+    }
+  }
+
+  Future<void> _applyWrite(
+    List<JadwalItem> Function(List<JadwalItem>) update,
+  ) async {
+    if (!mounted) return;
+    if (_loader.cache != null) {
+      await _loader.reloadAfterWrite();
+    } else {
+      _setAllItems(update(state.allItems));
     }
   }
 

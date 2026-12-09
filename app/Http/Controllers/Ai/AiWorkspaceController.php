@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Ai;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Ai\AiAssistantSettingsRequest;
 use App\Models\AiChatSession;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\AiConversationBranchService;
@@ -139,27 +140,11 @@ class AiWorkspaceController extends Controller
         ]);
     }
 
-    public function updateSettings(Request $request): RedirectResponse
+    public function updateSettings(AiAssistantSettingsRequest $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'assistant_name' => ['required', 'string', 'max:50'],
-            'personality_tone' => ['required', 'in:friendly_peer,casual,formal,strict_coach'],
-            'thinking_effort' => ['required', Rule::enum(ThinkingEffort::class)],
-            'custom_instructions' => ['nullable', 'string', 'max:1000'],
-        ]);
-
-        try {
-            $this->entitlementGuard->assertThinkingEffortAllowed(
-                $request->user(),
-                ThinkingEffort::from($validated['thinking_effort'])
-            );
-        } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {
-            return back()->withErrors(['thinking_effort' => $exception->getMessage()])->withInput();
-        }
-
         UserAiAssistant::query()->updateOrCreate(
             ['user_id' => $request->user()->id],
-            $validated
+            $request->validated(),
         );
 
         return back()->with('success', 'Pengaturan asisten berhasil diperbarui.');

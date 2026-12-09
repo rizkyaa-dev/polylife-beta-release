@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:mobile_ver/core/database/app_database.dart';
+import 'package:mobile_ver/core/sync/cache_first_list_loader.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
@@ -11,7 +12,8 @@ import 'package:sqflite/sqflite.dart';
 import 'package:mobile_ver/features/jadwal/models/jadwal_item.dart';
 import 'package:mobile_ver/features/jadwal/repositories/jadwal_repository.dart';
 
-class OfflineFirstJadwalRepository implements JadwalRepository {
+class OfflineFirstJadwalRepository
+    implements JadwalRepository, SyncListCache<JadwalItem> {
   OfflineFirstJadwalRepository({
     required this.userId,
     SyncService syncService = const SyncService(),
@@ -28,9 +30,17 @@ class OfflineFirstJadwalRepository implements JadwalRepository {
 
   @override
   Future<List<JadwalItem>> fetchAll() async {
+    await synchronize();
+    return readCached();
+  }
+
+  @override
+  Future<void> synchronize() => _syncService.syncNow(userId);
+
+  @override
+  Future<List<JadwalItem>> readCached() async {
     if (userId <= 0) return const <JadwalItem>[];
 
-    await _syncService.syncNow(userId);
     final db = await _database;
     final rows = await db.query(
       'jadwal_local',

@@ -15,12 +15,14 @@ import 'features/auth/views/register_screen.dart';
 import 'features/dashboard/views/main_layout.dart';
 import 'features/dashboard/views/home_screen.dart';
 import 'features/ai/views/ai_chat_screen.dart';
+import 'features/ai/views/ai_settings_screen.dart';
 import 'features/catatan/views/catatan_list_screen.dart';
 import 'features/pengumuman/views/pengumuman_list_screen.dart';
 import 'features/keuangan/views/keuangan_screen.dart';
 import 'features/keuangan/views/keuangan_statistics_screen.dart';
 import 'features/keuangan/views/keuangan_budget_screen.dart';
 import 'features/jadwal/views/jadwal_screen.dart';
+import 'features/profile/views/profile_edit_screen.dart';
 import 'features/profile/views/profile_screen.dart';
 import 'features/reminder/views/reminder_create_screen.dart';
 import 'features/reminder/views/reminder_screen.dart';
@@ -165,6 +167,18 @@ class _MyAppState extends ConsumerState<MyApp> {
             GoRoute(
               path: '/profile',
               builder: (context, state) => const ProfileScreen(),
+              routes: [
+                GoRoute(
+                  path: 'ai',
+                  name: 'ai-settings',
+                  builder: (context, state) => const AiSettingsScreen(),
+                ),
+                GoRoute(
+                  path: 'edit',
+                  name: 'profile-edit',
+                  builder: (context, state) => const ProfileEditScreen(),
+                ),
+              ],
             ),
           ],
         ),

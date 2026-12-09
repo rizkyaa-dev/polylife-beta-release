@@ -5,6 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
+import 'package:mobile_ver/features/jadwal/providers/jadwal_provider.dart';
+import 'package:mobile_ver/features/jadwal/repositories/offline_first_jadwal_repository.dart';
+import 'package:mobile_ver/features/todo/models/todo_item.dart';
+import 'package:mobile_ver/features/todo/providers/todo_provider.dart';
 import 'package:mobile_ver/features/todo/repositories/offline_first_todo_repository.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -202,6 +206,225 @@ void main() {
     expect((await repository.fetchAll()).single.title, 'Cache offline');
   });
 
+  test(
+    'Todo and Jadwal show cached data before the shared pull finishes',
+    () async {
+      final db = _MemoryDatabase();
+      db.table('todo_local').add(_localTodo(1, title: 'Tugas tersimpan'));
+      db.table('jadwal_local').add({
+        'local_uuid': 'jadwal-1',
+        'local_int_id': 1,
+        'user_id': 1,
+        'server_id': 1,
+        'title': 'Jadwal tersimpan',
+        'start_at': _cursor,
+        'end_at': '2026-10-13T03:00:00Z',
+        'server_version': 1,
+        'sync_status': 'synced',
+        'deleted_locally': 0,
+      });
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final client = _SyncClient()
+        ..records = [_serverTodo(1, version: 2)]
+        ..scheduleRecords = [
+          {
+            'id': 1,
+            'sync_uuid': 'jadwal-1',
+            'server_version': 2,
+            'title': 'Jadwal dari web',
+            'start_at': _cursor,
+            'end_at': '2026-10-13T03:00:00Z',
+          },
+        ]
+        ..beforePull = () async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+        };
+      final service = SyncService(client: client, database: db);
+      final todo = TodoNotifier(
+        repository: OfflineFirstTodoRepository(
+          userId: 1,
+          syncService: service,
+          database: db,
+        ),
+      );
+      final jadwal = JadwalNotifier(
+        repository: OfflineFirstJadwalRepository(
+          userId: 1,
+          syncService: service,
+          database: db,
+        ),
+      );
+      final refreshed = Future.wait([todo.load(), jadwal.load()]);
+
+      try {
+        await entered.future;
+        expect(todo.state.items.map((item) => item.title), ['Tugas tersimpan']);
+        expect(todo.state.isLoading, isFalse);
+        expect(jadwal.state.allItems.map((item) => item.title), [
+          'Jadwal tersimpan',
+        ]);
+        expect(jadwal.state.isLoading, isFalse);
+
+        release.complete();
+        await refreshed;
+        expect(todo.state.items.map((item) => item.title), ['Web 1']);
+        expect(jadwal.state.allItems.map((item) => item.title), [
+          'Jadwal dari web',
+        ]);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await refreshed;
+        todo.dispose();
+        jadwal.dispose();
+      }
+
+      expect(client.cursors, [_epoch]);
+      expect(db.table('todo_local').single['title'], 'Web 1');
+      expect(db.table('jadwal_local').single['title'], 'Jadwal dari web');
+    },
+  );
+
+  test('first load waits for web data when the cache is empty', () async {
+    final db = _MemoryDatabase();
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final client = _SyncClient()
+      ..records = [_serverTodo(1)]
+      ..beforePull = () async {
+        if (!entered.isCompleted) entered.complete();
+        await release.future;
+      };
+    final notifier = TodoNotifier(
+      repository: OfflineFirstTodoRepository(
+        userId: 1,
+        syncService: SyncService(client: client, database: db),
+        database: db,
+      ),
+    );
+    final refreshed = notifier.load();
+
+    try {
+      await entered.future;
+      expect(notifier.state.isLoading, isTrue);
+      release.complete();
+      await refreshed;
+      expect(notifier.state.isLoading, isFalse);
+      expect(notifier.state.items.single.title, 'Web 1');
+    } finally {
+      if (!release.isCompleted) release.complete();
+      await refreshed;
+      notifier.dispose();
+    }
+  });
+
+  test(
+    'Todo create completes while a previous pull still blocks push',
+    () async {
+      final db = _MemoryDatabase();
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final client = _SyncClient()
+        ..beforePull = () async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+        };
+      final service = SyncService(client: client, database: db);
+      final notifier = TodoNotifier(
+        repository: OfflineFirstTodoRepository(
+          userId: 1,
+          syncService: service,
+          database: db,
+        ),
+      );
+      final loading = notifier.load();
+
+      try {
+        await entered.future;
+        TodoActionResult? result;
+        final creation = notifier
+            .createTask(
+              const TodoInput(
+                title: 'Tugas baru offline',
+                description: '',
+                dueDate: null,
+                priority: TodoPriority.normal,
+              ),
+            )
+            .then((value) => result = value);
+        try {
+          // The DB fixture completes reads and writes in microtasks. Only the
+          // network remains blocked at the next event-loop turn.
+          await Future<void>.delayed(Duration.zero);
+          expect(result?.success, isTrue);
+          expect(notifier.state.items.single.title, 'Tugas baru offline');
+          expect(db.table('sync_outbox').single['status'], 'pending');
+          expect(client.batchSizes, isEmpty);
+        } finally {
+          release.complete();
+          await creation;
+        }
+        await loading;
+        await notifier.load();
+        expect(client.batchSizes, [1]);
+        expect(notifier.state.items.single.serverId, 1);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await loading;
+        notifier.dispose();
+      }
+    },
+  );
+
+  test(
+    'push acknowledgement preserves the local ID of a visible draft',
+    () async {
+      final db = _MemoryDatabase();
+      db.table('todo_local').add({
+        ..._localTodo(1, status: 'pending_create'),
+        'local_int_id': -42,
+        'server_id': null,
+      });
+      db.table('sync_outbox').add(_operation(1));
+
+      await SyncService(client: _SyncClient(), database: db).pushPending(1);
+
+      final row = db.table('todo_local').single;
+      expect(row['server_id'], 1);
+      expect(row['local_int_id'], -42);
+    },
+  );
+
+  test(
+    'disposing a notifier during pull discards the late state update',
+    () async {
+      final db = _MemoryDatabase();
+      db.table('todo_local').add(_localTodo(1));
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final client = _SyncClient()
+        ..records = [_serverTodo(1, version: 2)]
+        ..beforePull = () async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+        };
+      final notifier = TodoNotifier(
+        repository: OfflineFirstTodoRepository(
+          userId: 1,
+          syncService: SyncService(client: client, database: db),
+          database: db,
+        ),
+      );
+      final refreshed = notifier.load();
+      await entered.future;
+      notifier.dispose();
+      release.complete();
+      await refreshed;
+      expect(db.table('todo_local').single['title'], 'Web 1');
+    },
+  );
+
   test('invalid account ids never request or persist data', () async {
     final db = _MemoryDatabase();
     final client = _SyncClient();
@@ -273,6 +496,7 @@ class _SyncClient extends FakeHttpApiClient {
   final cursors = <String>[];
   final batchSizes = <int>[];
   List<Map<String, dynamic>> records = [];
+  List<Map<String, dynamic>> scheduleRecords = [];
   bool offline = false;
   bool rejectOperations = false;
   Future<void> Function()? beforePull;
@@ -286,7 +510,7 @@ class _SyncClient extends FakeHttpApiClient {
       jsonEncode({
         'data': {
           'cursor': _cursor,
-          'entities': {'todolist': records},
+          'entities': {'todolist': records, 'jadwal': scheduleRecords},
         },
       }),
       200,
@@ -303,14 +527,20 @@ class _SyncClient extends FakeHttpApiClient {
       jsonEncode({
         'data': {
           'operations': operations.map((operation) {
-            final index = int.parse(
-              operation['operation_id'].toString().split('-').last,
-            );
+            final operationId = operation['operation_id'] as String;
+            final index = operationId.startsWith('operation-')
+                ? int.parse(operationId.substring('operation-'.length))
+                : null;
+            final record = _serverTodo(index ?? 1);
+            if (index == null) {
+              record['sync_uuid'] = operation['client_uuid'];
+              record['nama_item'] = (operation['payload'] as Map)['nama_item'];
+            }
             return {
               'operation_id': operation['operation_id'],
               'entity_type': 'todolist',
               'status': rejectOperations ? 'failed' : 'synced',
-              if (!rejectOperations) 'record': _serverTodo(index),
+              if (!rejectOperations) 'record': record,
             };
           }).toList(),
         },

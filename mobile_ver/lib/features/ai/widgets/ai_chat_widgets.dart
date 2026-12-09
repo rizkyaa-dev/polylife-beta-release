@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_ver/core/theme/app_theme_tokens.dart';
 
+import 'ai_reply_markdown.dart';
+
 class PolyBotMark extends StatelessWidget {
   const PolyBotMark({super.key, required this.size});
 
@@ -215,14 +217,7 @@ class AiChatReply extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (text != null)
-          SelectableText(
-            text!,
-            style: TextStyle(
-              fontSize: 16,
-              height: 1.55,
-              color: context.appText,
-            ),
-          )
+          AiReplyMarkdown(source: text!)
         else
           Row(
             children: [
@@ -435,98 +430,6 @@ class AiHistorySheet extends StatelessWidget {
       ),
     ),
   );
-}
-
-class AiEntitlementBanner extends StatelessWidget {
-  const AiEntitlementBanner({super.key, required this.entitlement});
-
-  final Map<String, dynamic> entitlement;
-
-  @override
-  Widget build(BuildContext context) {
-    final planName = entitlement['plan_name']?.toString() ?? 'Free';
-    final bypass = entitlement['bypass_limits'] == true;
-    final fiveHourLimit = (entitlement['five_hour_token_limit'] as num?)?.toInt();
-    final fiveHourRemaining = (entitlement['five_hour_tokens_remaining'] as num?)?.toInt();
-    final weeklyLimit = (entitlement['weekly_token_limit'] as num?)?.toInt();
-    final weeklyRemaining = (entitlement['weekly_tokens_remaining'] as num?)?.toInt();
-    final monthlyLimit = (entitlement['monthly_token_limit'] as num?)?.toInt();
-    final monthlyRemaining = (entitlement['monthly_tokens_remaining'] as num?)?.toInt();
-    final dailyLimit = (entitlement['daily_chat_limit'] as num?)?.toInt();
-    final dailyRemaining = (entitlement['daily_chats_remaining'] as num?)?.toInt();
-    final cycleLimit = (entitlement['cycle_token_limit'] as num?)?.toInt();
-    final cycleRemaining = (entitlement['cycle_tokens_remaining'] as num?)?.toInt();
-
-    final String quotaText;
-    if (bypass) {
-      quotaText = 'Akses penuh tanpa batas';
-    } else if (fiveHourLimit != null) {
-      final base = '5j: ${_formatCompactTokens(fiveHourRemaining ?? 0)}/${_formatCompactTokens(fiveHourLimit)}';
-      quotaText = weeklyLimit != null
-          ? '$base · Mg: ${_formatCompactTokens(weeklyRemaining ?? 0)}/${_formatCompactTokens(weeklyLimit)}'
-          : base;
-    } else if (weeklyLimit != null) {
-      quotaText = 'Mingguan: ${_formatCompactTokens(weeklyRemaining ?? 0)} / ${_formatCompactTokens(weeklyLimit)} token';
-    } else if (monthlyLimit != null) {
-      quotaText = 'Bulanan: ${_formatCompactTokens(monthlyRemaining ?? 0)} / ${_formatCompactTokens(monthlyLimit)} token';
-    } else if (dailyLimit != null) {
-      quotaText = 'Sisa ${dailyRemaining ?? 0}/$dailyLimit chat hari ini';
-    } else if (cycleLimit != null) {
-      quotaText = 'Sisa ${_formatCompactTokens(cycleRemaining ?? 0)} / ${_formatCompactTokens(cycleLimit)} token';
-    } else {
-      quotaText = 'Aktif';
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        border: Border(bottom: BorderSide(color: context.appBorder)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: context.appPrimary.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              planName,
-              style: TextStyle(
-                color: context.appPrimary,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              quotaText,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: context.appMuted,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatCompactTokens(int value) {
-    if (value >= 1000000) {
-      return '${(value / 1000000).toStringAsFixed(1)}M';
-    }
-    if (value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(0)}K';
-    }
-    return value.toString();
-  }
 }
 
 class AiUpgradeNotice extends StatelessWidget {

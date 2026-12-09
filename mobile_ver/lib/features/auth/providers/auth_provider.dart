@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'package:mobile_ver/core/config/app_mode.dart';
 import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/media/local_image_cache.dart';
@@ -241,6 +242,8 @@ class AuthController extends StateNotifier<bool> {
       } else {
         return _messageFromResponse(response.body, 'Login gagal.');
       }
+    } on DatabaseException {
+      return 'Data lokal aplikasi gagal diakses. Login belum dapat diselesaikan.';
     } on StateError catch (e) {
       return e.message;
     } catch (e) {

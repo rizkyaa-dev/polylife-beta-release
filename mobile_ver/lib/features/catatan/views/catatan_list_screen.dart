@@ -335,7 +335,7 @@ class _CatatanListScreenState extends ConsumerState<CatatanListScreen> {
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
                         final item = trashNotes[index];
-                        final tone = _resolveCatatanTone(item);
+                        final tone = _resolveCatatanTone(context, item);
 
                         return Container(
                           padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
@@ -551,7 +551,7 @@ class _CatatanFeedCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = _resolveCatatanTone(item);
+    final tone = _resolveCatatanTone(context, item);
     final preview = _catatanPreviewLabel(item);
 
     return Material(
@@ -922,8 +922,9 @@ class _CatatanTone {
   });
 }
 
-_CatatanTone _resolveCatatanTone(Catatan item) {
+_CatatanTone _resolveCatatanTone(BuildContext context, Catatan item) {
   final text = '${item.judul} ${item.listPreview}'.toLowerCase();
+  final isDark = context.isDarkMode;
 
   if (_containsAny(text, [
     'belanja',
@@ -933,11 +934,15 @@ _CatatanTone _resolveCatatanTone(Catatan item) {
     'tagihan',
     'beli',
   ])) {
-    return const _CatatanTone(
+    return _CatatanTone(
       label: 'BELANJA',
-      accentColor: Color(0xFF5A50E8),
-      badgeBackground: Color(0xFFF0EEFF),
-      badgeForeground: Color(0xFF5A50E8),
+      accentColor: const Color(0xFF5A50E8),
+      badgeBackground: isDark
+          ? context.appPrimarySoft
+          : const Color(0xFFF0EEFF),
+      badgeForeground: isDark
+          ? context.appOnPrimarySoft
+          : const Color(0xFF5A50E8),
     );
   }
 
@@ -951,11 +956,13 @@ _CatatanTone _resolveCatatanTone(Catatan item) {
     'uas',
     'praktikum',
   ])) {
-    return const _CatatanTone(
+    return _CatatanTone(
       label: 'KULIAH',
-      accentColor: Color(0xFFFF8A2A),
-      badgeBackground: Color(0xFFFFF1E5),
-      badgeForeground: Color(0xFFD46F18),
+      accentColor: const Color(0xFFFF8A2A),
+      badgeBackground: isDark
+          ? context.appWarningSoft
+          : const Color(0xFFFFF1E5),
+      badgeForeground: isDark ? context.appWarning : const Color(0xFFD46F18),
     );
   }
 
@@ -967,19 +974,25 @@ _CatatanTone _resolveCatatanTone(Catatan item) {
     'startup',
     'riset',
   ])) {
-    return const _CatatanTone(
+    final badge = isDark
+        ? context.appDarkAccent(const Color(0xFFB34BEF))
+        : (
+            background: const Color(0xFFF8ECFF),
+            foreground: const Color(0xFFB34BEF),
+          );
+    return _CatatanTone(
       label: 'IDE',
-      accentColor: Color(0xFFC15EFF),
-      badgeBackground: Color(0xFFF8ECFF),
-      badgeForeground: Color(0xFFB34BEF),
+      accentColor: const Color(0xFFC15EFF),
+      badgeBackground: badge.background,
+      badgeForeground: badge.foreground,
     );
   }
 
-  return const _CatatanTone(
+  return _CatatanTone(
     label: 'UMUM',
-    accentColor: Color(0xFFD9E4F0),
-    badgeBackground: Color(0xFFF3F6F9),
-    badgeForeground: Color(0xFF7B8794),
+    accentColor: isDark ? context.appMuted : const Color(0xFFD9E4F0),
+    badgeBackground: isDark ? context.appSubtle : const Color(0xFFF3F6F9),
+    badgeForeground: isDark ? context.appMuted : const Color(0xFF7B8794),
   );
 }
 
