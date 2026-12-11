@@ -158,6 +158,69 @@ Kalimat **belum selesai
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'history delete confirms, preserves failures, and clears the active chat',
+    (tester) async {
+      final service = _DeletingChatService();
+      await tester.pumpWidget(
+        MaterialApp(home: AiChatScreen(service: service)),
+      );
+      await tester.pumpAndSettle();
+      final history = find.byTooltip('Riwayat percakapan');
+      const activeTitle = 'Jadwal minggu ini';
+      const otherTitle = 'Chat lain';
+
+      Future<void> openDelete(String title) async {
+        final row = find.widgetWithText(ListTile, title);
+        await tester.tap(
+          find.descendant(of: row, matching: find.byTooltip('Opsi percakapan')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Hapus percakapan'));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(activeTitle));
+      await tester.pumpAndSettle();
+      expect(find.text('Kuliah berikutnya: hari Senin.'), findsOneWidget);
+
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      await openDelete(activeTitle);
+      await tester.tap(find.text('Batal'));
+      await tester.pumpAndSettle();
+      expect(service.deleteAttempts, isEmpty);
+
+      await openDelete(otherTitle);
+      await tester.tap(find.text('Hapus'));
+      await tester.pumpAndSettle();
+      expect(find.text(otherTitle), findsNothing);
+      expect(find.text('Kuliah berikutnya: hari Senin.'), findsOneWidget);
+
+      await openDelete(activeTitle);
+      await tester.tap(find.text('Hapus'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Percakapan belum bisa dihapus. Coba lagi.'),
+        findsOneWidget,
+      );
+      expect(find.text(activeTitle), findsOneWidget);
+
+      await openDelete(activeTitle);
+      await tester.tap(find.text('Hapus'));
+      await tester.pumpAndSettle();
+      expect(find.text('Belum ada percakapan.'), findsOneWidget);
+      expect(service.deleteAttempts, [18, 17, 17]);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Kuliah berikutnya: hari Senin.'), findsNothing);
+      expect(find.text('Cek jadwal kuliah'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('shows the 402 upgrade notice without a quota banner', (
     tester,
   ) async {
@@ -276,6 +339,24 @@ class _AssistantSettingsChatService extends _ChatService {
     if (updates.length == 1) throw StateError('Fixture server unavailable');
     name = changes['assistant_name']!;
     return assistantPreferences();
+  }
+}
+
+class _DeletingChatService extends _ChatService {
+  final deleteAttempts = <int>[];
+
+  @override
+  Future<List<Map<String, dynamic>>> sessions() async => [
+    ...await super.sessions(),
+    {'id': 18, 'title': 'Chat lain'},
+  ];
+
+  @override
+  Future<void> deleteSession(int sessionId) async {
+    deleteAttempts.add(sessionId);
+    if (deleteAttempts.length == 2) {
+      throw const AiChatApiException('Gangguan server', statusCode: 503);
+    }
   }
 }
 

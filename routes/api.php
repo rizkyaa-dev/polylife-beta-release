@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Ai\AiChatController;
+use App\Http\Controllers\Ai\AiChatSessionController;
 use App\Http\Controllers\Ai\AiRunStatusController;
 use App\Http\Controllers\Api\AiAssistantSettingsController;
 use App\Http\Controllers\Api\AiConversationController;
@@ -67,6 +68,11 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             Route::patch('assistant-settings', [AiAssistantSettingsController::class, 'update'])
                 ->middleware([...$userWriteMiddleware, 'cache.headers:private;no_store'])
                 ->name('assistant-settings.update');
+
+            Route::delete('sessions/{session}', [AiChatSessionController::class, 'destroy'])
+                ->whereNumber('session')
+                ->middleware($userWriteMiddleware)
+                ->name('sessions.destroy');
 
             Route::post('chat', [AiChatController::class, 'sendMobileMessage'])
                 ->middleware(['throttle:api-write', 'throttle:ai-chat'])

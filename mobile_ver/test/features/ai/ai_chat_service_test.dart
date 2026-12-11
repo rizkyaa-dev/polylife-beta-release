@@ -94,6 +94,19 @@ void main() {
     expect(result['reply'], 'Ringkasan');
   });
 
+  test('a delete retry checks whether the session is already gone', () async {
+    final methods = <String>[];
+    await http.runWithClient(
+      () => AiChatService().deleteSession(25),
+      () => MockClient((request) async {
+        expect(request.url.path, '/api/v1/ai/sessions/25');
+        methods.add(request.method);
+        return http.Response('{"message":"Percakapan tidak ditemukan."}', 404);
+      }),
+    );
+    expect(methods, ['DELETE', 'GET']);
+  });
+
   test('surfaces persistent timeouts after a single retry', () async {
     var calls = 0;
     await expectLater(

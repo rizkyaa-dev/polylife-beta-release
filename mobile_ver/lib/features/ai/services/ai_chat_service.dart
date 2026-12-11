@@ -99,6 +99,24 @@ class AiChatService {
     return _decode(response.body, response.statusCode);
   }
 
+  Future<void> deleteSession(int sessionId) async {
+    final response = await ApiClient.delete('/ai/sessions/$sessionId');
+    if (response.statusCode == 404) {
+      // A prior request may have succeeded without returning a response.
+      // Confirm the session is gone through the existing read endpoint.
+      try {
+        await messages(sessionId);
+      } on AiChatApiException catch (error) {
+        if (error.statusCode == 404) return;
+        rethrow;
+      }
+    }
+    final result = _decode(response.body, response.statusCode);
+    if (result['status'] != 'success' || result['session_id'] != sessionId) {
+      throw const FormatException('Server belum mengonfirmasi penghapusan.');
+    }
+  }
+
   Future<Map<String, dynamic>> send(String message, {int? sessionId}) async {
     // The server may have accepted the message before the response timed out.
     // Reuse the same request ID so the retry retrieves the original run.

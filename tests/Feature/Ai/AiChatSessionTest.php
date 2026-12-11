@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Ai;
 
+use App\Http\Controllers\Api\AuthController;
 use App\Models\AiChatMessage;
 use App\Models\AiChatSession;
 use App\Models\User;
@@ -86,6 +87,33 @@ class AiChatSessionTest extends TestCase
 
         $this->assertDatabaseMissing('ai_chat_sessions', ['id' => $session->id]);
         $this->assertDatabaseMissing('ai_chat_messages', ['id' => $message->id]);
+    }
+
+    public function test_mobile_can_delete_only_the_signed_in_users_chat_session(): void
+    {
+        $user = $this->activeUser();
+        $otherUser = $this->activeUser();
+        $session = AiChatSession::create(['user_id' => $user->id, 'title' => 'Riwayat saya']);
+        $otherSession = AiChatSession::create(['user_id' => $otherUser->id, 'title' => 'Riwayat akun lain']);
+        $message = AiChatMessage::create([
+            'session_id' => $session->id,
+            'role' => 'user',
+            'content' => 'Isi percakapan',
+        ]);
+        $url = route('api.v1.ai.sessions.destroy', $session);
+
+        $this->deleteJson($url)->assertUnauthorized();
+        $token = $user->createToken('mobile-test', [AuthController::MOBILE_API_ABILITY], now()->addHour())->plainTextToken;
+        $this->withToken($token)
+            ->deleteJson(route('api.v1.ai.sessions.destroy', $otherSession))
+            ->assertNotFound();
+
+        $this->deleteJson($url)->assertOk()
+            ->assertJsonPath('session_id', $session->id);
+        $this->getJson(route('api.v1.ai.sessions.show', $session))->assertNotFound();
+        $this->assertDatabaseMissing('ai_chat_sessions', ['id' => $session->id]);
+        $this->assertDatabaseMissing('ai_chat_messages', ['id' => $message->id]);
+        $this->assertDatabaseHas('ai_chat_sessions', ['id' => $otherSession->id]);
     }
 
     private function activeUser(): User

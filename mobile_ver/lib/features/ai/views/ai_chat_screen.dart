@@ -31,6 +31,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
   );
   bool _loading = true;
   bool _sending = false;
+  bool _deletingSession = false;
   String? _error;
   bool _errorNeedsUpgrade = false;
 
@@ -68,7 +69,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   Future<void> _openSession(Map<String, dynamic> session) async {
     final id = (session['id'] as num?)?.toInt();
-    if (id == null || _sending || _loading) return;
+    if (id == null || _sending || _loading || _deletingSession) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -112,7 +113,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   Future<void> _send() async {
     final prompt = _input.text.trim();
-    if (prompt.isEmpty || _sending || _loading) return;
+    if (prompt.isEmpty || _sending || _loading || _deletingSession) return;
     _input.clear();
     _partialReplyNotifier.value = null;
     setState(() {
@@ -227,9 +228,27 @@ class _AiChatScreenState extends State<AiChatScreen> {
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => AiHistorySheet(sessions: _sessions, activeId: _sessionId),
+      builder: (_) => AiHistorySheet(
+        sessions: _sessions,
+        activeId: _sessionId,
+        onDelete: _deleteSession,
+      ),
     );
     if (mounted && selected != null) await _openSession(selected);
+  }
+
+  Future<void> _deleteSession(int sessionId) async {
+    setState(() => _deletingSession = true);
+    try {
+      await _service.deleteSession(sessionId);
+      if (!mounted) return;
+      setState(() {
+        _sessions = _sessions.where((row) => row['id'] != sessionId).toList();
+      });
+      if (_sessionId == sessionId) _newConversation();
+    } finally {
+      if (mounted) setState(() => _deletingSession = false);
+    }
   }
 
   Future<void> _openAssistantSettings() async {
@@ -263,7 +282,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final busy = _loading || _sending;
+    final busy = _loading || _sending || _deletingSession;
     final waiting =
         _sending && _messages.isNotEmpty && _messages.last.role == 'user';
     return Scaffold(

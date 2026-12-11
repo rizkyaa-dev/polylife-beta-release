@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:mobile_ver/core/theme/app_theme_tokens.dart';
 
+import '../services/ai_chat_service.dart';
 import 'ai_reply_markdown.dart';
 
 class PolyBotMark extends StatelessWidget {
@@ -351,82 +354,205 @@ class AiChatComposer extends StatelessWidget {
   );
 }
 
-class AiHistorySheet extends StatelessWidget {
+enum _HistoryAction { delete }
+
+class AiHistorySheet extends StatefulWidget {
   const AiHistorySheet({
     super.key,
     required this.sessions,
     required this.activeId,
+    required this.onDelete,
   });
 
   final List<Map<String, dynamic>> sessions;
   final int? activeId;
+  final Future<void> Function(int sessionId) onDelete;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .65,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Text(
-              'Riwayat percakapan',
-              style: TextStyle(
-                color: context.appText,
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
+  State<AiHistorySheet> createState() => _AiHistorySheetState();
+}
+
+class _AiHistorySheetState extends State<AiHistorySheet> {
+  late final _sessions = [...widget.sessions];
+  int? _deletingId;
+  String? _deleteError;
+
+  Future<void> _confirmDelete(int id, String title) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      useRootNavigator: false,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Hapus percakapan?'),
+        content: Text('“$title” dan semua pesannya akan dihapus permanen.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
           ),
-          if (sessions.isEmpty)
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.appDanger,
+              foregroundColor: context.isDarkMode
+                  ? context.appSurface
+                  : Colors.white,
+            ),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    setState(() {
+      _deletingId = id;
+      _deleteError = null;
+    });
+    try {
+      await widget.onDelete(id);
+      if (!mounted) return;
+      setState(() => _sessions.removeWhere((row) => row['id'] == id));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _deleteError = switch (error) {
+          TimeoutException() => 'Penghapusan belum terkonfirmasi. Coba lagi.',
+          AiChatApiException(statusCode: 405) =>
+            'Penghapusan riwayat belum tersedia di server ini.',
+          _ => 'Percakapan belum bisa dihapus. Coba lagi.',
+        };
+      });
+    } finally {
+      if (mounted) setState(() => _deletingId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: _deletingId == null,
+    child: SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .65,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Text(
-                'Belum ada percakapan.',
-                style: TextStyle(color: context.appMuted),
-              ),
-            )
-          else
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-                itemCount: sessions.length,
-                itemBuilder: (_, index) {
-                  final session = sessions[index];
-                  final selected =
-                      activeId != null && session['id'] == activeId;
-                  final title = session['title']?.toString().trim() ?? '';
-                  return ListTile(
-                    selected: selected,
-                    selectedTileColor: context.appPrimarySoft,
-                    selectedColor: context.appPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    leading: const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 20,
-                    ),
-                    title: Text(
-                      title.isEmpty ? 'Percakapan' : title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: selected
-                        ? const Icon(Icons.check_rounded, size: 20)
-                        : null,
-                    onTap: () => Navigator.of(context).pop(session),
-                  );
-                },
+                'Riwayat percakapan',
+                style: TextStyle(
+                  color: context.appText,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
-        ],
+            if (_deleteError case final error?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    error,
+                    style: TextStyle(color: context.appDanger),
+                  ),
+                ),
+              ),
+            if (_sessions.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                child: Text(
+                  'Belum ada percakapan.',
+                  style: TextStyle(color: context.appMuted),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                  itemCount: _sessions.length,
+                  itemBuilder: (_, index) {
+                    final session = _sessions[index];
+                    final id = (session['id'] as num?)?.toInt();
+                    final selected = id != null && id == widget.activeId;
+                    final rawTitle = session['title']?.toString().trim() ?? '';
+                    final title = rawTitle.isEmpty ? 'Percakapan' : rawTitle;
+                    return ListTile(
+                      enabled: _deletingId == null,
+                      selected: selected,
+                      selectedTileColor: context.appPrimarySoft,
+                      selectedColor: context.appOnPrimarySoft,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      leading: Icon(
+                        selected
+                            ? Icons.check_rounded
+                            : Icons.chat_bubble_outline_rounded,
+                        size: 20,
+                      ),
+                      title: Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: id == null
+                          ? null
+                          : _deletingId == id
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                semanticsLabel: 'Menghapus percakapan',
+                              ),
+                            )
+                          : PopupMenuButton<_HistoryAction>(
+                              enabled: _deletingId == null,
+                              tooltip: 'Opsi percakapan',
+                              icon: const Icon(
+                                Icons.more_vert_rounded,
+                                size: 20,
+                              ),
+                              onSelected: (_) => _confirmDelete(id, title),
+                              itemBuilder: (menuContext) => [
+                                PopupMenuItem(
+                                  value: _HistoryAction.delete,
+                                  child: Row(
+                                    spacing: 10,
+                                    children: [
+                                      Icon(
+                                        Icons.delete_outline_rounded,
+                                        color: menuContext.appDanger,
+                                        size: 20,
+                                      ),
+                                      Flexible(
+                                        child: Text(
+                                          'Hapus percakapan',
+                                          style: TextStyle(
+                                            color: menuContext.appDanger,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                      onTap: _deletingId == null
+                          ? () => Navigator.of(context).pop(session)
+                          : null,
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
       ),
     ),
   );
