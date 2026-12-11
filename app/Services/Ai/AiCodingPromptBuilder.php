@@ -61,6 +61,6 @@ If inputs.outputs exists, implement its bounded arithmetic projections from the 
 PROMPT;
         }
 
-        return implode("\n\n", $parts);
+        return str_replace("\r\n", "\n", implode("\n\n", $parts));
     }
 }

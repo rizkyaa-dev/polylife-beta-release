@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
 
 const layout = readFileSync(new URL('../../resources/views/layouts/app.blade.php', import.meta.url), 'utf8');
 const appShellJs = readFileSync(new URL('../../resources/js/app-shell.js', import.meta.url), 'utf8');
@@ -29,6 +31,73 @@ function createClassList(initial = []) {
         },
     };
 }
+
+test('the theme-switch guard survives Tailwind compilation for a runtime-only class', async () => {
+    const result = await postcss([tailwindcss({
+        content: [{ raw: '<button class="block" data-theme-toggle></button>', extension: 'html' }],
+    })]).process(`@tailwind components;\n${appShellCss}`, { from: undefined });
+
+    assert.ok(
+        /body\.theme-switching \*::after\s*\{\s*transition:\s*none !important;/.test(result.css),
+        'The compiled stylesheet must suspend transitions during the theme change.',
+    );
+});
+
+test('switching theme guards the next paint and restores transitions after rapid toggles', () => {
+    const root = { dataset: {}, classList: createClassList() };
+    const body = { dataset: {}, classList: createClassList() };
+    const frames = new Map();
+    let nextFrameId = 0;
+    const paint = () => {
+        const callbacks = [...frames.values()];
+        frames.clear();
+        callbacks.forEach((callback) => callback());
+    };
+    let toggleTheme;
+    const button = {
+        setAttribute: () => {},
+        addEventListener: (_, handler) => { toggleTheme = handler; },
+    };
+    const document = {
+        body,
+        documentElement: root,
+        readyState: 'complete',
+        querySelectorAll: selector => selector === '[data-theme-toggle]' ? [button] : [],
+        querySelector: () => null,
+        getElementById: () => null,
+        addEventListener: () => {},
+    };
+    const window = {
+        matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+        requestAnimationFrame: (callback) => {
+            frames.set(++nextFrameId, callback);
+            return nextFrameId;
+        },
+        cancelAnimationFrame: (id) => frames.delete(id),
+        addEventListener: () => {},
+    };
+    runInNewContext(appShellJs, {
+        document,
+        window,
+        localStorage: { setItem: () => {} },
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+    });
+    paint();
+    paint();
+
+    toggleTheme();
+    assert.equal(root.classList.contains('dark'), true);
+    assert.equal(body.classList.contains('theme-switching'), true);
+    paint();
+
+    toggleTheme();
+    assert.equal(root.classList.contains('dark'), false);
+    paint();
+    assert.equal(body.classList.contains('theme-switching'), true);
+    paint();
+    assert.equal(body.classList.contains('theme-switching'), false);
+});
 
 test('head sidebar bootstrap sets app-shell-preload synchronously and app-shell.js releases it after two animation frames', () => {
     const root = {

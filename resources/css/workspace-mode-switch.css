@@ -70,21 +70,35 @@
     height: 1rem;
 }
 
+.workspace-mode-link .workspace-mode-compact-icon {
+    display: none;
+}
+
 @media (min-width: 1025px) {
     .sidebar-collapsed .workspace-mode-switch {
-        flex-direction: column;
         border: 0;
         background: transparent;
         padding: 0;
-        gap: .4rem;
     }
 
     .sidebar-collapsed .workspace-mode-link {
         flex: none;
         width: 44px;
+        background: var(--mode-selected);
+        color: var(--mode-accent);
     }
 
-    .sidebar-collapsed .workspace-mode-link span {
+    .sidebar-collapsed .workspace-mode-link:hover {
+        background: var(--mode-soft);
+        color: var(--mode-text);
+    }
+
+    .sidebar-collapsed .workspace-mode-link[aria-current],
+    .sidebar-collapsed .workspace-mode-link :is(.workspace-mode-expanded-icon, span) {
         display: none;
+    }
+
+    .sidebar-collapsed .workspace-mode-link .workspace-mode-compact-icon {
+        display: block;
     }
 }

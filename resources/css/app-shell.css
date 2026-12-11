@@ -14,6 +14,14 @@
     transition: none !important;
 }
 
+/* Keep this runtime-only selector outside Tailwind's component layer. */
+body.theme-switching,
+body.theme-switching *,
+body.theme-switching *::before,
+body.theme-switching *::after {
+    transition: none !important;
+}
+
 :root {
     --sidebar-width: 16.5rem;
     --sidebar-peek: 4.5rem;

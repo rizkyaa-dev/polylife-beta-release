@@ -16,15 +16,20 @@ const initAppShell = () => {
             return;
         }
 
-        let dimTimer;
+        let themeTransitionFrame;
         let pendingPreference = null;
         let persistenceInFlight = false;
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
-        const triggerDim = () => {
+        const pauseThemeTransitions = () => {
             body.classList.add('theme-switching');
-            clearTimeout(dimTimer);
-            dimTimer = setTimeout(() => body.classList.remove('theme-switching'), 400);
+            window.cancelAnimationFrame(themeTransitionFrame);
+            // Render the new palette before restoring component transitions.
+            themeTransitionFrame = window.requestAnimationFrame(() => {
+                themeTransitionFrame = window.requestAnimationFrame(() => {
+                    body.classList.remove('theme-switching');
+                });
+            });
         };
 
         const normalizePreference = (mode) => ['system', 'light', 'dark'].includes(mode) ? mode : 'system';
@@ -42,15 +47,15 @@ const initAppShell = () => {
             }
         };
 
-        const applyThemePreference = (mode, { dim = false, localChange = false } = {}) => {
+        const applyThemePreference = (mode, { localChange = false } = {}) => {
             const preference = normalizePreference(mode);
             const resolvedMode = preference === 'system'
                 ? (mediaQuery.matches ? 'dark' : 'light')
                 : preference;
             const isDark = resolvedMode === 'dark';
 
-            if (dim) {
-                triggerDim();
+            if (root.classList.contains('dark') !== isDark) {
+                pauseThemeTransitions();
             }
 
             root.classList.toggle('dark', isDark);
@@ -136,7 +141,7 @@ const initAppShell = () => {
         toggles.forEach((btn) => {
             btn.addEventListener('click', () => {
                 const nextMode = root.classList.contains('dark') ? 'light' : 'dark';
-                applyThemePreference(nextMode, { dim: true, localChange: true });
+                applyThemePreference(nextMode, { localChange: true });
                 persistThemePreference(nextMode);
             });
         });
@@ -144,7 +149,7 @@ const initAppShell = () => {
         window.addEventListener('profile-theme-updated', (event) => {
             const preference = event.detail?.theme;
             delete root.dataset.themeChangedLocally;
-            applyThemePreference(preference, { dim: true });
+            applyThemePreference(preference);
         });
 
         const handleSystemThemeChange = () => {

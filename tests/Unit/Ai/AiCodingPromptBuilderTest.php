@@ -6,6 +6,7 @@ use App\Services\Ai\AiCodingInstructionRouter;
 use App\Services\Ai\AiCodingPolicySelector;
 use App\Services\Ai\AiCodingPromptBuilder;
 use App\Services\Ai\DTOs\AiCodingBrief;
+use App\Services\Ai\DTOs\AiCodingRoute;
 use Tests\TestCase;
 
 class AiCodingPromptBuilderTest extends TestCase
@@ -29,6 +30,21 @@ class AiCodingPromptBuilderTest extends TestCase
         $this->assertStringNotContainsString('DESIGN.md', $prompt);
         $this->assertStringContainsString('[DESAIN BERBASIS INTENT]', $prompt);
         $this->assertLessThan(8500, strlen($prompt));
+    }
+
+    public function test_prompt_byte_budget_is_independent_of_source_line_endings(): void
+    {
+        $builder = app(AiCodingPromptBuilder::class);
+        $route = (new AiCodingInstructionRouter)->forLanguage('html');
+        $instructions = str_replace("\r\n", "\n", $route->instructions);
+        $windowsRoute = new AiCodingRoute($route->language, str_replace("\n", "\r\n", $instructions));
+
+        $prompt = $builder->build($this->brief(), $route, false);
+        $windowsPrompt = $builder->build($this->brief(), $windowsRoute, false);
+
+        $this->assertStringNotContainsString("\r\n", $windowsPrompt);
+        $this->assertSame($prompt, $windowsPrompt);
+        $this->assertLessThan(8500, strlen($windowsPrompt));
     }
 
     public function test_cli_and_mobile_never_receive_html_policy_even_with_visual_direction(): void

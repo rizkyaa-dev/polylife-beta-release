@@ -254,7 +254,7 @@ class PerformanceRegressionTest extends TestCase
         $this->assertStringContainsString('data-has-avatar="true"', $aiHtml);
         $this->assertStringContainsString('app-shell-preload', $aiHtml);
         $this->assertMatchesRegularExpression(
-            '/<img[^>]+src="'.preg_quote(e($avatarUrl), '/').'"[^>]*width="36"[^>]*height="36"[^>]*decoding="sync"[^>]*fetchpriority="high"/',
+            '/<img[^>]+src="'.preg_quote(e($avatarUrl), '/').'"[^>]*width="40"[^>]*height="40"[^>]*decoding="sync"[^>]*fetchpriority="high"/',
             $aiHtml
         );
 

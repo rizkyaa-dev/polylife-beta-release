@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Science\ScienceCacheScope;
+use DOMDocument;
+use DOMElement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -225,7 +227,7 @@ class AiWorkspaceViewTest extends TestCase
 
     public function test_workspace_resumes_an_active_run_with_inline_thinking_state(): void
     {
-        config(['services.ai_provider' => 'deepseek']);
+        config(['services.ai_provider' => 'deepseek', 'ai_subscription.enforced' => false]);
 
         $user = User::factory()->create(['email_verified_at' => now(), 'account_status' => 'active']);
         $session = AiChatSession::create(['user_id' => $user->id, 'title' => 'Masih berpikir']);
@@ -247,7 +249,7 @@ class AiWorkspaceViewTest extends TestCase
             'lease_expires_at' => now()->addMinutes(5),
         ]);
 
-        $this->actingAs($user)->get(route('ai.workspace', ['session' => $session->id]))
+        $response = $this->actingAs($user)->get(route('ai.workspace', ['session' => $session->id]))
             ->assertOk()
             ->assertSee('data-ai-response-mode="default"', false)
             ->assertSee('value="0" aria-valuetext="Default" data-ai-mode-slider', false)
@@ -258,8 +260,18 @@ class AiWorkspaceViewTest extends TestCase
             ->assertDontSee('data-ai-thinking-copy>Thinking', false)
             ->assertSee('data-ai-tool-icon-template', false)
             ->assertSee('data-ai-effort-slider', false)
-            ->assertSee('type="range" min="0" max="3" step="1"', false)
             ->assertSee('data-ai-stop-icon', false)
             ->assertDontSee('sedang menyiapkan jawaban');
+
+        $document = new DOMDocument;
+        $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+
+        foreach (['ai-effort-slider', 'ai-settings-effort-slider'] as $sliderId) {
+            $slider = $document->getElementById($sliderId);
+            $this->assertInstanceOf(DOMElement::class, $slider);
+            foreach (['type' => 'range', 'min' => '0', 'max' => '3', 'step' => '1', 'data-effort-stops' => '4'] as $name => $value) {
+                $this->assertSame($value, $slider->getAttribute($name), "$sliderId: $name");
+            }
+        }
     }
 }

@@ -179,33 +179,6 @@
         color: #e0e7ff !important;
     }
 
-    body::after {
-        content: '';
-        position: fixed;
-        inset: 0;
-        background: radial-gradient(circle at center, rgba(15,23,42,0.25), rgba(15,23,42,0.45));
-        opacity: 0;
-        pointer-events: none;
-        z-index: 9999;
-    }
-
-    @keyframes themeDimPulse {
-        0% { opacity: 0; }
-        35% { opacity: 0.3; }
-        80% { opacity: 0.15; }
-        100% { opacity: 0; }
-    }
-
-    body.theme-switching::after {
-        animation: themeDimPulse 650ms ease-out forwards;
-    }
-
-    body.theme-switching *,
-    body.theme-switching *::before,
-    body.theme-switching *::after {
-        transition-property: transform, opacity, box-shadow !important;
-    }
-
     body.theme-color-syncing *,
     body.theme-color-syncing *::before,
     body.theme-color-syncing *::after {

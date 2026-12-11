@@ -36,7 +36,15 @@ test('a mobile turn is queued once and its reply is available in the session his
 
     $user = User::factory()->create();
     $this->withToken(aiMobileToken($user));
-    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertExactJson(['sessions' => []]);
+    $accountEntitlement = fn () => $this->getJson('/api/v1/ai/entitlement')
+        ->assertOk()
+        ->assertJsonPath('entitlement.plan_code', 'free')
+        ->json('entitlement');
+
+    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertExactJson([
+        'sessions' => [],
+        'entitlement' => $accountEntitlement(),
+    ]);
 
     $payload = ['message' => 'Halo PolyBot', 'request_id' => (string) Str::uuid()];
     $accepted = $this->postJson('/api/v1/ai/chat', $payload)->assertAccepted()->assertJsonPath('status', 'accepted');
@@ -54,8 +62,11 @@ test('a mobile turn is queued once and its reply is available in the session his
 
     $this->getJson('/api/v1/ai/runs/'.$runId)->assertOk()->assertExactJson([
         'status' => 'success', 'run_id' => $runId, 'reply' => 'Halo dari PolyBot.',
+        'entitlement' => $accountEntitlement(),
     ]);
-    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertJsonPath('sessions.0.id', $sessionId);
+    $this->getJson('/api/v1/ai/sessions')->assertOk()
+        ->assertJsonPath('sessions.0.id', $sessionId)
+        ->assertJsonPath('entitlement', $accountEntitlement());
     $this->getJson('/api/v1/ai/sessions/'.$sessionId)->assertOk()->assertExactJson([
         'messages' => [
             ['role' => 'user', 'content' => 'Halo PolyBot'],
@@ -65,7 +76,10 @@ test('a mobile turn is queued once and its reply is available in the session his
 
     Auth::forgetGuards();
     $this->withToken(aiMobileToken(User::factory()->create()));
-    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertExactJson(['sessions' => []]);
+    $this->getJson('/api/v1/ai/sessions')->assertOk()->assertExactJson([
+        'sessions' => [],
+        'entitlement' => $accountEntitlement(),
+    ]);
     $this->getJson('/api/v1/ai/sessions/'.$sessionId)->assertNotFound();
     $this->getJson('/api/v1/ai/runs/'.$runId)->assertNotFound();
     $this->postJson('/api/v1/ai/chat', [
