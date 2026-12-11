@@ -1,0 +1,95 @@
+name: Validate unstable release
+
+on:
+  push:
+    branches: [unstable-release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  php83:
+    name: Laravel tests on PHP 8.3
+    if: github.ref == 'refs/heads/unstable-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_mysql, pdo_sqlite, bcmath, sqlite3
+      - run: composer install --no-progress --prefer-dist
+      - name: Run the production workflow's PHP checks
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          php artisan config:clear
+          php artisan test
+
+  staging:
+    name: MySQL upgrade, AI worker cutover and billing recovery
+    if: github.ref == 'refs/heads/unstable-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: polylife_staging
+        ports:
+          - '127.0.0.1:13306:3306'
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - '127.0.0.1:16379:6379'
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '13306'
+      DB_DATABASE: polylife_staging
+      DB_USERNAME: root
+      DB_PASSWORD: ''
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      MAIL_MAILER: array
+      QUEUE_CONNECTION: redis
+      AI_QUEUE_CONNECTION: redis
+      REDIS_CLIENT: phpredis
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '16379'
+      REDIS_PREFIX: polylife_release_fixture_
+      AI_PROVIDER: mock
+      AI_SUBSCRIPTION_ENFORCED: 'true'
+      MIDTRANS_IS_PRODUCTION: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, bcmath, redis, pcntl
+      - run: composer install --no-progress --prefer-dist
+      - name: Rehearse on disposable MySQL and Redis
+        env:
+          STAGING_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: bash tests/Support/release-staging.sh
