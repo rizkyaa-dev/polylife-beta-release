@@ -20,6 +20,7 @@ class AiSubscriptionMidtransTest extends TestCase
         config()->set('ai_subscription.enforced', true);
         config()->set('services.midtrans.is_production', false);
         config()->set('services.midtrans.server_key', 'SB-Mid-server-secret');
+        config()->set('services.midtrans.signature_secret_key', null);
         config()->set('services.midtrans.client_key', 'SB-Mid-client-key');
         AiPlan::ensureDefaults();
     }
@@ -47,6 +48,7 @@ class AiSubscriptionMidtransTest extends TestCase
 
     public function test_checkout_creates_transaction_and_webhook_activates_subscription_idempotently(): void
     {
+        config()->set('services.midtrans.signature_secret_key', 'fixture-webhook-secret');
         $user = User::factory()->create(['email_verified_at' => now()]);
 
         Http::fake([
@@ -70,7 +72,7 @@ class AiSubscriptionMidtransTest extends TestCase
 
         $grossAmount = '29000.00';
         $statusCode = '200';
-        $signature = hash('sha512', $orderId.$statusCode.$grossAmount.'SB-Mid-server-secret');
+        $signature = hash('sha512', $orderId.$statusCode.$grossAmount.'fixture-webhook-secret');
 
         $webhookPayload = [
             'order_id' => $orderId,

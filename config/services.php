@@ -101,6 +101,7 @@ return [
     'midtrans' => [
         'is_production' => (bool) env('MIDTRANS_IS_PRODUCTION', false),
         'server_key' => env('MIDTRANS_SERVER_KEY'),
+        'signature_secret_key' => env('MIDTRANS_SIGNATURE_SECRET_KEY'),
         'client_key' => env('MIDTRANS_CLIENT_KEY'),
         'merchant_id' => env('MIDTRANS_MERCHANT_ID'),
         'timeout_seconds' => max(3, (int) env('MIDTRANS_TIMEOUT_SECONDS', 15)),

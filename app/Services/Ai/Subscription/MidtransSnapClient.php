@@ -114,12 +114,15 @@ final class MidtransSnapClient
 
     public function verifySignature(string $orderId, string $statusCode, string $grossAmount, string $signatureKey): bool
     {
-        $serverKey = $this->serverKey();
-        if ($serverKey === '' || $signatureKey === '') {
+        $secret = trim((string) config('services.midtrans.signature_secret_key'));
+        if ($secret === '') {
+            $secret = $this->serverKey();
+        }
+        if ($secret === '' || $signatureKey === '') {
             return false;
         }
 
-        $expected = hash('sha512', $orderId.$statusCode.$grossAmount.$serverKey);
+        $expected = hash('sha512', $orderId.$statusCode.$grossAmount.$secret);
 
         return hash_equals($expected, $signatureKey);
     }

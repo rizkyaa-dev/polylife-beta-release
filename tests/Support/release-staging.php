@@ -28,7 +28,6 @@ $app->make(Kernel::class)->bootstrap();
 
 $email = 'release-fixture@example.invalid';
 $order = 'POLYLIFE-RELEASE-FIXTURE';
-$fixtureKey = 'release-fixture-only';
 $command = $argv[1] ?? '';
 if ($command === 'seed-user') {
     User::factory()->create(['email' => $email]);
@@ -81,6 +80,10 @@ switch ($command) {
 
     case 'settle':
     case 'refund-notification':
+        $signatureSecret = config('services.midtrans.signature_secret_key');
+        if (! is_string($signatureSecret) || $signatureSecret === '' || $signatureSecret === config('services.midtrans.server_key')) {
+            throw new RuntimeException('Release rehearsal requires a separate Midtrans signature fixture.');
+        }
         $transaction = AiPaymentTransaction::query()->where('order_id', $order)->firstOrFail();
         $amount = $transaction->amount_idr.'.00';
         $payload = [
@@ -89,13 +92,13 @@ switch ($command) {
             'gross_amount' => $amount,
             'transaction_status' => $command === 'settle' ? 'settlement' : 'refund',
             'payment_type' => 'qris',
-            'signature_key' => hash('sha512', $order.'200'.$amount.$fixtureKey),
+            'signature_key' => hash('sha512', $order.'200'.$amount.$signatureSecret),
         ];
         if ($command === 'refund-notification') {
             echo json_encode($payload, JSON_THROW_ON_ERROR);
             break;
         }
-        config(['services.midtrans.server_key' => $fixtureKey, 'services.midtrans.is_production' => false]);
+        config(['services.midtrans.is_production' => false]);
         app(AiSubscriptionWebhookService::class)->handleNotification($payload);
         app(AiSubscriptionWebhookService::class)->handleNotification($payload);
         if ($transaction->fresh()->status !== 'paid'

@@ -23,6 +23,9 @@ passed() {
 [[ ${REDIS_HOST:-} == 127.0.0.1 && ${REDIS_PORT:-} == 16379 ]]
 [[ ${STAGING_MYSQL_CONTAINER:-} =~ ^[a-f0-9]{64}$ ]]
 
+export MIDTRANS_SERVER_KEY=release-api-key-fixture
+export MIDTRANS_SIGNATURE_SECRET_KEY=release-webhook-key-fixture
+
 candidate="$PWD"
 phase='Compose image separation'
 compose_fixture="$(mktemp -d "${RUNNER_TEMP:?}/polylife-compose.XXXXXX")"
@@ -133,7 +136,7 @@ serve() {
 }
 serve "$baseline" 8086 > "$RUNNER_TEMP/polylife-baseline-web.log" 2>&1 &
 legacy_pid=$!
-MIDTRANS_SERVER_KEY=release-fixture-only serve "$candidate" 8087 > "$RUNNER_TEMP/polylife-billing-web.log" 2>&1 &
+serve "$candidate" 8087 > "$RUNNER_TEMP/polylife-billing-web.log" 2>&1 &
 billing_pid=$!
 wait_for_http http://127.0.0.1:8086/up
 wait_for_http http://127.0.0.1:8087/up
@@ -154,7 +157,7 @@ for _ in 1 2; do
             -H 'Accept: application/json' --data-binary @- http://127.0.0.1:18086/api/webhooks/midtrans
     fixture "$candidate" refunded
 done
-passed 'Production proxy delivered and replayed a signed refund while the old web app returned 404'
+passed 'Production proxy delivered and replayed a refund signed with the separate webhook key while the old web app returned 404'
 
 kill "$billing_pid"
 wait "$billing_pid" || true
