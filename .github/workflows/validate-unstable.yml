@@ -89,6 +89,8 @@ jobs:
           php-version: '8.3'
           extensions: pdo_mysql, bcmath, redis, pcntl
       - run: composer install --no-progress --prefer-dist
+      - name: Verify production deployment ordering
+        run: python3 -m unittest discover -s tests/Support -p test_release_deploy.py
       - name: Rehearse on disposable MySQL and Redis
         env:
           STAGING_MYSQL_CONTAINER: ${{ job.services.mysql.id }}

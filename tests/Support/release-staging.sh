@@ -2,7 +2,16 @@
 set -euo pipefail
 
 phase='fixture isolation'
-trap 'status=$?; if (( status != 0 )); then printf "::error title=Staging rehearsal::%s failed (exit %s)\n" "$phase" "$status"; fi' EXIT
+cleanup() {
+    local status=$?
+    if [[ -n ${proxy_id:-} ]]; then docker stop -t 2 "$proxy_id" >/dev/null || true; fi
+    if [[ -n ${legacy_pid:-} ]]; then kill "$legacy_pid" 2>/dev/null || true; fi
+    if [[ -n ${billing_pid:-} ]]; then kill "$billing_pid" 2>/dev/null || true; fi
+    if (( status != 0 )); then
+        printf '::error title=Staging rehearsal::%s failed (exit %s)\n' "$phase" "$status"
+    fi
+}
+trap cleanup EXIT
 
 passed() {
     printf '::notice title=Staging rehearsal::%s\n' "$1"
@@ -15,6 +24,22 @@ passed() {
 [[ ${STAGING_MYSQL_CONTAINER:-} =~ ^[a-f0-9]{64}$ ]]
 
 candidate="$PWD"
+phase='Compose image separation'
+compose_fixture="$(mktemp -d "${RUNNER_TEMP:?}/polylife-compose.XXXXXX")"
+cp docker/production/compose.yml "$compose_fixture/compose.yml"
+touch "$compose_fixture/.env"
+POLYLIFE_IMAGE=polylife-web:fixture POLYLIFE_SERVICES_IMAGE=polylife-services:fixture \
+    DB_PASSWORD=fixture-only DB_ROOT_PASSWORD=fixture-only APP_KEY=fixture-only \
+    docker compose -f "$compose_fixture/compose.yml" config --format json |
+    python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+assert services["app"]["image"] == "polylife-web:fixture"
+for name in ("billing-webhook", "queue", "scheduler", "ai-worker", "ai-worker-heavy"):
+    assert services[name]["image"] == "polylife-services:fixture"
+'
+passed 'Docker Compose keeps the web image separate from the billing and worker image'
+
 phase='baseline checkout and dependencies'
 baseline_sha="$(git rev-parse refs/remotes/origin/main)"
 git merge-base --is-ancestor "$baseline_sha" HEAD
@@ -43,6 +68,15 @@ worker() {
 
 mysql_fixture() {
     docker exec -i "$STAGING_MYSQL_CONTAINER" mysql -uroot "$@"
+}
+
+wait_for_http() {
+    local url="$1"
+    for _ in {1..20}; do
+        if curl --silent --fail --max-time 2 "$url" >/dev/null; then return; fi
+        sleep 1
+    done
+    return 1
 }
 
 phase='baseline schema migration and old worker smoke test'
@@ -79,18 +113,6 @@ usage_after="$(fixture "$candidate" daily-usage)"
 [[ "$usage_after" -gt "$usage_before" ]]
 passed 'New worker completed a billable job and recorded token usage'
 
-phase='mixed-version billing'
-mixed_run="$(fixture "$candidate" enqueue)"
-usage_before="$(fixture "$candidate" daily-usage)"
-mixed_ok=false
-if worker "$baseline" && fixture "$candidate" completed "$mixed_run"; then
-    usage_after="$(fixture "$candidate" daily-usage)"
-    if [[ "$usage_after" -gt "$usage_before" ]]; then
-        mixed_ok=true
-    fi
-fi
-passed "New app job processed and billed by old worker: $mixed_ok"
-
 phase='snapshot of the migrated billing database'
 billing_before="$(fixture "$candidate" billing-digest)"
 dump="$RUNNER_TEMP/polylife-billing-fixture.sql"
@@ -99,11 +121,48 @@ docker exec "$STAGING_MYSQL_CONTAINER" mysqldump -uroot --single-transaction \
 
 phase='application rollback with expanded schema'
 rollback_run="$(fixture "$baseline" enqueue)"
-worker "$baseline"
+worker "$candidate"
 fixture "$baseline" completed "$rollback_run"
 [[ "$(fixture "$candidate" billing-digest)" == "$billing_before" ]]
-passed 'Previous code ran on the migrated schema without changing billing rows'
-passed "Midtrans webhook available during app rollback: $(fixture "$baseline" webhook-available)"
+passed 'Pinned new worker completed an old web job after rollback and preserved billing rows'
+
+phase='webhook delivery during web rollback'
+serve() {
+    cd "$1/public"
+    exec php -S "127.0.0.1:$2" ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php
+}
+serve "$baseline" 8086 > "$RUNNER_TEMP/polylife-baseline-web.log" 2>&1 &
+legacy_pid=$!
+MIDTRANS_SERVER_KEY=release-fixture-only serve "$candidate" 8087 > "$RUNNER_TEMP/polylife-billing-web.log" 2>&1 &
+billing_pid=$!
+wait_for_http http://127.0.0.1:8086/up
+wait_for_http http://127.0.0.1:8087/up
+
+# Keep the production proxy routes intact; bind the fixture to an unused loopback port.
+proxy_config="$RUNNER_TEMP/polylife-edge.conf"
+sed -e 's/listen 80;/listen 127.0.0.1:18086;/' -e '/listen \[::\]:80;/d' \
+    docker/production/nginx.conf > "$proxy_config"
+proxy_id="$(docker run -d --rm --network host -v "$proxy_config:/etc/nginx/conf.d/default.conf:ro" nginx:alpine)"
+wait_for_http http://127.0.0.1:18086/up
+
+old_response="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    --max-time 8 -H 'Accept: application/json' -X POST http://127.0.0.1:8086/api/webhooks/midtrans)"
+[[ "$old_response" == 404 ]]
+for _ in 1 2; do
+    fixture "$candidate" refund-notification |
+        curl --silent --show-error --fail --max-time 15 -H 'Content-Type: application/json' \
+            -H 'Accept: application/json' --data-binary @- http://127.0.0.1:18086/api/webhooks/midtrans
+    fixture "$candidate" refunded
+done
+passed 'Production proxy delivered and replayed a signed refund while the old web app returned 404'
+
+kill "$billing_pid"
+wait "$billing_pid" || true
+billing_pid=''
+retry_response="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 15 \
+    -X POST http://127.0.0.1:18086/api/webhooks/midtrans)"
+[[ "$retry_response" == 503 ]]
+passed 'Proxy returned a retryable 503 while the billing service was down'
 
 phase='billing restore and settlement replay'
 mysql_fixture -e 'CREATE DATABASE polylife_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
@@ -113,8 +172,3 @@ restored="$(DB_DATABASE=polylife_restore fixture "$candidate" billing-digest)"
 DB_DATABASE=polylife_restore fixture "$candidate" settle
 [[ "$(DB_DATABASE=polylife_restore fixture "$candidate" billing-digest)" == "$billing_before" ]]
 passed 'Restored payments, subscriptions, usage, bank balance and tickets; settlement replay was idempotent'
-
-if [[ "$mixed_ok" != true ]]; then
-    phase='billing with the previous worker still running after web upgrade'
-    exit 1
-fi

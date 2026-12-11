@@ -97,7 +97,7 @@ jobs:
     name: Deploy ke VPS
     runs-on: ubuntu-latest
     needs: build-and-push
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     permissions:
       contents: read
@@ -116,9 +116,9 @@ jobs:
           port: ${{ secrets.SERVER_PORT }}
           fingerprint: ${{ secrets.SERVER_FINGERPRINT }}
           envs: GHCR_TOKEN,IMAGE_DIGEST
-          command_timeout: 18m
+          command_timeout: 32m
           script: |
             set -e
             printf '%s' "$GHCR_TOKEN" | sudo -n /usr/local/sbin/polylife-deploy login
             unset GHCR_TOKEN
-            sudo -n /usr/local/sbin/polylife-deploy deploy "$IMAGE_DIGEST"
+            sudo -n /usr/local/sbin/polylife-deploy deploy-safe "$IMAGE_DIGEST"

@@ -13,7 +13,6 @@ use App\Services\Ai\Subscription\AiEntitlementGuard;
 use App\Services\Ai\Subscription\AiSubscriptionWebhookService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Route;
 
 if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('APP_ENV') !== 'testing'
     || getenv('DB_CONNECTION') !== 'mysql' || getenv('DB_HOST') !== '127.0.0.1'
@@ -29,6 +28,7 @@ $app->make(Kernel::class)->bootstrap();
 
 $email = 'release-fixture@example.invalid';
 $order = 'POLYLIFE-RELEASE-FIXTURE';
+$fixtureKey = 'release-fixture-only';
 $command = $argv[1] ?? '';
 if ($command === 'seed-user') {
     User::factory()->create(['email' => $email]);
@@ -80,24 +80,35 @@ switch ($command) {
         break;
 
     case 'settle':
+    case 'refund-notification':
         $transaction = AiPaymentTransaction::query()->where('order_id', $order)->firstOrFail();
         $amount = $transaction->amount_idr.'.00';
-        $fixtureKey = 'release-fixture-only';
-        config(['services.midtrans.server_key' => $fixtureKey, 'services.midtrans.is_production' => false]);
         $payload = [
             'order_id' => $order,
             'status_code' => '200',
             'gross_amount' => $amount,
-            'transaction_status' => 'settlement',
+            'transaction_status' => $command === 'settle' ? 'settlement' : 'refund',
             'payment_type' => 'qris',
             'signature_key' => hash('sha512', $order.'200'.$amount.$fixtureKey),
         ];
+        if ($command === 'refund-notification') {
+            echo json_encode($payload, JSON_THROW_ON_ERROR);
+            break;
+        }
+        config(['services.midtrans.server_key' => $fixtureKey, 'services.midtrans.is_production' => false]);
         app(AiSubscriptionWebhookService::class)->handleNotification($payload);
         app(AiSubscriptionWebhookService::class)->handleNotification($payload);
         if ($transaction->fresh()->status !== 'paid'
             || UserAiSubscription::query()->where('payment_transaction_id', $transaction->id)
                 ->where('status', 'active')->count() !== 1) {
             throw new RuntimeException('Fixture settlement did not grant exactly one active subscription.');
+        }
+        break;
+
+    case 'refunded':
+        $transaction = AiPaymentTransaction::query()->where('order_id', $order)->firstOrFail();
+        if ($transaction->status !== 'refunded' || $transaction->subscription?->status !== 'cancelled') {
+            throw new RuntimeException('The webhook did not apply the fixture refund.');
         }
         break;
 
@@ -115,10 +126,6 @@ switch ($command) {
             }
         }
         echo hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
-        break;
-
-    case 'webhook-available':
-        echo Route::has('api.webhooks.midtrans') ? 'yes' : 'no';
         break;
 
     default:

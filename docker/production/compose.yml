@@ -35,20 +35,32 @@ x-app: &app
       max-size: 10m
       max-file: '3'
 
+x-release-service: &release-service
+  <<: *app
+  image: ${POLYLIFE_SERVICES_IMAGE:-${POLYLIFE_IMAGE:-ghcr.io/rizkyaa-dev/polylife-beta-release:latest}}
+
+x-http-health: &http-health
+  test: ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1/up']
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 30s
+
 services:
   app:
     <<: *app
     ports:
       - '127.0.0.1:8086:80'
-    healthcheck:
-      test: ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1/up']
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 30s
+    healthcheck: *http-health
+
+  billing-webhook:
+    <<: *release-service
+    ports:
+      - '127.0.0.1:8087:80'
+    healthcheck: *http-health
 
   queue:
-    <<: *app
+    <<: *release-service
     command: php artisan queue:work --queue=default --sleep=3 --tries=3 --timeout=90 --max-time=3600
     stop_grace_period: 100s
     healthcheck:
@@ -59,7 +71,7 @@ services:
       start_period: 15s
 
   ai-worker:
-    <<: *app
+    <<: *release-service
     command: php artisan ai:work --ai-only --queue=ai-fast,ai-compute --sleep=1 --max-time=3600
     stop_grace_period: 360s
     healthcheck:
@@ -70,7 +82,7 @@ services:
       start_period: 15s
 
   ai-worker-heavy:
-    <<: *app
+    <<: *release-service
     command: php artisan ai:work --ai-only --queue=ai-heavy,ai-fast,ai-compute --sleep=1 --max-time=3600
     stop_grace_period: 1020s
     healthcheck:
@@ -81,7 +93,7 @@ services:
       start_period: 15s
 
   scheduler:
-    <<: *app
+    <<: *release-service
     command: php artisan schedule:work
     healthcheck:
       test: ['CMD-SHELL', 'grep -qa artisan /proc/1/cmdline']
