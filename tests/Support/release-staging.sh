@@ -83,7 +83,8 @@ wait_for_http() {
 }
 
 phase='baseline schema migration and old worker smoke test'
-server_version="$(mysql_fixture -N -e 'SELECT VERSION()')"
+server_version="$(mysql_fixture -N -e 'SELECT @@version_with_update')"
+[[ "$server_version" == 8.4.13.1 ]]
 passed "MySQL server $server_version"
 (cd "$baseline"; php artisan migrate --force --no-interaction)
 fixture "$baseline" seed-user
@@ -123,11 +124,15 @@ docker exec "$STAGING_MYSQL_CONTAINER" mysqldump -uroot --single-transaction \
     --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table polylife_staging > "$dump"
 
 phase='application rollback with expanded schema'
+contracts_before="$(fixture "$candidate" subscription-digest)"
 rollback_run="$(fixture "$baseline" enqueue)"
 worker "$candidate"
 fixture "$baseline" completed "$rollback_run"
-[[ "$(fixture "$candidate" billing-digest)" == "$billing_before" ]]
-passed 'Pinned new worker completed an old web job after rollback and preserved billing rows'
+phase='rollback subscription and reset balance consistency'
+[[ "$(fixture "$candidate" subscription-digest)" == "$contracts_before" ]]
+phase='rollback usage accounting'
+[[ "$(fixture "$candidate" daily-usage)" -gt "$usage_after" ]]
+passed 'Pinned worker recorded usage after web rollback and preserved payments, subscriptions and reset balances'
 
 phase='webhook delivery during web rollback'
 serve() {

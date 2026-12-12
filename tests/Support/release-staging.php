@@ -120,9 +120,14 @@ switch ($command) {
             ->where('period_type', 'daily')->sum('total_tokens');
         break;
 
+    case 'subscription-digest':
     case 'billing-digest':
         $rows = [];
-        foreach (['ai_payment_transactions', 'user_ai_subscriptions', 'ai_usage_ledgers', 'ai_reset_banks', 'ai_reset_tickets'] as $table) {
+        $tables = ['ai_payment_transactions', 'user_ai_subscriptions', 'ai_reset_banks', 'ai_reset_tickets'];
+        if ($command === 'billing-digest') {
+            $tables[] = 'ai_usage_ledgers';
+        }
+        foreach ($tables as $table) {
             $rows[$table] = DB::table($table)->where('user_id', $user->id)->orderBy('id')->get();
             if ($rows[$table]->isEmpty()) {
                 throw new RuntimeException("Fixture is missing {$table} data.");
