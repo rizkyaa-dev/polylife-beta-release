@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  php83:
-    name: Laravel tests on PHP 8.3
+  php84:
+    name: Laravel tests on PHP 8.4
     if: github.ref == 'refs/heads/unstable-release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: pdo, pdo_mysql, pdo_sqlite, bcmath, sqlite3
       - run: composer install --no-progress --prefer-dist
       - name: Run the production workflow's PHP checks
@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 15
     services:
       mysql:
-        image: mysql:8.4
+        image: mysql:8.4.13.1
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
           MYSQL_ROOT_HOST: '%'
@@ -86,7 +86,7 @@ jobs:
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: pdo_mysql, bcmath, redis, pcntl
       - run: composer install --no-progress --prefer-dist
       - name: Verify production deployment ordering

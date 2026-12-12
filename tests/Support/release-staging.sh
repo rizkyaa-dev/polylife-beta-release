@@ -134,7 +134,8 @@ serve() {
     cd "$1/public"
     exec php -S "127.0.0.1:$2" ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php
 }
-serve "$baseline" 8086 > "$RUNNER_TEMP/polylife-baseline-web.log" 2>&1 &
+# Main now handles webhooks too. Give it a different signing key to detect misrouting.
+MIDTRANS_SIGNATURE_SECRET_KEY=baseline-webhook-fixture serve "$baseline" 8086 > "$RUNNER_TEMP/polylife-baseline-web.log" 2>&1 &
 legacy_pid=$!
 serve "$candidate" 8087 > "$RUNNER_TEMP/polylife-billing-web.log" 2>&1 &
 billing_pid=$!
@@ -148,16 +149,18 @@ sed -e 's/listen 80;/listen 127.0.0.1:18086;/' -e '/listen \[::\]:80;/d' \
 proxy_id="$(docker run -d --rm --network host -v "$proxy_config:/etc/nginx/conf.d/default.conf:ro" nginx:alpine)"
 wait_for_http http://127.0.0.1:18086/up
 
-old_response="$(curl --silent --output /dev/null --write-out '%{http_code}' \
-    --max-time 8 -H 'Accept: application/json' -X POST http://127.0.0.1:8086/api/webhooks/midtrans)"
-[[ "$old_response" == 404 ]]
+old_response="$(fixture "$candidate" refund-notification |
+    curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+        --max-time 8 -H 'Content-Type: application/json' -H 'Accept: application/json' \
+        --data-binary @- http://127.0.0.1:8086/api/webhooks/midtrans)"
+[[ "$old_response" == 403 ]]
 for _ in 1 2; do
     fixture "$candidate" refund-notification |
         curl --silent --show-error --fail --max-time 15 -H 'Content-Type: application/json' \
             -H 'Accept: application/json' --data-binary @- http://127.0.0.1:18086/api/webhooks/midtrans
     fixture "$candidate" refunded
 done
-passed 'Production proxy delivered and replayed a refund signed with the separate webhook key while the old web app returned 404'
+passed 'Production proxy delivered and replayed a signed refund rejected by the old web app'
 
 kill "$billing_pid"
 wait "$billing_pid" || true

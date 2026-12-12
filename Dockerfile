@@ -1,5 +1,5 @@
 # Dockerfile
-FROM php:8.2-fpm-alpine
+FROM php:8.4-fpm-alpine
 
 # Install dependencies sistem
 RUN apk add --no-cache \
