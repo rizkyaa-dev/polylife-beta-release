@@ -13,6 +13,7 @@ import 'package:mobile_ver/core/notifications/reminder_notification_service.dart
 import 'package:mobile_ver/core/storage/local_storage.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
 import 'package:mobile_ver/features/pengumuman/providers/pengumuman_provider.dart';
+import 'package:mobile_ver/features/reminder/models/reminder_list_item.dart';
 
 import '../models/user_model.dart';
 
@@ -39,6 +40,7 @@ class AuthController extends StateNotifier<bool> {
   final SyncService _syncService;
   final Future<bool> Function(int userId) _hasPendingOutbox;
   final Future<void> Function(int userId) _clearUserData;
+  final Future<void> Function(int userId) _clearSyncedUserData;
   final Future<void> Function(int activeUserId) _clearOtherUsersData;
 
   bool _isHandlingAuthRejection = false;
@@ -58,11 +60,14 @@ class AuthController extends StateNotifier<bool> {
            hasPendingOutboxOverride ?? AppDatabase.instance.hasPendingOutbox,
        _clearUserData =
            clearUserDataOverride ?? AppDatabase.instance.clearUserData,
+       _clearSyncedUserData =
+           clearUserDataOverride ?? AppDatabase.instance.clearSyncedUserData,
        _clearOtherUsersData =
            clearOtherUsersDataOverride ??
            AppDatabase.instance.clearOtherUsersData,
        super(false) {
     SyncService.setOnAuthRequired(_onSyncAuthRequired);
+    SyncService.onTodoReminderChanged = _onTodoReminderChanged;
     if (autoCheckAuth) {
       _checkAuthStatus();
     } else {
@@ -73,7 +78,19 @@ class AuthController extends StateNotifier<bool> {
   @override
   void dispose() {
     SyncService.setOnAuthRequired(null);
+    SyncService.onTodoReminderChanged = null;
     super.dispose();
+  }
+
+  Future<void> _onTodoReminderChanged(
+    int userId,
+    Map<String, dynamic> reminder,
+  ) async {
+    if (_isLoggingOut || ref.read(userProvider)?.id != userId) return;
+    // schedule() also cancels existing alarms when the reminder is inactive.
+    await ReminderNotificationService.instance.schedule(
+      ReminderListItem.fromJson(reminder),
+    );
   }
 
   Future<void> _onSyncAuthRequired(
@@ -84,6 +101,7 @@ class AuthController extends StateNotifier<bool> {
     if (_isLoggingOut) return;
     final currentUser =
         ref.read(userProvider) ?? await LocalStorage.getCachedUser();
+    if (currentUser?.id != userId) return;
     await _handleAuthRejection(
       statusCode: statusCode,
       message: message,
@@ -602,7 +620,7 @@ class AuthController extends StateNotifier<bool> {
         return AuthActionResult.failure(message);
       }
 
-      await _clearLocalSession(currentUser);
+      await _clearLocalSession(currentUser, discardChanges: true);
 
       return AuthActionResult.success(message);
     } on StateError catch (e) {
@@ -627,7 +645,7 @@ class AuthController extends StateNotifier<bool> {
         try {
           await _syncService.syncNow(currentUser.id);
         } catch (_) {
-          // Logout tetap membersihkan cache lokal walau sync terakhir gagal.
+          // Logout still removes the session. Unsent changes stay with the owner.
         }
       }
 
@@ -659,7 +677,8 @@ class AuthController extends StateNotifier<bool> {
 
       if (!preserveOfflineOutbox && currentUser != null) {
         await ReminderNotificationService.instance.cancelAll();
-        await _clearUserData(currentUser.id);
+        final clear = statusCode == 401 ? _clearSyncedUserData : _clearUserData;
+        await clear(currentUser.id);
       }
 
       await LocalImageCache.clearUserCaches(currentUser?.id);
@@ -674,10 +693,14 @@ class AuthController extends StateNotifier<bool> {
     }
   }
 
-  Future<void> _clearLocalSession(User? currentUser) async {
+  Future<void> _clearLocalSession(
+    User? currentUser, {
+    bool discardChanges = false,
+  }) async {
     if (currentUser != null) {
       await ReminderNotificationService.instance.cancelAll();
-      await _clearUserData(currentUser.id);
+      final clear = discardChanges ? _clearUserData : _clearSyncedUserData;
+      await clear(currentUser.id);
     }
     await LocalImageCache.clearUserCaches(currentUser?.id);
     await LocalStorage.removeToken();

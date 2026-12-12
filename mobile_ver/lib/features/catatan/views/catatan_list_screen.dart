@@ -437,17 +437,19 @@ class _CatatanListScreenState extends ConsumerState<CatatanListScreen> {
   }
 
   Future<void> _forceDelete(Catatan item) async {
-    final success = await ref
+    final result = await ref
         .read(catatanProvider.notifier)
-        .forceDeleteCatatan(item.id);
+        .purgeCatatan(item.id);
     if (!mounted) {
       return;
     }
 
-    if (success) {
+    if (result != CatatanPurgeResult.failed) {
       Navigator.of(context).pop();
       setState(() {
-        _successMessage = 'Catatan dihapus permanen.';
+        _successMessage = result == CatatanPurgeResult.queued
+            ? 'Penghapusan permanen menunggu sinkronisasi.'
+            : 'Catatan dihapus permanen.';
       });
       return;
     }

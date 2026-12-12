@@ -16,13 +16,13 @@ class TodolistReminderService
         if ($enabled) {
             $owner = User::query()->with('profile')->find($userId);
             $reminderDateTime = app(WorkspaceClock::class)
-                ->parseInputToWallClock($date . ' ' . ($time ?: '00:00'), $owner)
+                ->parseInputToWallClock($date.' '.($time ?: '00:00'), $owner)
                 ->format('Y-m-d H:i:s');
 
             if ($existingReminder) {
                 $existingReminder->update([
                     'waktu_reminder' => $reminderDateTime,
-                    'aktif' => true,
+                    'aktif' => ! $todolist->status,
                 ]);
 
                 return;
@@ -32,7 +32,7 @@ class TodolistReminderService
                 'user_id' => $userId,
                 'todolist_id' => $todolist->id,
                 'waktu_reminder' => $reminderDateTime,
-                'aktif' => true,
+                'aktif' => ! $todolist->status,
             ]);
 
             return;

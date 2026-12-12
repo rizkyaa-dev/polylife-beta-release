@@ -398,7 +398,7 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
     }
 
     if (userId > 0) {
-      await _upsertLocalTransaction(
+      final saved = await _upsertLocalTransaction(
         id: id,
         jenis: jenis,
         kategori: kategori,
@@ -407,6 +407,7 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
         tanggal: tanggal,
         action: 'update',
       );
+      if (!saved) return false;
       await fetchKeuangan(bulan: state.selectedMonth, showLoader: false);
       return true;
     }
@@ -591,7 +592,7 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
         .toList();
   }
 
-  Future<void> _upsertLocalTransaction({
+  Future<bool> _upsertLocalTransaction({
     required int? id,
     required String jenis,
     required String kategori,
@@ -609,8 +610,12 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
       'tanggal': _dateKey(tanggal),
     };
 
-    await AppDatabase.instance.transaction((txn) async {
+    final saved = await AppDatabase.instance.transaction((txn) async {
       final existing = id == null ? null : await _findLocalRowInTxn(txn, id);
+      if (action == 'update' &&
+          (existing == null || existing['deleted_locally'] == 1)) {
+        return false;
+      }
       final localUuid = existing?['local_uuid']?.toString() ?? SyncUuid.v4();
       final localIntId = existing == null
           ? _localId(localUuid)
@@ -658,9 +663,11 @@ class KeuanganNotifier extends StateNotifier<KeuanganState> {
         baseServerVersion: serverVersion,
         now: now,
       );
+      return true;
     });
 
-    unawaited(const SyncService().pushPending(userId));
+    if (saved) unawaited(const SyncService().pushPending(userId));
+    return saved;
   }
 
   Future<void> _deleteLocal(Map<String, Object?> row) async {

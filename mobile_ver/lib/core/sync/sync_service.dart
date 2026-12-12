@@ -3,18 +3,18 @@ import 'dart:math' as math;
 
 import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/network/api_client.dart';
+import 'package:mobile_ver/core/observability/app_error_reporter.dart';
 import 'package:mobile_ver/core/security/local_data_crypto.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
+import 'package:mobile_ver/core/sync/sync_receipts.dart';
+import 'package:mobile_ver/core/sync/sync_target.dart';
 import 'package:mobile_ver/core/sync/sync_uuid.dart';
 import 'package:sqflite/sqflite.dart';
 
 typedef SyncAuthRequiredCallback =
     Future<void> Function(int userId, int statusCode, String message);
 
-enum _BatchOutcome {
-  progressed,
-  halted,
-}
+enum _BatchOutcome { progressed, halted }
 
 class SyncService {
   const SyncService({
@@ -33,9 +33,15 @@ class SyncService {
   static final Map<int, Future<void>> _refreshes = {};
   static final Set<String> _inFlightOperationIds = <String>{};
   static SyncAuthRequiredCallback? _globalAuthRequiredCallback;
+  static Future<void> Function(int userId, Map<String, dynamic> reminder)?
+  onTodoReminderChanged;
 
   static const int _pushBatchSize = 25;
   static const int _maxDrainPasses = 8;
+  static const int _pullPageSize = 200;
+  static const int _maxPullPages = 100;
+  static const String _pagePrefix = 'page1.';
+  static const String _epoch = '1970-01-01T00:00:00Z';
 
   static void setOnAuthRequired(SyncAuthRequiredCallback? callback) {
     _globalAuthRequiredCallback = callback;
@@ -87,63 +93,108 @@ class SyncService {
     int userId,
     String entityType,
     String localUuid,
-  ) async {
-    if (userId <= 0 || localUuid.isEmpty) return;
-    final db = await _database;
+  ) => _serialize(userId, () async {
     final table = _tableForEntity(entityType);
-    await db.transaction((txn) async {
-      await txn.delete(
-        'sync_outbox',
-        where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
-        whereArgs: [userId, entityType, localUuid],
+    if (table == null || localUuid.isEmpty) return;
+    final db = await _database;
+    final target = SyncTarget(userId, entityType, localUuid);
+    final before = await target.outbox(db);
+    if (!before.any((row) => row['status'] == SyncStatus.conflict.wireName)) {
+      return;
+    }
+
+    final response = await _client.get(target.lookupPath);
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      await _notifyAuthRequired(
+        userId,
+        response.statusCode,
+        'Sesi berakhir. Silakan login kembali.',
       );
-      if (table != null) {
-        await txn.update(
-          table,
-          {
-            'sync_status': SyncStatus.synced.wireName,
-            'dirty_at': null,
-          },
-          where: 'user_id = ? AND local_uuid = ?',
-          whereArgs: [userId, localUuid],
+    }
+    if (response.statusCode != 200) {
+      throw const FormatException('Data konflik belum dapat diambil.');
+    }
+    final data = _decodeMap(response.body)['data'];
+    final record = data is Map ? data['record'] : null;
+    if (record is! Map<String, dynamic>) {
+      throw const FormatException('Data konflik tidak lengkap.');
+    }
+
+    final alarms = <Map<String, dynamic>>[];
+    await db.transaction((txn) async {
+      // Local edits are independent of the network queue. Never discard an
+      // edit committed after the user made the resolution decision.
+      if (!await target.unchanged(txn, before)) return;
+      final local = await target.localRow(txn, table);
+      if (local == null ||
+          local['sync_status'] != SyncStatus.conflict.wireName) {
+        return;
+      }
+      if (!SyncReceipts.matchesRecord(
+            record,
+            entityType,
+            localUuid,
+            local['server_id'] as int?,
+          ) ||
+          _toInt(record['server_version']) < _toInt(local['server_version'])) {
+        throw const FormatException(
+          'Identitas atau versi konflik tidak sesuai.',
         );
       }
+
+      await _applyServerRecord(
+        txn,
+        userId,
+        entityType,
+        record,
+        force: true,
+        onAlarmChanged: alarms.add,
+      );
+      await txn.delete(
+        'sync_outbox',
+        where: SyncTarget.outboxWhere,
+        whereArgs: target.args,
+      );
     });
-    await _pullChanges(userId);
-  }
+    for (final alarm in alarms) {
+      await onTodoReminderChanged?.call(userId, alarm);
+    }
+  });
 
   Future<void> resolveConflictKeepLocal(
     int userId,
     String entityType,
     String localUuid,
-  ) async {
-    if (userId <= 0 || localUuid.isEmpty) return;
-    final db = await _database;
+  ) => _serialize(userId, () async {
     final table = _tableForEntity(entityType);
-    if (table == null) return;
-    final rows = await db.query(
-      table,
-      where: 'user_id = ? AND local_uuid = ?',
-      whereArgs: [userId, localUuid],
-      limit: 1,
-    );
-    if (rows.isEmpty) return;
-    final latestVersion = _toInt(rows.first['server_version'], fallback: 1);
-    final now = DateTime.now().toIso8601String();
-    await db.update(
-      'sync_outbox',
-      {
-        'base_server_version': latestVersion > 0 ? latestVersion : null,
-        'status': 'pending',
-        'locked_until': null,
-        'error_message': null,
-        'updated_at': now,
-      },
-      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
-      whereArgs: [userId, entityType, localUuid],
-    );
-    await _pushPending(userId);
-  }
+    if (table == null || localUuid.isEmpty) return;
+    final target = SyncTarget(userId, entityType, localUuid);
+    final db = await _database;
+    final changed = await db.transaction((txn) async {
+      final local = await target.localRow(txn, table);
+      if (local == null ||
+          local['sync_status'] != SyncStatus.conflict.wireName) {
+        return 0;
+      }
+      final latestVersion = _toInt(local['server_version']);
+      if (latestVersion <= 0) {
+        throw const FormatException('Versi konflik tidak tersedia.');
+      }
+      return txn.update(
+        'sync_outbox',
+        {
+          'base_server_version': latestVersion,
+          'status': 'pending',
+          'locked_until': null,
+          'error_message': null,
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: '${SyncTarget.outboxWhere} AND status = ?',
+        whereArgs: [...target.args, SyncStatus.conflict.wireName],
+      );
+    });
+    if (changed > 0) await _pushPending(userId);
+  });
 
   Future<void> _serialize(int userId, Future<void> Function() action) {
     if (userId <= 0) return Future<void>.value();
@@ -197,7 +248,13 @@ class SyncService {
         final dependsOn = row['depends_on_operation_id']?.toString() ?? '';
         if (dependsOn.isNotEmpty &&
             (pendingOpIds.contains(dependsOn) ||
-                _inFlightOperationIds.contains(dependsOn))) {
+                _inFlightOperationIds.contains(dependsOn) ||
+                (await db.query(
+                  'sync_outbox',
+                  where: 'operation_id = ?',
+                  whereArgs: [dependsOn],
+                  limit: 1,
+                )).isNotEmpty)) {
           continue;
         }
 
@@ -256,12 +313,12 @@ class SyncService {
 
   Future<_BatchOutcome> _pushBatch(
     int userId,
-    List<Map<String, Object?>> rows,
+    List<Map<String, Object?>> candidates,
   ) async {
     final operations = <SyncOutboxOperation>[];
     final rowByOpId = <String, Map<String, Object?>>{};
 
-    for (final row in rows) {
+    for (final row in candidates) {
       final operation = await _outboxFromRow(row);
       if (operation == null) {
         await _markRowsFailedWithBackoff(
@@ -275,11 +332,32 @@ class SyncService {
       rowByOpId[operation.operationId] = row;
     }
 
+    // Persist the first attempt before I/O, including updates. A restart
+    // must not make a committed write look safe to coalesce.
+    final firstSends = operations.where((op) => op.attemptCount == 0);
+    if (firstSends.isNotEmpty) {
+      final superseded = <String>{};
+      await (await _database).transaction((txn) async {
+        for (final op in firstSends) {
+          final changed = await txn.update(
+            'sync_outbox',
+            {'attempt_count': 1},
+            where: 'operation_id = ?',
+            whereArgs: [op.operationId],
+          );
+          if (changed == 0) superseded.add(op.operationId);
+        }
+      });
+      operations.removeWhere((op) => superseded.contains(op.operationId));
+    }
+
     if (operations.isEmpty) {
       return _BatchOutcome.progressed;
     }
 
     final batchOpIds = operations.map((op) => op.operationId).toList();
+    // Validation errors refer to the indices of the transmitted operations.
+    final rows = [for (final id in batchOpIds) rowByOpId[id]!];
     _inFlightOperationIds.addAll(batchOpIds);
 
     try {
@@ -314,26 +392,28 @@ class SyncService {
       final rawOps = decoded['data'] is Map
           ? decoded['data']['operations']
           : null;
-      final results = rawOps is List
-          ? rawOps.whereType<Map>().toList()
-          : const <Map>[];
+      final receipts = SyncReceipts(rawOps);
 
       await (await _database).transaction((txn) async {
-        for (final rawResult in results) {
-          final result = Map<String, dynamic>.from(rawResult);
-          final operationId = result['operation_id']?.toString();
-          if (operationId == null || operationId.isEmpty) {
+        for (final op in operations) {
+          final operationId = op.operationId;
+          final result = receipts.forOperation(op);
+          if (result == null) {
+            await _markOperationInTransaction(
+              txn,
+              operationId,
+              SyncStatus.failed.wireName,
+              'Konfirmasi operasi sinkronisasi tidak lengkap.',
+              currentAttempts: op.attemptCount,
+              applyBackoff: true,
+            );
             continue;
           }
 
-          final sentRow = rowByOpId[operationId];
-          final sentAction = sentRow?['action']?.toString() ?? '';
-          final sentEntityType =
-              sentRow?['entity_type']?.toString() ??
-              result['entity_type']?.toString() ??
-              '';
-          final sentLocalUuid = sentRow?['entity_local_uuid']?.toString() ?? '';
-          final currentAttempts = _toInt(sentRow?['attempt_count']);
+          final sentAction = op.action;
+          final sentEntityType = op.entityType;
+          final sentLocalUuid = op.entityLocalUuid;
+          final currentAttempts = op.attemptCount;
 
           final status = result['status']?.toString() ?? 'failed';
           if (status == 'synced') {
@@ -358,12 +438,8 @@ class SyncService {
               result: result,
             );
           } else if (status == 'not_found') {
-            if (sentAction == 'delete') {
-              await txn.delete(
-                'sync_outbox',
-                where: 'operation_id = ?',
-                whereArgs: [operationId],
-              );
+            if (sentAction == 'delete' || sentAction == 'purge') {
+              await _finishMissingDelete(txn, op);
             } else {
               await _markOperationInTransaction(
                 txn,
@@ -377,24 +453,11 @@ class SyncService {
           } else {
             final retryable = result['retryable'] != false;
             if (!retryable) {
-              final promoted = await _tryPromoteDependentAfterFailedCreate(
+              await _rejectOperation(
                 txn,
-                userId: userId,
-                failedOperationId: operationId,
-                entityType: sentEntityType,
-                localUuid: sentLocalUuid,
-                sentAction: sentAction,
+                op,
+                _extractErrorMessage(result, 'Sync ditolak server.'),
               );
-              if (!promoted) {
-                await _markOperationInTransaction(
-                  txn,
-                  operationId,
-                  SyncStatus.rejected.wireName,
-                  _extractErrorMessage(result, 'Sync ditolak server.'),
-                  currentAttempts: currentAttempts,
-                  applyBackoff: false,
-                );
-              }
             } else {
               await _markOperationInTransaction(
                 txn,
@@ -421,6 +484,37 @@ class SyncService {
     }
   }
 
+  Future<void> _finishMissingDelete(
+    Transaction txn,
+    SyncOutboxOperation op,
+  ) async {
+    final removed = await txn.delete(
+      'sync_outbox',
+      where: 'operation_id = ?',
+      whereArgs: [op.operationId],
+    );
+    final table = _tableForEntity(op.entityType);
+    if (removed == 0 || table == null) return;
+    // A later mutation can have committed while the delete was in flight.
+    final remaining = await txn.query(
+      'sync_outbox',
+      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+      whereArgs: [op.userId, op.entityType, op.entityLocalUuid],
+      limit: 1,
+    );
+    if (remaining.isNotEmpty) return;
+    await txn.delete(
+      table,
+      where:
+          'user_id = ? AND local_uuid = ? AND sync_status = ? AND deleted_locally = 1',
+      whereArgs: [
+        op.userId,
+        op.entityLocalUuid,
+        SyncStatus.pendingDelete.wireName,
+      ],
+    );
+  }
+
   Future<_BatchOutcome> _handle422Batch(
     int userId,
     List<Map<String, Object?>> rows,
@@ -444,34 +538,18 @@ class SyncService {
       }
     }
 
-    if (operations.length == 1) {
-      await _markRowsFailedWithBackoff(
-        rows,
-        SyncStatus.rejected.wireName,
-        _messageFrom422(decoded),
-        applyBackoff: false,
-      );
-      return _BatchOutcome.progressed;
-    }
-
+    if (operations.length == 1) offendingIndices.add(0);
     if (offendingIndices.isNotEmpty) {
-      final badRows = <Map<String, Object?>>[];
-      final goodRows = <Map<String, Object?>>[];
-      for (var i = 0; i < rows.length; i++) {
-        if (offendingIndices.contains(i)) {
-          badRows.add(rows[i]);
-        } else {
-          goodRows.add(rows[i]);
+      final message = _messageFrom422(decoded);
+      await (await _database).transaction((txn) async {
+        for (final index in offendingIndices) {
+          await _rejectOperation(txn, operations[index], message);
         }
-      }
-      if (badRows.isNotEmpty) {
-        await _markRowsFailedWithBackoff(
-          badRows,
-          SyncStatus.rejected.wireName,
-          _messageFrom422(decoded),
-          applyBackoff: false,
-        );
-      }
+      });
+      final goodRows = [
+        for (var i = 0; i < rows.length; i++)
+          if (!offendingIndices.contains(i)) rows[i],
+      ];
       if (goodRows.isEmpty) {
         return _BatchOutcome.progressed;
       }
@@ -502,47 +580,42 @@ class SyncService {
       whereArgs: [operationId],
     );
 
-    final rawRecord = result['record'];
-    final record = rawRecord is Map
-        ? Map<String, dynamic>.from(rawRecord)
-        : null;
-    final resolvedLocalUuid =
-        record?['sync_uuid']?.toString().isNotEmpty == true
-        ? record!['sync_uuid'].toString()
-        : sentLocalUuid;
-
-    final remainingOutbox = resolvedLocalUuid.isEmpty
-        ? const <Map<String, Object?>>[]
-        : await txn.query(
-            'sync_outbox',
-            where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
-            whereArgs: [userId, entityType, resolvedLocalUuid],
-            orderBy: 'created_at ASC',
-          );
+    final record = result['record'] as Map<String, dynamic>;
+    final target = SyncTarget(userId, entityType, sentLocalUuid);
+    final remainingOutbox = await target.outbox(txn);
+    final serverId = record['id'] as int;
+    final serverVersion = record['server_version'] as int;
 
     if (deletedCount > 0 && remainingOutbox.isEmpty) {
-      if (record != null) {
-        await _applyServerRecord(
-          txn,
-          userId,
-          entityType,
-          record,
-          force: true,
-        );
+      // Older Flutter versions queued a generic delete for "hapus permanen".
+      // Replay that exact operation first; its soft-delete receipt supplies
+      // the version for a separate, idempotent purge.
+      if (entityType == 'catatan' &&
+          sentAction == 'delete' &&
+          record['purged'] != true) {
+        final local = await target.localRow(txn, 'catatan_local');
+        if (local?['sync_status'] == SyncStatus.pendingDelete.wireName &&
+            local?['deleted_locally'] == 1) {
+          await enqueue(
+            txn,
+            operationId: SyncUuid.v4(),
+            userId: userId,
+            entityType: entityType,
+            entityLocalUuid: sentLocalUuid,
+            entityServerId: serverId,
+            action: 'purge',
+            payload: const {},
+            baseServerVersion: serverVersion,
+          );
+          return;
+        }
       }
+      await _applyServerRecord(txn, userId, entityType, record, force: true);
       return;
     }
 
-    // Concurrent local mutation occurred while this operation was in flight:
-    // preserve local state and rebase remaining outbox ops to the new server metadata.
-    final serverId =
-        _toInt(result['server_id']) > 0
-            ? _toInt(result['server_id'])
-            : _toInt(record?['id']);
-    final serverVersion =
-        _toInt(result['server_version']) > 0
-            ? _toInt(result['server_version'])
-            : _toInt(record?['server_version'], fallback: 1);
+    // A newer local edit won while this operation was in flight.
+    final resolvedLocalUuid = sentLocalUuid;
 
     final table = _tableForEntity(entityType);
     List<Map<String, Object?>> localRows = const <Map<String, Object?>>[];
@@ -556,10 +629,7 @@ class SyncService {
       if (localRows.isNotEmpty && serverId > 0) {
         await txn.update(
           table,
-          {
-            'server_id': serverId,
-            'server_version': serverVersion,
-          },
+          {'server_id': serverId, 'server_version': serverVersion},
           where: 'user_id = ? AND local_uuid = ?',
           whereArgs: [userId, resolvedLocalUuid],
         );
@@ -598,7 +668,7 @@ class SyncService {
         'entity_type': entityType,
         'entity_local_uuid': resolvedLocalUuid,
         'entity_server_id': serverId,
-        'action': 'delete',
+        'action': entityType == 'catatan' ? 'purge' : 'delete',
         'payload_json': '{}',
         'base_server_version': serverVersion,
         'depends_on_operation_id': null,
@@ -656,17 +726,20 @@ class SyncService {
     );
 
     final table = _tableForEntity(entityType);
-    final localUuid =
-        result['client_uuid']?.toString().isNotEmpty == true
-            ? result['client_uuid'].toString()
-            : sentLocalUuid;
+    final localUuid = result['client_uuid']?.toString().isNotEmpty == true
+        ? result['client_uuid'].toString()
+        : sentLocalUuid;
     if (table == null || localUuid.isEmpty) {
       return;
     }
 
-    final latestVersion = _toInt(result['server_version']);
+    final latestVersion = _toInt(
+      result['server_version'] ?? serverRecord?['server_version'],
+    );
     final updates = <String, Object?>{
       'sync_status': SyncStatus.conflict.wireName,
+      if (entityType == 'catatan' && sentAction == 'purge')
+        'deleted_locally': 0,
     };
     if (latestVersion > 0) {
       updates['server_version'] = latestVersion;
@@ -674,124 +747,175 @@ class SyncService {
     await txn.update(
       table,
       updates,
-      where: 'local_uuid = ?',
-      whereArgs: [localUuid],
+      where: 'user_id = ? AND local_uuid = ?',
+      whereArgs: [userId, localUuid],
     );
   }
 
-  Future<bool> _tryPromoteDependentAfterFailedCreate(
-    Transaction txn, {
-    required int userId,
-    required String failedOperationId,
-    required String entityType,
-    required String localUuid,
-    required String sentAction,
-  }) async {
-    if (sentAction != 'create' || localUuid.isEmpty) {
-      return false;
+  Future<void> _rejectOperation(
+    Transaction txn,
+    SyncOutboxOperation op,
+    String message,
+  ) async {
+    final target = SyncTarget(op.userId, op.entityType, op.entityLocalUuid);
+    final pending = await target.outbox(txn);
+    final next = pending
+        .where(
+          (row) =>
+              row['depends_on_operation_id'] == op.operationId &&
+              row['status'] == 'pending' &&
+              row['attempt_count'] == 0,
+        )
+        .firstOrNull;
+    if (next == null || (op.action != 'create' && op.action != 'update')) {
+      await _markOperationInTransaction(
+        txn,
+        op.operationId,
+        SyncStatus.rejected.wireName,
+        message,
+        currentAttempts: op.attemptCount,
+        applyBackoff: false,
+      );
+      if (op.entityType == 'catatan' && op.action == 'purge' && next == null) {
+        // A definitive refusal must leave a visible note that can be retried.
+        await txn.update(
+          'catatan_local',
+          {'deleted_locally': 0, 'sync_status': SyncStatus.rejected.wireName},
+          where: 'user_id = ? AND local_uuid = ? AND sync_status = ?',
+          whereArgs: [
+            op.userId,
+            op.entityLocalUuid,
+            SyncStatus.pendingDelete.wireName,
+          ],
+        );
+      }
+      return;
     }
 
-    final existing = await txn.query(
-      'sync_outbox',
-      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
-      whereArgs: [userId, entityType, localUuid],
-      orderBy: 'created_at ASC',
-    );
-
-    final followers = existing
-        .where((row) => row['operation_id']?.toString() != failedOperationId)
-        .toList();
-    if (followers.isEmpty) {
-      return false;
-    }
-
+    // Only a definitive rejection allows a newer, unsent snapshot to replace
+    // its predecessor. An update still targets the original server version.
     await txn.delete(
       'sync_outbox',
       where: 'operation_id = ?',
-      whereArgs: [failedOperationId],
+      whereArgs: [op.operationId],
     );
-
-    final nextOpId = followers.first['operation_id']?.toString() ?? '';
-    if (nextOpId.isEmpty) {
-      return false;
-    }
-
     await txn.update(
       'sync_outbox',
       {
-        'action': followers.first['action']?.toString() == 'delete'
-            ? 'delete'
-            : 'create',
+        if (op.action == 'create') ...{
+          if (next['action'] == 'update') 'action': 'create',
+          'base_server_version': null,
+        },
         'depends_on_operation_id': null,
-        'base_server_version': null,
-        'status': 'pending',
         'locked_until': null,
         'updated_at': DateTime.now().toIso8601String(),
       },
       where: 'operation_id = ?',
-      whereArgs: [nextOpId],
+      whereArgs: [next['operation_id']],
     );
-
-    return true;
   }
 
   Future<void> _pullChanges(int userId) async {
-    final db = await _database;
-    final cursor = await _readCursor(db, userId);
-
+    var stage = 'cursor';
     try {
-      final response = await _client.get(
-        '/sync/pull?cursor=${Uri.encodeQueryComponent(cursor)}&replay_boundary=1',
-      );
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        await _notifyAuthRequired(
-          userId,
-          response.statusCode,
-          'Sesi berakhir. Silakan login kembali.',
+      final db = await _database;
+      final start = await _readCursor(db, userId);
+      var cursor = start;
+      var legacy = false;
+      final seen = {start};
+      for (var page = 0; page < _maxPullPages; page++) {
+        stage = 'network';
+        final limit = legacy ? '' : '&limit=$_pullPageSize';
+        final response = await _client.get(
+          '/sync/pull?cursor=${Uri.encodeQueryComponent(cursor)}&replay_boundary=1$limit',
         );
-        return;
-      }
-      if (response.statusCode != 200) {
-        return;
-      }
-
-      final decoded = _decodeMap(response.body);
-      final rawData = decoded['data'];
-      if (rawData is! Map) {
-        return;
-      }
-
-      final data = Map<String, dynamic>.from(rawData);
-      final rawEntities = data['entities'];
-      if (rawEntities is! Map) {
-        return;
-      }
-
-      await db.transaction((txn) async {
-        for (final entry in rawEntities.entries) {
-          final entityType = entry.key.toString();
-          final rows = entry.value is List ? entry.value as List : const [];
-          for (final rawRow in rows.whereType<Map>()) {
-            await _applyServerRecord(
-              txn,
-              userId,
-              entityType,
-              Map<String, dynamic>.from(rawRow),
-            );
-          }
+        if (response.statusCode == 401 || response.statusCode == 403) {
+          stage = 'auth';
+          await _notifyAuthRequired(
+            userId,
+            response.statusCode,
+            'Sesi berakhir. Silakan login kembali.',
+          );
+          return;
+        }
+        if (response.statusCode != 200) {
+          AppErrorReporter.recordError('sync.pull.http', response.statusCode);
+          return;
         }
 
-        final nextCursor = data['cursor']?.toString();
-        if (nextCursor != null && nextCursor.isNotEmpty) {
-          await txn.insert('sync_metadata', {
-            'key': syncCursorKey(userId),
-            'value': nextCursor,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        stage = 'decode';
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = decoded['data'] as Map<String, dynamic>;
+        final entities = data['entities'] as Map<String, dynamic>;
+        final more = data['has_more'] as bool? ?? false;
+        final next = data['cursor'] as String;
+        final timestamp = DateTime.tryParse(next) != null;
+        // Older servers truncate at a second, which cannot identify the next
+        // row. Discard that partial response and replay the original range once.
+        if (more && timestamp && !legacy) {
+          legacy = true;
+          cursor = start.startsWith(_pagePrefix) ? _epoch : start;
+          continue;
         }
-      });
-    } catch (_) {
-      return;
+        final valid = more
+            ? !legacy &&
+                  next.startsWith(_pagePrefix) &&
+                  next.length > _pagePrefix.length &&
+                  seen.add(next)
+            : timestamp;
+        if (!valid) {
+          AppErrorReporter.recordError('sync.pull.cursor', 'Invalid cursor');
+          return;
+        }
+
+        stage = 'commit';
+        final alarms = await _commitPage(db, userId, entities, next);
+        stage = 'alarm';
+        for (final reminder in alarms) {
+          await onTodoReminderChanged?.call(userId, reminder);
+        }
+        if (!more) return;
+        cursor = next;
+      }
+      // The next refresh will continue at the last committed page.
+      AppErrorReporter.recordError('sync.pull.cursor', 'Page budget reached');
+    } catch (error) {
+      // Refresh is best-effort for offline readers. Do not log response text,
+      // SQL, cursor values or user data embedded in an exception.
+      AppErrorReporter.recordError('sync.pull.$stage', error.runtimeType);
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _commitPage(
+    Database db,
+    int userId,
+    Map<String, dynamic> entities,
+    String cursor,
+  ) {
+    return db.transaction((txn) async {
+      final changedAlarms = <Map<String, dynamic>>[];
+      for (final entry in entities.entries) {
+        if (_tableForEntity(entry.key) == null) continue;
+        for (final record in entry.value as List) {
+          if (record is! Map<String, dynamic> ||
+              (record['sync_uuid'] as String?)?.isNotEmpty != true) {
+            throw const FormatException('Missing sync record identity');
+          }
+          await _applyServerRecord(
+            txn,
+            userId,
+            entry.key,
+            record,
+            onAlarmChanged: changedAlarms.add,
+          );
+        }
+      }
+      await txn.insert('sync_metadata', {
+        'key': syncCursorKey(userId),
+        'value': cursor,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return changedAlarms;
+    });
   }
 
   static Future<void> enqueue(
@@ -851,10 +975,10 @@ class SyncService {
     );
 
     if (rows.isEmpty) {
-      return '1970-01-01T00:00:00Z';
+      return _epoch;
     }
 
-    return rows.first['value']?.toString() ?? '1970-01-01T00:00:00Z';
+    return rows.first['value']?.toString() ?? _epoch;
   }
 
   Future<void> _markRowsAuthRequired(
@@ -964,7 +1088,8 @@ class SyncService {
       }
       return first.toString();
     }
-    return decoded['message']?.toString() ?? 'Payload operasi sync tidak valid.';
+    return decoded['message']?.toString() ??
+        'Payload operasi sync tidak valid.';
   }
 
   Future<void> _applyServerRecord(
@@ -973,6 +1098,7 @@ class SyncService {
     String entityType,
     Map<String, dynamic> record, {
     bool force = false,
+    void Function(Map<String, dynamic>)? onAlarmChanged,
   }) async {
     final table = _tableForEntity(entityType);
     if (table == null) {
@@ -994,7 +1120,21 @@ class SyncService {
     if (!force && existing.isNotEmpty) {
       final status = existing.first['sync_status']?.toString();
       if (status != null && status != SyncStatus.synced.wireName) {
-        return;
+        // Recover a pending delete left by an older not_found handler, but
+        // never consume a tombstone over a new edit or a queued operation.
+        if (entityType != 'catatan' ||
+            record['purged'] != true ||
+            status != SyncStatus.pendingDelete.wireName ||
+            existing.first['deleted_locally'] != 1) {
+          return;
+        }
+        final queued = await txn.query(
+          'sync_outbox',
+          where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+          whereArgs: [userId, entityType, localUuid],
+          limit: 1,
+        );
+        if (queued.isNotEmpty) return;
       }
       // A replay must never regress a newer acknowledged server version.
       final localVersion = _toInt(existing.first['server_version']);
@@ -1003,18 +1143,39 @@ class SyncService {
       }
     }
 
+    // A permanent deletion has no note payload. Dirty rows and older
+    // revisions have already been excluded by the replay checks above.
+    if (entityType == 'catatan' && record['purged'] == true) {
+      await txn.delete(
+        table,
+        where: 'user_id = ? AND local_uuid = ?',
+        whereArgs: [userId, localUuid],
+      );
+      return;
+    }
+
     final row = await _localRowFromServer(entityType, userId, record);
     if (row == null) {
       return;
     }
 
     final localId = existing.isEmpty ? null : existing.first['local_int_id'];
-    if (localId is int && (entityType == 'todolist' || entityType == 'jadwal')) {
+    if (localId is int && entityType != 'reminder') {
       // A visible offline draft can still be addressed by its original ID
       // after the server assigns an ID and before the next list refresh.
       row['local_int_id'] = localId;
     }
     await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
+    if (entityType == 'reminder' &&
+        row['target_type'] == 'todolist' &&
+        existing.isNotEmpty) {
+      final old = existing.first;
+      final wasActive = old['active'] == 1 && old['deleted_locally'] != 1;
+      final active = row['active'] == 1 && row['deleted_locally'] != 1;
+      if (wasActive != active) {
+        onAlarmChanged?.call({...record, 'active': active});
+      }
+    }
   }
 
   Future<SyncOutboxOperation?> _outboxFromRow(Map<String, Object?> row) async {
@@ -1153,22 +1314,8 @@ class SyncService {
     }
   }
 
-  static String? _tableForEntity(String entityType) {
-    switch (entityType) {
-      case 'catatan':
-        return 'catatan_local';
-      case 'keuangan':
-        return 'keuangan_local';
-      case 'todolist':
-        return 'todo_local';
-      case 'jadwal':
-        return 'jadwal_local';
-      case 'reminder':
-        return 'reminder_local';
-      default:
-        return null;
-    }
-  }
+  static String? _tableForEntity(String entityType) =>
+      syncEntityTables[entityType];
 
   static Map<String, dynamic> _decodeMap(String source) {
     try {

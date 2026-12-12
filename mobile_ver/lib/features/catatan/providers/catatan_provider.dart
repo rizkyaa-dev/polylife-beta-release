@@ -5,15 +5,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_ver/core/config/app_mode.dart';
 import 'package:mobile_ver/core/database/app_database.dart';
 import 'package:mobile_ver/core/network/api_client.dart';
+import 'package:mobile_ver/core/observability/app_error_reporter.dart';
 import 'package:mobile_ver/core/security/local_data_crypto.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
+import 'package:mobile_ver/core/sync/sync_target.dart';
 import 'package:mobile_ver/core/sync/sync_uuid.dart';
 import 'package:mobile_ver/features/auth/providers/auth_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/catatan_model.dart';
+
+enum CatatanPurgeResult { deleted, queued, failed }
 
 class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
   CatatanNotifier({required this.userId}) : super(const AsyncValue.loading()) {
@@ -202,7 +206,7 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
 
     try {
       if (userId > 0) {
-        await _upsertLocalCatatan(
+        final saved = await _upsertLocalCatatan(
           id: id,
           judul: judul,
           isi: isi,
@@ -211,6 +215,7 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
           statusSampah: null,
           action: 'update',
         );
+        if (!saved) return false;
         await fetchCatatan(showLoader: false);
         return true;
       }
@@ -246,7 +251,7 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
       if (userId > 0) {
         final row = await _findLocalRow(id);
         if (row == null) return false;
-        await _markTrashState(row, true);
+        if (!await _markTrashState(row, true)) return false;
         await fetchCatatan(showLoader: false);
         return true;
       }
@@ -277,7 +282,7 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
       if (userId > 0) {
         final row = await _findLocalRow(id);
         if (row == null) return false;
-        await _markTrashState(row, false);
+        if (!await _markTrashState(row, false)) return false;
         await fetchCatatan(showLoader: false);
         return true;
       }
@@ -292,29 +297,45 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
     }
   }
 
-  Future<bool> forceDeleteCatatan(int id) async {
+  Future<bool> forceDeleteCatatan(int id) async =>
+      await purgeCatatan(id) != CatatanPurgeResult.failed;
+
+  Future<CatatanPurgeResult> purgeCatatan(int id) async {
     if (AppMode.uiOnly) {
       final current = state.value ?? <Catatan>[];
       state = AsyncValue.data(current.where((item) => item.id != id).toList());
-      return true;
+      return CatatanPurgeResult.deleted;
     }
 
     try {
       if (userId > 0) {
         final row = await _findLocalRow(id);
-        if (row == null) return false;
+        if (row == null) return CatatanPurgeResult.failed;
+        final target = SyncTarget(
+          userId,
+          'catatan',
+          row['local_uuid'] as String,
+        );
         await _deleteLocal(row);
         await fetchCatatan(showLoader: false);
-        return true;
+        final local = await target.localRow(
+          await AppDatabase.instance.database,
+          'catatan_local',
+        );
+        if (local == null) return CatatanPurgeResult.deleted;
+        return local['sync_status'] == SyncStatus.pendingDelete.wireName
+            ? CatatanPurgeResult.queued
+            : CatatanPurgeResult.failed;
       }
 
       final response = await ApiClient.delete('/catatan/$id/force-delete');
-      if (response.statusCode == 200) {
-        return fetchCatatan(showLoader: false);
+      if (response.statusCode == 200 && await fetchCatatan(showLoader: false)) {
+        return CatatanPurgeResult.deleted;
       }
-      return false;
-    } catch (_) {
-      return false;
+      return CatatanPurgeResult.failed;
+    } catch (error) {
+      AppErrorReporter.recordError('catatan.purge', error.runtimeType);
+      return CatatanPurgeResult.failed;
     }
   }
 
@@ -402,7 +423,7 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
     return items;
   }
 
-  Future<void> _upsertLocalCatatan({
+  Future<bool> _upsertLocalCatatan({
     required int? id,
     required String judul,
     required String isi,
@@ -414,8 +435,12 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
     final now = DateTime.now().toIso8601String();
     final encryptedIsi = await LocalDataCrypto.encryptString(userId, isi);
 
-    await AppDatabase.instance.transaction((txn) async {
+    final saved = await AppDatabase.instance.transaction((txn) async {
       final existing = id == null ? null : await _findLocalRowInTxn(txn, id);
+      if (action == 'update' &&
+          (existing == null || existing['deleted_locally'] == 1)) {
+        return false;
+      }
       final localUuid = existing?['local_uuid']?.toString() ?? SyncUuid.v4();
       final localIntId = existing == null
           ? _localId(localUuid)
@@ -478,16 +503,18 @@ class CatatanNotifier extends StateNotifier<AsyncValue<List<Catatan>>> {
         baseServerVersion: serverVersion,
         now: now,
       );
+      return true;
     });
 
-    unawaited(const SyncService().pushPending(userId));
+    if (saved) unawaited(const SyncService().pushPending(userId));
+    return saved;
   }
 
-  Future<void> _markTrashState(
+  Future<bool> _markTrashState(
     Map<String, Object?> row,
     bool statusSampah,
   ) async {
-    await _upsertLocalCatatan(
+    return _upsertLocalCatatan(
       id:
           (row['server_id'] as num?)?.toInt() ??
           (row['local_int_id'] as num?)?.toInt(),

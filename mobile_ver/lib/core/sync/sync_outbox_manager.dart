@@ -9,6 +9,41 @@ import 'package:sqflite/sqflite.dart';
 class SyncOutboxManager {
   const SyncOutboxManager._();
 
+  /// An attempted write may already have advanced the server version.
+  /// Keep its exact ID and payload until replay yields the receipt.
+  static Future<String?> _retainPredecessor(
+    Transaction txn, {
+    required int userId,
+    required String entityType,
+    required String entityLocalUuid,
+  }) async {
+    final existing = await txn.query(
+      'sync_outbox',
+      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
+      whereArgs: [userId, entityType, entityLocalUuid],
+      orderBy: 'created_at ASC',
+    );
+
+    String? predecessor;
+    for (final row in existing) {
+      final opId = row['operation_id']?.toString() ?? '';
+      if (opId.isEmpty) continue;
+      final awaitingReceipt =
+          (row['attempt_count'] as num? ?? 0) > 0 &&
+          const {'pending', 'failed', 'auth_required'}.contains(row['status']);
+      if (SyncService.isOperationInFlight(opId) || awaitingReceipt) {
+        predecessor = opId;
+        continue;
+      }
+      await txn.delete(
+        'sync_outbox',
+        where: 'operation_id = ?',
+        whereArgs: [opId],
+      );
+    }
+    return predecessor;
+  }
+
   static Future<void> enqueueUpsert(
     Transaction txn, {
     required int userId,
@@ -21,33 +56,12 @@ class SyncOutboxManager {
     required int? baseServerVersion,
     required String now,
   }) async {
-    final existing = await txn.query(
-      'sync_outbox',
-      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
-      whereArgs: [userId, entityType, entityLocalUuid],
-      orderBy: 'created_at ASC',
+    final predecessor = await _retainPredecessor(
+      txn,
+      userId: userId,
+      entityType: entityType,
+      entityLocalUuid: entityLocalUuid,
     );
-
-    final inFlight = <Map<String, Object?>>[];
-    final queuedIds = <String>[];
-
-    for (final row in existing) {
-      final opId = row['operation_id']?.toString() ?? '';
-      if (opId.isEmpty) continue;
-      if (SyncService.isOperationInFlight(opId)) {
-        inFlight.add(row);
-      } else {
-        queuedIds.add(opId);
-      }
-    }
-
-    for (final opId in queuedIds) {
-      await txn.delete(
-        'sync_outbox',
-        where: 'operation_id = ?',
-        whereArgs: [opId],
-      );
-    }
 
     final normalizedServerId =
         (entityServerId != null && entityServerId > 0) ? entityServerId : null;
@@ -62,9 +76,9 @@ class SyncOutboxManager {
     final String? dependsOnOperationId;
     final int? effectiveBaseVersion;
 
-    if (inFlight.isNotEmpty) {
+    if (predecessor != null) {
       nextAction = 'update';
-      dependsOnOperationId = inFlight.last['operation_id']?.toString();
+      dependsOnOperationId = predecessor;
       effectiveBaseVersion = normalizedBaseVersion;
     } else if (currentSyncStatus == SyncStatus.pendingCreate.wireName ||
         requestedAction == 'create' ||
@@ -102,8 +116,7 @@ class SyncOutboxManager {
     });
   }
 
-  /// Returns `true` when the local row was never synced and had no in-flight
-  /// operation, so the caller can hard-delete the local row immediately.
+  /// Only a known unsent draft can be removed without a server delete.
   static Future<bool> enqueueDelete(
     Transaction txn, {
     required int userId,
@@ -114,40 +127,19 @@ class SyncOutboxManager {
     required int? baseServerVersion,
     required String now,
   }) async {
-    final existing = await txn.query(
-      'sync_outbox',
-      where: 'user_id = ? AND entity_type = ? AND entity_local_uuid = ?',
-      whereArgs: [userId, entityType, entityLocalUuid],
-      orderBy: 'created_at ASC',
+    final predecessor = await _retainPredecessor(
+      txn,
+      userId: userId,
+      entityType: entityType,
+      entityLocalUuid: entityLocalUuid,
     );
-
-    final inFlight = <Map<String, Object?>>[];
-    final queuedIds = <String>[];
-
-    for (final row in existing) {
-      final opId = row['operation_id']?.toString() ?? '';
-      if (opId.isEmpty) continue;
-      if (SyncService.isOperationInFlight(opId)) {
-        inFlight.add(row);
-      } else {
-        queuedIds.add(opId);
-      }
-    }
-
-    for (final opId in queuedIds) {
-      await txn.delete(
-        'sync_outbox',
-        where: 'operation_id = ?',
-        whereArgs: [opId],
-      );
-    }
 
     final normalizedServerId =
         (entityServerId != null && entityServerId > 0) ? entityServerId : null;
 
     if (currentSyncStatus == SyncStatus.pendingCreate.wireName &&
         normalizedServerId == null &&
-        inFlight.isEmpty) {
+        predecessor == null) {
       return true;
     }
 
@@ -164,12 +156,10 @@ class SyncOutboxManager {
       'entity_type': entityType,
       'entity_local_uuid': entityLocalUuid,
       'entity_server_id': normalizedServerId,
-      'action': 'delete',
+      'action': entityType == 'catatan' ? 'purge' : 'delete',
       'payload_json': '{}',
       'base_server_version': normalizedBaseVersion,
-      'depends_on_operation_id': inFlight.isNotEmpty
-          ? inFlight.last['operation_id']?.toString()
-          : null,
+      'depends_on_operation_id': predecessor,
       'status': 'pending',
       'attempt_count': 0,
       'schema_version': 1,

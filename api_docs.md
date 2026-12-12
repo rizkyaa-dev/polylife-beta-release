@@ -405,6 +405,29 @@ Detail pengumuman tunggal yang visible untuk user login.
 
 ---
 
+## 4) Sinkronisasi perangkat (protected)
+
+### GET `/sync/pull`
+
+- Gunakan `limit` antara 1 dan 1000 per jenis data. Tanpa `limit`, respons tetap memuat seluruh perubahan.
+- Kirim `cursor` terakhir dari akun yang sama dan `replay_boundary=1` untuk membaca ulang detik terakhir. Abaikan versi lama dan pertahankan perubahan lokal yang belum terkirim.
+- Saat `data.has_more` bernilai `true`, kembalikan `data.cursor` apa adanya pada permintaan berikutnya. Nilai sementara berawalan `page1.` menyimpan posisi tiap jenis data. Hanya cursor akhir berupa waktu ISO 8601. Simpan data dan cursor satu halaman dalam satu transaksi lokal.
+- Server menetapkan batas waktu pembacaan sebelum memindai jenis data pertama. Semua halaman dalam satu rangkaian memakai batas yang sama. Perubahan setelah batas akan ikut pada sinkronisasi berikutnya.
+- Untuk menyelesaikan konflik, kirim `lookup_type` dan `lookup_uuid` bersama tanpa cursor. Respons berisi `data.record` milik akun aktif atau HTTP 404 jika data tidak ditemukan. Terapkan record yang identitas dan versinya sesuai dalam transaksi yang sama dengan penyelesaian konflik. Cursor utama tetap berlaku.
+- Catatan yang dihapus permanen ditandai `purged=true`, disertai ID, UUID, versi, dan waktu penghapusan tanpa isi catatan. Penanda tersedia untuk penghapusan melalui versi server ini setelah migrasi.
+
+### POST `/sync/push`
+
+Untuk memindahkan catatan ke Sampah atau memulihkannya, gunakan `update` dengan `status_sampah`. Untuk menghapus permanen, kirim `action=purge` khusus `catatan` dengan `client_uuid`, `server_id` dan `base_server_version` terakhir. Respons sukses memuat penanda `purged=true`. Operasi `delete` generik tetap menggunakan penghapusan lunak.
+
+Cocokkan setiap hasil dengan satu `operation_id` dalam batch yang dikirim. Jika hasil hilang, ganda, atau tidak sesuai dengan identitas data, pertahankan operasi untuk dicoba lagi setelah jeda. Hasil valid lain tetap dapat diproses.
+
+Setelah koneksi putus, kirim ulang operasi yang sama dengan `operation_id` dan isi asli. Setelah respons diterima, kirim perubahan berikutnya sebagai operasi baru dengan `server_id` dan `base_server_version` yang diterima. Jika pembuatan catatan memakai UUID lama dengan isi berbeda, server mengembalikan `conflict` agar perangkat dapat mempertahankan draf.
+
+### Pemeliharaan bukti sinkronisasi
+
+Server mengenkripsi salinan catatan dalam bukti operasi baru dan tetap membaca format lama. Setelah seluruh instance API mendukung format baru, `php artisan sync:protect-note-receipts` mengenkripsi bukti lama secara bertahap. Perintah ini boleh diulang. Simpan kunci enkripsi aplikasi sesuai prosedur pemulihan yang berlaku.
+
 ## Quick Test with cURL
 
 ### Login

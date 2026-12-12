@@ -68,35 +68,29 @@ class AppDatabase {
   }
 
   Future<bool> hasPendingOutbox(int userId) async {
-    if (userId <= 0) {
-      return false;
-    }
+    if (userId <= 0) return false;
+    return _hasOutbox(await database, userId);
+  }
 
-    final db = await database;
+  // Conflict and rejection still represent work owned only by this device.
+  Future<bool> _hasOutbox(DatabaseExecutor db, int userId) async {
     final rows = await db.query(
       'sync_outbox',
       columns: ['operation_id'],
-      where: 'user_id = ? AND status IN (?, ?, ?)',
-      whereArgs: [userId, 'pending', 'failed', 'auth_required'],
+      where: 'user_id = ?',
+      whereArgs: [userId],
       limit: 1,
     );
-
     return rows.isNotEmpty;
   }
 
   Future<void> clearOtherUsersData(int activeUserId) async {
-    if (activeUserId <= 0) {
-      return;
-    }
-
-    final otherUserIds = <int>{};
+    if (activeUserId <= 0) return;
+    final unusedKeys = <int>{};
     await transaction((txn) async {
-      for (final table in const [
-        'catatan_local',
-        'keuangan_local',
-        'todo_local',
-        'jadwal_local',
-        'reminder_local',
+      final otherUserIds = <int>{};
+      for (final table in [
+        ...syncEntityTables.values,
         'pengumuman_local',
         'sync_outbox',
       ]) {
@@ -109,52 +103,67 @@ class AppDatabase {
         );
         for (final row in rows) {
           final uid = (row['user_id'] as num?)?.toInt();
-          if (uid != null && uid > 0) {
-            otherUserIds.add(uid);
-          }
+          if (uid != null && uid > 0) otherUserIds.add(uid);
         }
-        await txn.delete(table, where: 'user_id != ?', whereArgs: [activeUserId]);
       }
-
       for (final otherId in otherUserIds) {
-        await txn.delete(
-          'sync_metadata',
-          where: 'key = ?',
-          whereArgs: [syncCursorKey(otherId)],
-        );
+        if (await _clearCache(txn, otherId)) unusedKeys.add(otherId);
       }
     });
-
-    for (final otherId in otherUserIds) {
+    for (final otherId in unusedKeys) {
       await LocalDataCrypto.deleteUserKey(otherId);
     }
   }
 
-  Future<void> clearUserData(int userId) async {
-    if (userId <= 0) {
-      return;
-    }
+  Future<void> clearSyncedUserData(int userId) =>
+      _clearUser(userId, discardOutbox: false);
 
-    await transaction((txn) async {
-      for (final table in const [
-        'catatan_local',
-        'keuangan_local',
-        'todo_local',
-        'jadwal_local',
-        'reminder_local',
-        'pengumuman_local',
-        'sync_outbox',
-      ]) {
-        await txn.delete(table, where: 'user_id = ?', whereArgs: [userId]);
+  Future<void> clearUserData(int userId) =>
+      _clearUser(userId, discardOutbox: true);
+
+  Future<void> _clearUser(int userId, {required bool discardOutbox}) async {
+    if (userId <= 0) return;
+    final unused = await transaction((txn) async {
+      if (discardOutbox) {
+        await txn.delete(
+          'sync_outbox',
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
       }
-      await txn.delete(
-        'sync_metadata',
-        where: 'key = ?',
-        whereArgs: [syncCursorKey(userId)],
-      );
+      return _clearCache(txn, userId);
     });
+    if (unused) await LocalDataCrypto.deleteUserKey(userId);
+  }
 
-    await LocalDataCrypto.deleteUserKey(userId);
+  // Check and prune in the same transaction. Keep only outstanding rows
+  // and their encryption key. A fresh login must rebuild the clean cache.
+  Future<bool> _clearCache(Transaction txn, int userId) async {
+    final pending = await _hasOutbox(txn, userId);
+    for (final entry in syncEntityTables.entries) {
+      await txn.delete(
+        entry.value,
+        where: pending
+            ? 'user_id = ? AND local_uuid NOT IN (SELECT entity_local_uuid '
+                  'FROM sync_outbox WHERE user_id = ? AND entity_type = ?)'
+            : 'user_id = ?',
+        whereArgs: [
+          userId,
+          if (pending) ...[userId, entry.key],
+        ],
+      );
+    }
+    await txn.delete(
+      'pengumuman_local',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+    );
+    await txn.delete(
+      'sync_metadata',
+      where: 'key = ?',
+      whereArgs: [syncCursorKey(userId)],
+    );
+    return !pending;
   }
 
   Future<void> _create(Database db, int version) async {

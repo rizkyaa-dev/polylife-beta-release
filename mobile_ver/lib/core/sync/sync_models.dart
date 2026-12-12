@@ -1,5 +1,13 @@
 String syncCursorKey(int userId) => 'sync_cursor:$userId';
 
+const syncEntityTables = <String, String>{
+  'catatan': 'catatan_local',
+  'keuangan': 'keuangan_local',
+  'todolist': 'todo_local',
+  'jadwal': 'jadwal_local',
+  'reminder': 'reminder_local',
+};
+
 enum SyncStatus {
   synced,
   pendingCreate,

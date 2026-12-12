@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Catatan\DeleteCatatanAction;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\CatatanResource;
 use App\Http\Resources\Api\JadwalResource;
@@ -9,20 +10,25 @@ use App\Http\Resources\Api\KeuanganResource;
 use App\Http\Resources\Api\ReminderItemResource;
 use App\Http\Resources\Api\TodolistResource;
 use App\Models\Catatan;
+use App\Models\CatatanDeletion;
 use App\Models\Jadwal;
 use App\Models\Keuangan;
 use App\Models\Reminder;
 use App\Models\SyncOperation;
 use App\Models\Todolist;
+use App\Models\User;
 use App\Services\Jadwal\KuliahScheduleService;
 use App\Services\Reminder\ReminderPayloadService;
 use App\Services\Reminder\TodolistReminderService;
+use App\Services\Sync\SyncPullCursor;
+use App\Support\Time\WorkspaceClock;
 use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -47,6 +53,7 @@ class SyncController extends Controller
         private readonly KuliahScheduleService $kuliahScheduleService,
         private readonly ReminderPayloadService $reminderPayloadService,
         private readonly TodolistReminderService $todolistReminderService,
+        private readonly DeleteCatatanAction $deleteCatatan,
     ) {}
 
     public function push(Request $request): JsonResponse
@@ -55,12 +62,18 @@ class SyncController extends Controller
             'operations' => ['required', 'array', 'max:'.self::MAX_PUSH_OPERATIONS],
             'operations.*.operation_id' => ['required', 'uuid'],
             'operations.*.entity_type' => ['required', Rule::in(array_keys($this->models))],
-            'operations.*.action' => ['required', Rule::in(['create', 'update', 'delete', 'restore'])],
-            'operations.*.client_uuid' => ['nullable', 'uuid'],
+            'operations.*.action' => ['required', Rule::in(['create', 'update', 'delete', 'restore', 'purge'])],
+            'operations.*.client_uuid' => ['required_if:operations.*.action,purge', 'nullable', 'uuid'],
             'operations.*.server_id' => ['nullable', 'integer', 'min:1'],
             'operations.*.base_server_version' => ['nullable', 'integer', 'min:1'],
             'operations.*.payload' => ['nullable', 'array'],
         ])->validate();
+
+        foreach ($validated['operations'] as $index => $operation) {
+            if ($operation['action'] === 'purge' && $operation['entity_type'] !== 'catatan') {
+                throw ValidationException::withMessages(["operations.$index.action" => 'Hapus permanen hanya untuk catatan.']);
+            }
+        }
 
         $results = [];
         foreach ($validated['operations'] as $operation) {
@@ -78,47 +91,29 @@ class SyncController extends Controller
     public function pull(Request $request): JsonResponse
     {
         $userId = $request->user()->id;
-        $cursor = $this->parseCursor($request->query('cursor'));
+        if ($request->hasAny(['lookup_type', 'lookup_uuid'])) {
+            return $this->lookupConflict($request, $userId);
+        }
+
+        $cursor = SyncPullCursor::read($request->query('cursor'), $request->boolean('replay_boundary'), array_keys($this->models));
         $limit = min(max((int) $request->integer('limit', 0), 0), 1000);
-        $replayBoundary = $request->boolean('replay_boundary');
-        $nextCursor = $cursor->copy();
-        $truncatedCursor = null;
         $hasMore = false;
         $entities = [];
 
         foreach (array_keys($this->models) as $entityType) {
-            $query = $this->queryChangedRows($entityType, $userId, $cursor, $replayBoundary);
-            if ($limit > 0) {
-                $rows = $query->limit($limit + 1)->get();
-                if ($rows->count() > $limit) {
-                    $hasMore = true;
-                    $rows = $rows->take($limit)->values();
-                    $lastUpdated = $rows->last()?->updated_at ? Carbon::parse($rows->last()->updated_at) : null;
-                    if ($lastUpdated && ($truncatedCursor === null || $lastUpdated->lessThan($truncatedCursor))) {
-                        $truncatedCursor = $lastUpdated->copy();
-                    }
-                }
-            } else {
-                $rows = $query->get();
+            $rows = $this->changedRows($entityType, $userId, $cursor, $limit);
+            if ($limit && $rows->count() > $limit) {
+                $hasMore = true;
+                $rows = $rows->take($limit);
             }
-
+            if ($last = $rows->last()) {
+                $cursor->advance($entityType, $last->updated_at, $last->id);
+            }
             $entities[$entityType] = $this->serializeCollection($entityType, $rows, $userId);
-
-            foreach ($rows as $row) {
-                $updatedAt = $row->updated_at ? Carbon::parse($row->updated_at) : null;
-                if ($updatedAt && $updatedAt->greaterThan($nextCursor)) {
-                    $nextCursor = $updatedAt->copy();
-                }
-            }
-        }
-
-        // Never advance the shared multi-entity cursor past the earliest truncated entity boundary.
-        if ($hasMore && $truncatedCursor !== null) {
-            $nextCursor = $truncatedCursor->greaterThan($cursor) ? $truncatedCursor : $cursor->copy();
         }
 
         $data = [
-            'cursor' => $nextCursor->toIso8601String(),
+            'cursor' => $cursor->encode($hasMore),
             'entities' => $entities,
         ];
         if ($limit > 0) {
@@ -128,6 +123,24 @@ class SyncController extends Controller
         return response()->json([
             'data' => $data,
         ]);
+    }
+
+    // A dirty row can predate the workspace cursor. Resolve it independently.
+    private function lookupConflict(Request $request, int $userId): JsonResponse
+    {
+        $lookup = Validator::make($request->query(), [
+            'lookup_type' => ['required', Rule::in(array_keys($this->models))],
+            'lookup_uuid' => ['required', 'uuid'],
+        ])->validate();
+        $type = $lookup['lookup_type'];
+        $uuid = $lookup['lookup_uuid'];
+        $record = $this->models[$type]::withTrashed()->where('user_id', $userId)->where('sync_uuid', $uuid)->first();
+        if (! $record && $type === 'catatan') {
+            $record = CatatanDeletion::where('user_id', $userId)->where('sync_uuid', $uuid)->first();
+        }
+        abort_unless($record, 404);
+
+        return response()->json(['data' => ['record' => $this->serializeRecord($type, $record)]]);
     }
 
     /**
@@ -142,11 +155,7 @@ class SyncController extends Controller
             ->first();
 
         if ($existing && $existing->status === 'synced') {
-            return $existing->response_json ?: [
-                'operation_id' => $operation['operation_id'],
-                'entity_type' => $operation['entity_type'],
-                'status' => 'synced',
-            ];
+            return $this->replay($existing, $operation);
         }
 
         try {
@@ -192,8 +201,8 @@ class SyncController extends Controller
                 ->where('status', 'synced')
                 ->first();
 
-            if ($committed && is_array($committed->response_json)) {
-                return $committed->response_json;
+            if ($committed) {
+                return $this->replay($committed, $operation);
             }
 
             if (($operation['action'] ?? null) === 'create' && ! empty($operation['client_uuid'])) {
@@ -203,7 +212,7 @@ class SyncController extends Controller
                     (string) $operation['client_uuid']
                 );
                 if ($existingRecord) {
-                    return $this->successResult($operation, $existingRecord);
+                    return $this->existingCreate($operation, $existingRecord);
                 }
             }
 
@@ -253,7 +262,13 @@ class SyncController extends Controller
 
             $existing = $this->findByClientUuid($entityType, $userId, $clientUuid);
             if ($existing) {
-                return $this->successResult($operation, $existing);
+                return $this->existingCreate($operation, $existing);
+            }
+            if ($entityType === 'catatan') {
+                $deleted = CatatanDeletion::where('user_id', $userId)->where('sync_uuid', $clientUuid)->first();
+                if ($deleted) {
+                    return $this->conflict($operation, $deleted);
+                }
             }
 
             $record = $this->createRecord($entityType, $userId, $clientUuid, $payload);
@@ -262,6 +277,17 @@ class SyncController extends Controller
         }
 
         $record = $this->findTargetRecord($entityType, $userId, $operation);
+        if ($action === 'purge') {
+            if ($record && $record->sync_uuid !== $clientUuid) {
+                return $this->failedResult($operation, 'Identitas catatan berubah.', retryable: false);
+            }
+            if (! $record) {
+                $deleted = CatatanDeletion::where('user_id', $userId)->where('sync_uuid', $clientUuid)->first();
+                if ($deleted) {
+                    return $this->successResult($operation, $deleted);
+                }
+            }
+        }
         if (! $record) {
             return $this->failedResult(
                 $operation,
@@ -282,18 +308,14 @@ class SyncController extends Controller
 
         $baseVersion = $operation['base_server_version'] ?? null;
         if ($baseVersion !== null && (int) $baseVersion !== (int) ($record->server_version ?? 1)) {
-            return [
-                'operation_id' => $operation['operation_id'],
-                'entity_type' => $entityType,
-                'status' => 'conflict',
-                'server_id' => (int) $record->id,
-                'client_uuid' => (string) $record->sync_uuid,
-                'server_version' => (int) ($record->server_version ?? 1),
-                'server_record' => $this->serializeRecord($entityType, $record),
-                'error' => [
-                    'message' => 'Record sudah berubah di server.',
-                ],
-            ];
+            return $this->conflict($operation, $record);
+        }
+
+        if ($action === 'purge' && $record instanceof Catatan) {
+            ($this->deleteCatatan)($record);
+            $deleted = CatatanDeletion::where('user_id', $userId)->findOrFail($record->id);
+
+            return $this->successResult($operation, $deleted);
         }
 
         if ($action === 'delete') {
@@ -426,8 +448,8 @@ class SyncController extends Controller
     private function saveJadwal(?Model $record, int $userId, string $clientUuid, array $payload): Jadwal
     {
         $validated = $this->validatePayload('jadwal', $payload);
-        $clock = app(\App\Support\Time\WorkspaceClock::class);
-        $owner = \App\Models\User::query()->with('profile')->find($userId);
+        $clock = app(WorkspaceClock::class);
+        $owner = User::query()->with('profile')->find($userId);
         $startAt = $clock->parseInputToWallClock((string) $validated['start_at'], $owner);
         $endAt = $clock->parseInputToWallClock((string) $validated['end_at'], $owner);
         $jadwal = $record instanceof Jadwal
@@ -598,24 +620,33 @@ class SyncController extends Controller
             ->lockForUpdate();
     }
 
-    private function queryChangedRows(string $entityType, int $userId, Carbon $cursor, bool $replayBoundary = false)
+    private function changedRows(string $entityType, int $userId, SyncPullCursor $cursor, int $limit): Collection
     {
         $class = $this->models[$entityType];
-        $query = $class::query()
-            ->withTrashed()
-            ->where('user_id', $userId)
-            // Version-aware clients can replay second-precision timestamps safely.
-            ->where('updated_at', $replayBoundary ? '>=' : '>', $cursor)
-            ->orderBy('updated_at')
-            ->orderBy('id');
-
+        $query = $class::query()->withTrashed()->where('user_id', $userId);
         if ($entityType === 'todolist') {
             $query->with('reminders');
         } elseif ($entityType === 'reminder') {
             $query->with(['todolist', 'tugas', 'jadwal', 'kegiatan']);
         }
 
-        return $query;
+        $cursor->apply($query, $entityType);
+        $rows = $query->when($limit, fn ($q) => $q->limit($limit + 1))->get();
+        if ($entityType !== 'catatan') {
+            return $rows;
+        }
+
+        // Both streams use the original note ID and the same keyset. Bound
+        // each indexed scan before merging so the limit applies to both.
+        $deleted = CatatanDeletion::where('user_id', $userId);
+        $cursor->apply($deleted, $entityType);
+        $purges = $deleted->when($limit, fn ($q) => $q->limit($limit + 1))->get();
+        if ($purges->isEmpty()) {
+            return $rows;
+        }
+
+        return $rows->toBase()->concat($purges)->keyBy('id')
+            ->sortBy([['updated_at', 'asc'], ['id', 'asc']])->values();
     }
 
     /**
@@ -641,6 +672,10 @@ class SyncController extends Controller
      */
     private function serializeRecord(string $entityType, Model $record, bool $matkulPreloaded = false): array
     {
+        if ($record instanceof CatatanDeletion) {
+            return $record->syncRecord();
+        }
+
         if (! $matkulPreloaded && $entityType === 'jadwal' && $record instanceof Jadwal) {
             $this->kuliahScheduleService->appendMatkulDetailsForUser([$record], (int) $record->user_id);
         }
@@ -702,18 +737,46 @@ class SyncController extends Controller
         ];
     }
 
-    private function parseCursor(mixed $rawCursor): Carbon
+    private function replay(SyncOperation $receipt, array $operation): array
     {
-        $value = trim((string) ($rawCursor ?? ''));
-        if ($value === '') {
-            return Carbon::createFromTimestamp(0);
+        if ($response = $receipt->response_json) {
+            return $response;
+        }
+        if ($receipt->entity_type === 'catatan') {
+            $deleted = CatatanDeletion::where('user_id', $receipt->user_id)->findOrFail($receipt->entity_id);
+
+            return $this->successResult($operation, $deleted);
         }
 
-        try {
-            return Carbon::parse($value);
-        } catch (\Throwable) {
-            return Carbon::createFromTimestamp(0);
+        return ['operation_id' => $operation['operation_id'], 'entity_type' => $receipt->entity_type, 'status' => 'synced'];
+    }
+
+    private function existingCreate(array $operation, Model $existing): array
+    {
+        // Same operation ID is a replay. A new operation ID with the same
+        // draft UUID can represent an edit made after a lost acknowledgement.
+        if ($existing instanceof Catatan) {
+            $payload = $this->validatePayload('catatan', $operation['payload'] ?? []);
+            if ($existing->trashed() || $existing->judul !== trim($payload['judul'])
+                || $existing->isi !== $payload['isi'] || $existing->tanggal->toDateString() !== $payload['tanggal']
+                || $existing->status_sampah !== (bool) ($payload['status_sampah'] ?? false)
+                || $existing->show_preview !== (bool) ($payload['show_preview'] ?? false)) {
+                return $this->conflict($operation, $existing);
+            }
         }
+
+        return $this->successResult($operation, $existing);
+    }
+
+    private function conflict(array $operation, Model $record): array
+    {
+        $result = $this->successResult($operation, $record);
+        $result['status'] = 'conflict';
+        $result['server_record'] = $result['record'];
+        unset($result['record']);
+        $result['error'] = ['message' => 'Record sudah berubah di server.'];
+
+        return $result;
     }
 
     private function typeToJenis(string $type): string

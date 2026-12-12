@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:mobile_ver/core/observability/app_error_reporter.dart';
 import 'package:mobile_ver/core/storage/local_storage.dart';
 import 'package:mobile_ver/core/sync/sync_models.dart';
 import 'package:mobile_ver/core/sync/sync_outbox_manager.dart';
 import 'package:mobile_ver/core/sync/sync_service.dart';
+import 'package:mobile_ver/features/todo/repositories/offline_first_todo_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -56,6 +58,240 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(secureStorageChannel, null);
+  });
+
+  for (final action in ['update', 'delete']) {
+    test('lost create acknowledgement preserves a later $action', () async {
+      final db = _ResilienceMemoryDatabase();
+      final client = _LostCreateAckClient();
+      final sync = SyncService(client: client, database: db);
+      db.table('todo_local').add({
+        'local_uuid': 'draft',
+        'user_id': 1,
+        'title': 'First',
+        'sync_status': SyncStatus.pendingCreate.wireName,
+      });
+      await SyncOutboxManager.enqueueUpsert(
+        db,
+        userId: 1,
+        entityType: 'todolist',
+        entityLocalUuid: 'draft',
+        entityServerId: null,
+        currentSyncStatus: SyncStatus.pendingCreate.wireName,
+        requestedAction: 'create',
+        payload: {'nama_item': 'First'},
+        baseServerVersion: null,
+        now: _cursor,
+      );
+      await sync.pushPending(1);
+      final first = db.table('sync_outbox').single;
+      expect(first['status'], 'failed');
+      expect(client.serverTodos.values.single['nama_item'], 'First');
+      if (action == 'update') {
+        db.table('todo_local').single['title'] = 'Edited';
+        await SyncOutboxManager.enqueueUpsert(
+          db,
+          userId: 1,
+          entityType: 'todolist',
+          entityLocalUuid: 'draft',
+          entityServerId: null,
+          currentSyncStatus: SyncStatus.pendingCreate.wireName,
+          requestedAction: action,
+          payload: {'nama_item': 'Edited'},
+          baseServerVersion: null,
+          now: _cursor,
+        );
+      } else {
+        final dropLocal = await SyncOutboxManager.enqueueDelete(
+          db,
+          userId: 1,
+          entityType: 'todolist',
+          entityLocalUuid: 'draft',
+          entityServerId: null,
+          currentSyncStatus: SyncStatus.pendingCreate.wireName,
+          baseServerVersion: null,
+          now: _cursor,
+        );
+        expect(dropLocal, isFalse);
+        db.table('todo_local').single['deleted_locally'] = 1;
+      }
+      // Simulate backoff expiry, never sleep or force the order of requests.
+      first['locked_until'] = null;
+      await sync.pushPending(1);
+      final saved = client.serverTodos.values.single;
+      if (action == 'update') {
+        expect(saved['nama_item'], 'Edited');
+        expect(db.table('todo_local').single['title'], 'Edited');
+      } else {
+        expect(saved['deleted_at'], isNotNull);
+      }
+      expect(client.replayedOperation, first['operation_id']);
+      expect(db.table('sync_outbox'), isEmpty);
+    });
+  }
+
+  test('permanent delete removes only clean cached notes', () async {
+    final db = _ResilienceMemoryDatabase();
+    for (final id in ['clean', 'dirty']) {
+      db.table('catatan_local').add({
+        'user_id': 1,
+        'local_uuid': id,
+        'sync_status': id == 'clean' ? 'synced' : 'pending_update',
+        'judul': 'Offline',
+        'server_version': 1,
+      });
+    }
+    final client = _PullClient({
+      'catatan': [
+        for (final id in ['clean', 'dirty'])
+          {
+            'sync_uuid': id,
+            'server_version': 2,
+            'deleted_at': _cursor,
+            'purged': true,
+          },
+      ],
+    });
+    await SyncService(client: client, database: db).pullChanges(1);
+    final draft = db.table('catatan_local').single;
+    expect(draft['local_uuid'], 'dirty');
+    expect(draft['judul'], 'Offline');
+    expect(db.table('sync_metadata').single['value'], _cursor);
+  });
+
+  group('paged pull', () {
+    const epoch = '1970-01-01T00:00:00Z';
+    const token = 'page1.first';
+    late _ResilienceMemoryDatabase db;
+
+    setUp(() {
+      db = _ResilienceMemoryDatabase();
+      AppErrorReporter.clearForTest();
+    });
+    tearDown(AppErrorReporter.clearForTest);
+
+    test('commits two pages sharing a timestamp and finishes at ISO', () async {
+      final client = _PagedClient([
+        _page([1, 2], token, more: true),
+        _page([3], _cursor),
+      ]);
+      await SyncService(client: client, database: db).pullChanges(1);
+      expect(client.cursors, [epoch, token]);
+      expect(client.queries.every((q) => q['replay_boundary'] == '1'), isTrue);
+      expect(client.queries.every((q) => int.parse(q['limit']!) > 0), isTrue);
+      expect(db.table('todo_local'), hasLength(3));
+      expect(db.table('sync_metadata').single['value'], _cursor);
+    });
+
+    test('legacy truncated results restart once at original cursor', () async {
+      final client = _PagedClient([
+        _page([1], _cursor, more: true),
+        _page([1, 2], _cursor),
+      ]);
+      await SyncService(client: client, database: db).pullChanges(1);
+      expect(client.cursors, [epoch, epoch]);
+      expect(client.queries.first.containsKey('limit'), isTrue);
+      expect(client.queries.last.containsKey('limit'), isFalse);
+      expect(db.table('todo_local'), hasLength(2));
+    });
+
+    for (final entry in {
+      'repeated cursor': _page([2], token, more: true),
+      'missing cursor': _page([2], null, more: true),
+      'HTTP error': http.Response('private-error-body', 503),
+      'malformed response': http.Response('private-error-body', 200),
+      'record without a sync id': http.Response(
+        '{"data":{"entities":{"todolist":[{}]},"cursor":"$_cursor"}}',
+        200,
+      ),
+    }.entries) {
+      test('resumes from last committed page after ${entry.key}', () async {
+        final client = _PagedClient([
+          _page([1], token, more: true),
+          entry.value,
+          _page([2], _cursor),
+        ]);
+        final sync = SyncService(client: client, database: db);
+        await sync.pullChanges(1);
+        expect(client.cursors, [epoch, token]);
+        expect(db.table('todo_local'), hasLength(1));
+        expect(db.table('sync_metadata').single['value'], token);
+        final error = AppErrorReporter.recentErrors.single;
+        expect(error.source, startsWith('sync.pull'));
+        expect(error.message, isNot(contains('private-error-body')));
+        await sync.pullChanges(1);
+        expect(client.cursors, [epoch, token, token]);
+        expect(db.table('todo_local'), hasLength(2));
+        expect(db.table('sync_metadata').single['value'], _cursor);
+      });
+    }
+  });
+
+  test('todo alarm state changes are delivered once after commit', () async {
+    final db = _ResilienceMemoryDatabase();
+    db.table('reminder_local').add({
+      'local_uuid': 'alarm',
+      'user_id': 1,
+      'sync_status': 'synced',
+      'active': 1,
+      'server_version': 3,
+    });
+    final changes = <bool>[];
+    SyncService.onTodoReminderChanged = (userId, reminder) async {
+      expect(userId, 1);
+      expect(db.table('sync_metadata').single['value'], _cursor);
+      changes.add(reminder['active'] as bool);
+    };
+    addTearDown(() => SyncService.onTodoReminderChanged = null);
+    final record = {
+      'id': 9,
+      'sync_uuid': 'alarm',
+      'target_type': 'todolist',
+      'active': false,
+      'server_version': 2,
+    };
+    final client = _PullClient({'reminder': [record]});
+    final sync = SyncService(client: client, database: db);
+    await sync.pullChanges(1); // Stale revision cannot cancel an alarm.
+    expect(changes, isEmpty);
+    record['server_version'] = 4;
+    await sync.pullChanges(1);
+    await sync.pullChanges(1); // Cursor replay.
+    expect(changes, [false]);
+    record['active'] = true;
+    record['server_version'] = 5;
+    await sync.pullChanges(1);
+    expect(changes, [false, true]);
+  });
+
+  test('reopening a task retains the disabled reminder date', () async {
+    final db = _ResilienceMemoryDatabase();
+    final client = _PullClient({
+      'todolist': [
+        {
+          'id': 44,
+          'sync_uuid': 'completed',
+          'nama_item': 'Read',
+          'status': true,
+          'reminder_enabled': false,
+          'reminder_at': '2026-10-15T08:45:00',
+        },
+      ],
+    });
+    final sync = SyncService(client: client, database: db);
+    final repository = OfflineFirstTodoRepository(
+      userId: 1,
+      syncService: sync,
+      database: db,
+    );
+    final completed = (await repository.fetchAll()).single;
+    expect(completed.completed, isTrue);
+    await repository.update(completed.copyWith(completed: false));
+    await sync.pushPending(1);
+    final sent = client.requests.single.body!['operations'] as List;
+    expect(sent.single['payload']['reminder_enabled'], isTrue);
+    expect(sent.single['payload']['reminder_date'], '2026-10-15');
+    expect(sent.single['payload']['reminder_time'], '08:45');
   });
 
   test(
@@ -513,6 +749,66 @@ void main() {
       expect(client.serverTodos[88]?['nama_item'], 'Resolved Local Edit');
     },
   );
+}
+
+http.Response _page(List<int> ids, String? cursor, {bool more = false}) {
+  final body = jsonEncode({
+    'data': {
+      'cursor': ?cursor,
+      'has_more': more,
+      'entities': {
+        'todolist': [
+          for (final id in ids)
+            {'id': id, 'sync_uuid': 'task-$id', 'updated_at': _cursor},
+        ],
+      },
+    },
+  });
+  return http.Response(body, 200);
+}
+
+class _PagedClient extends FakeHttpApiClient {
+  _PagedClient(this.responses);
+  final List<http.Response> responses;
+  final queries = <Map<String, String>>[];
+  Iterable<String?> get cursors => queries.map((q) => q['cursor']);
+
+  @override
+  Future<http.Response> get(String endpoint) async {
+    queries.add(Uri.parse(endpoint).queryParameters);
+    return responses.removeAt(0);
+  }
+}
+
+class _PullClient extends FakeHttpApiClient {
+  _PullClient(this.entities);
+  final Map<String, dynamic> entities;
+
+  @override
+  Future<http.Response> get(String endpoint) async => http.Response(
+    jsonEncode({'data': {'cursor': _cursor, 'entities': entities}}),
+    200,
+  );
+}
+
+class _LostCreateAckClient extends _StatefulServerSyncClient {
+  http.Response? _receipt;
+  String? replayedOperation;
+
+  @override
+  Future<http.Response> post(String endpoint, Map<String, dynamic> body) async {
+    final op = (body['operations'] as List).single;
+    if (op['action'] != 'create') return super.post(endpoint, body);
+    if (_receipt == null) {
+      _receipt = await super.post(endpoint, body);
+      throw TimeoutException('Response lost after commit');
+    }
+    // Laravel deduplicates create by client UUID even for a new operation ID.
+    replayedOperation = op['operation_id'] as String;
+    final decoded = jsonDecode(_receipt!.body);
+    decoded['data']['operations'].single['operation_id'] = replayedOperation;
+    return http.Response(jsonEncode(decoded), 200);
+  }
 }
 
 class _StatusSyncClient extends FakeHttpApiClient {

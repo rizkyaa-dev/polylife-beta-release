@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Catatan\DeleteCatatanAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\StoreCatatanRequest;
 use App\Http\Requests\Api\UpdateCatatanRequest;
@@ -139,10 +140,10 @@ class CatatanController extends Controller
         ]);
     }
 
-    public function forceDelete(Request $request, int $catatan): JsonResponse
+    public function forceDelete(Request $request, int $catatan, DeleteCatatanAction $delete): JsonResponse
     {
         $item = $this->findOwnedCatatanOrFail($request, $catatan);
-        $item->forceDelete();
+        $delete($item);
 
         return response()->json([
             'message' => 'Catatan dihapus permanen.',
