@@ -25,6 +25,10 @@ if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('APP_ENV') !== 'testing'
 require getcwd().'/vendor/autoload.php';
 $app = require getcwd().'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $error): never {
+    fwrite(STDERR, $error::class.' at '.basename($error->getFile()).':'.$error->getLine().PHP_EOL);
+    exit(1);
+});
 
 $email = 'release-fixture@example.invalid';
 $order = 'POLYLIFE-RELEASE-FIXTURE';
@@ -47,6 +51,10 @@ switch ($command) {
             responseMode: $mode,
         );
         echo $turn['run']->id;
+        break;
+
+    case 'run-status':
+        echo AiChatRun::query()->findOrFail((int) ($argv[2] ?? 0))->status;
         break;
 
     case 'completed':

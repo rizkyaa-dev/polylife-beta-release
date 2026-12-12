@@ -66,7 +66,15 @@ fixture() {
 }
 
 worker() {
-    (cd "$1"; php artisan ai:work --ai-only --once --sleep=0 --no-interaction)
+    # A preceding chat can enqueue a memory refresh ahead of the target run.
+    local status
+    for _ in {1..4}; do
+        (cd "$1"; php artisan ai:work --ai-only --once --sleep=0 --no-interaction)
+        status="$(fixture "$1" run-status "$2")"
+        if [[ "$status" == completed ]]; then return 0; fi
+    done
+    echo "Run $2 did not complete after four worker invocations ($status)" >&2
+    return 1
 }
 
 mysql_fixture() {
@@ -89,7 +97,7 @@ passed "MySQL server $server_version"
 (cd "$baseline"; php artisan migrate --force --no-interaction)
 fixture "$baseline" seed-user
 old_run="$(fixture "$baseline" enqueue)"
-worker "$baseline"
+worker "$baseline" "$old_run"
 fixture "$baseline" completed "$old_run"
 queued_before_upgrade="$(fixture "$baseline" enqueue)"
 
@@ -100,7 +108,7 @@ fixture "$candidate" completed "$old_run"
 passed 'Upgraded the previous schema, repeated the migration, and preserved its existing conversation'
 
 phase='new worker processing the old queue'
-worker "$candidate"
+worker "$candidate" "$queued_before_upgrade"
 fixture "$candidate" completed "$queued_before_upgrade"
 passed 'New worker completed a job queued by the old app exactly once'
 
@@ -111,7 +119,7 @@ fixture "$candidate" settle
 phase='new worker billing'
 new_run="$(fixture "$candidate" enqueue)"
 usage_before="$(fixture "$candidate" daily-usage)"
-worker "$candidate"
+worker "$candidate" "$new_run"
 fixture "$candidate" completed "$new_run"
 usage_after="$(fixture "$candidate" daily-usage)"
 [[ "$usage_after" -gt "$usage_before" ]]
@@ -126,7 +134,7 @@ docker exec "$STAGING_MYSQL_CONTAINER" mysqldump -uroot --single-transaction \
 phase='application rollback with expanded schema'
 contracts_before="$(fixture "$candidate" subscription-digest)"
 rollback_run="$(fixture "$baseline" enqueue)"
-worker "$candidate"
+worker "$candidate" "$rollback_run"
 fixture "$baseline" completed "$rollback_run"
 phase='rollback subscription and reset balance consistency'
 [[ "$(fixture "$candidate" subscription-digest)" == "$contracts_before" ]]
