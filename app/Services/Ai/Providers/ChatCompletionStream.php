@@ -3,15 +3,21 @@
 namespace App\Services\Ai\Providers;
 
 use App\Services\Ai\DTOs\LlmRequestOptions;
+use App\Services\Ai\DTOs\LlmTokenUsage;
 use App\Services\Ai\Exceptions\AiProviderException;
+use App\Services\Ai\Exceptions\AiRunCancelledException;
 use Generator;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 
 final class ChatCompletionStream
 {
-    public static function read(StreamInterface $body, LlmRequestOptions $options): array
-    {
+    public static function read(
+        StreamInterface $body,
+        LlmRequestOptions $options,
+        int $estimatedPromptTokens = 0,
+        float $guardIntervalSeconds = 0.5
+    ): array {
         $message = ['content' => null, 'reasoning_content' => null];
         $calls = [];
         $finish = null;
@@ -19,7 +25,7 @@ final class ChatCompletionStream
         $options->replyObserver?->__invoke(null);
 
         try {
-            foreach (self::events($body, $options) as $event) {
+            foreach (self::events($body, $options, $guardIntervalSeconds) as $event) {
                 if ($event === '[DONE]') {
                     if ($finish === null) {
                         throw AiProviderException::truncated();
@@ -79,6 +85,27 @@ final class ChatCompletionStream
             }
 
             throw AiProviderException::truncated();
+        } catch (AiRunCancelledException $exception) {
+            $options->replyObserver?->__invoke(null);
+            $cancelledUsage = LlmTokenUsageParser::openAi($usage);
+            if ($cancelledUsage === null) {
+                $outputChars = mb_strlen((string) ($message['content'] ?? ''))
+                    + mb_strlen((string) ($message['reasoning_content'] ?? ''))
+                    + ($calls !== [] ? mb_strlen((string) json_encode($calls, JSON_UNESCAPED_UNICODE)) : 0);
+                $completionTokens = $outputChars > 0 ? max(1, (int) ceil($outputChars / 4)) : 0;
+                $promptTokens = max(0, $estimatedPromptTokens);
+                if ($promptTokens > 0 || $completionTokens > 0) {
+                    $cancelledUsage = new LlmTokenUsage(
+                        promptTokens: $promptTokens,
+                        completionTokens: $completionTokens,
+                        totalTokens: $promptTokens + $completionTokens,
+                        isComplete: false
+                    );
+                }
+            }
+            $options->usageObserver?->__invoke($cancelledUsage);
+
+            throw $exception;
         } catch (AiProviderException $exception) {
             $options->replyObserver?->__invoke(null);
 
@@ -114,7 +141,7 @@ final class ChatCompletionStream
     }
 
     /** @return Generator<int, string> */
-    private static function events(StreamInterface $body, LlmRequestOptions $options): Generator
+    private static function events(StreamInterface $body, LlmRequestOptions $options, float $guardIntervalSeconds = 0.5): Generator
     {
         $buffer = '';
         $data = '';
@@ -129,7 +156,7 @@ final class ChatCompletionStream
             }
             if ($now >= $guardAt) {
                 $options->ensureActive?->__invoke();
-                $guardAt = $now + 0.5;
+                $guardAt = $now + max(0.0, $guardIntervalSeconds);
             }
             try {
                 $chunk = $body->read(8192);

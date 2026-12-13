@@ -41,27 +41,38 @@ class BroadcastTargetOptionsQuery
             ];
         }
 
-        $rawOptions = AdminAssignment::query()
-            ->select('affiliation_template_id', 'affiliation_type', 'affiliation_name')
-            ->where('user_id', $actor->id)
-            ->where('status', 'active')
-            ->whereNotNull('affiliation_name')
-            ->where('affiliation_name', '!=', '')
-            ->where('affiliation_name', '!=', 'Unassigned Affiliation')
-            ->distinct()
-            ->orderBy('affiliation_name')
-            ->get();
-
-        if ($actor->affiliation_status !== 'verified') {
+        if (! $actor->isActiveAccount() || $actor->affiliation_status !== 'verified') {
             $rawOptions = collect();
-        } elseif ($rawOptions->isEmpty() && filled($actor->affiliation_name)) {
-            $rawOptions = collect([
-                (object) [
-                    'affiliation_template_id' => $actor->affiliation_template_id,
-                    'affiliation_type' => $actor->affiliation_type,
-                    'affiliation_name' => $actor->affiliation_name,
-                ],
-            ]);
+        } else {
+            $assignmentQuery = AdminAssignment::query()
+                ->select('affiliation_template_id', 'affiliation_type', 'affiliation_name')
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->whereNotNull('affiliation_name')
+                ->where('affiliation_name', '!=', '')
+                ->where('affiliation_name', '!=', 'Unassigned Affiliation');
+
+            if ($actor->affiliation_template_id !== null) {
+                $assignmentQuery->where('affiliation_template_id', $actor->affiliation_template_id);
+            } elseif (filled($actor->affiliation_name)) {
+                $assignmentQuery->where('affiliation_name', $actor->affiliation_name)
+                    ->when(filled($actor->affiliation_type), fn ($query) => $query->where('affiliation_type', $actor->affiliation_type));
+            }
+
+            $rawOptions = $assignmentQuery
+                ->distinct()
+                ->orderBy('affiliation_name')
+                ->get();
+
+            if ($rawOptions->isEmpty() && filled($actor->affiliation_name)) {
+                $rawOptions = collect([
+                    (object) [
+                        'affiliation_template_id' => $actor->affiliation_template_id,
+                        'affiliation_type' => $actor->affiliation_type,
+                        'affiliation_name' => $actor->affiliation_name,
+                    ],
+                ]);
+            }
         }
 
         $targetOptions = $this->mapTargetOptions($rawOptions->all());

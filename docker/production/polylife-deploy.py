@@ -61,7 +61,7 @@ def pinned_services_image():
 
 
 def prepare_infrastructure():
-    run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '210', 'db', 'redis'])
+    run(COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '210', 'db', 'redis', 'redis-cache'])
     gateway = subprocess.check_output(
         DOCKER + ['network', 'inspect', 'polylife_polylife', '--format',
                   '{{(index .IPAM.Config 0).Gateway}}'], text=True, timeout=20,

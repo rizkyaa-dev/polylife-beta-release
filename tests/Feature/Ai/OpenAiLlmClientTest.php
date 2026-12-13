@@ -291,4 +291,60 @@ class OpenAiLlmClientTest extends TestCase
             $response->toolCalls[0]->argumentError
         );
     }
+
+    public function test_streaming_cancellation_reports_conservative_token_usage_to_usage_observer(): void
+    {
+        $chunks = [
+            "data: ".json_encode(['choices' => [['delta' => ['content' => str_repeat('Halo dunia AI! ', 40)], 'finish_reason' => null]]])."\n\n",
+            "data: ".json_encode(['choices' => [['delta' => ['content' => 'lanjutan'], 'finish_reason' => null]]])."\n\n",
+            "data: [DONE]\n\n",
+        ];
+
+        $stream = new class($chunks) implements \Psr\Http\Message\StreamInterface
+        {
+            private int $index = 0;
+
+            public function __construct(private array $chunks) {}
+
+            public function __toString(): string { return implode('', $this->chunks); }
+            public function close(): void {}
+            public function detach() { return null; }
+            public function getSize(): ?int { return null; }
+            public function tell(): int { return $this->index; }
+            public function eof(): bool { return $this->index >= count($this->chunks); }
+            public function isSeekable(): bool { return false; }
+            public function seek(int $offset, int $whence = SEEK_SET): void {}
+            public function rewind(): void { $this->index = 0; }
+            public function isWritable(): bool { return false; }
+            public function write(string $string): int { return 0; }
+            public function isReadable(): bool { return true; }
+            public function read(int $length): string { return $this->chunks[$this->index++] ?? ''; }
+            public function getContents(): string { return ''; }
+            public function getMetadata(?string $key = null) { return null; }
+        };
+
+        $checks = 0;
+        $observedUsage = null;
+        $options = (new \App\Services\Ai\DTOs\LlmRequestOptions)
+            ->withGuard(function () use (&$checks): void {
+                $checks++;
+                if ($checks >= 2) {
+                    throw new \App\Services\Ai\Exceptions\AiRunCancelledException;
+                }
+            })
+            ->withUsageObserver(function (?\App\Services\Ai\DTOs\LlmTokenUsage $usage) use (&$observedUsage): void {
+                $observedUsage = $usage;
+            });
+
+        try {
+            \App\Services\Ai\Providers\ChatCompletionStream::read($stream, $options, 120, 0.0);
+            $this->fail('Expected AiRunCancelledException.');
+        } catch (\App\Services\Ai\Exceptions\AiRunCancelledException) {
+            $this->assertNotNull($observedUsage);
+            $this->assertSame(120, $observedUsage->promptTokens);
+            $this->assertGreaterThan(0, $observedUsage->completionTokens);
+            $this->assertSame($observedUsage->promptTokens + $observedUsage->completionTokens, $observedUsage->totalTokens);
+            $this->assertFalse($observedUsage->isComplete);
+        }
+    }
 }

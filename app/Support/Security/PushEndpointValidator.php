@@ -105,10 +105,12 @@ class PushEndpointValidator
             $this->fail('Endpoint subscription hanya diizinkan pada port 443.');
         }
 
-        $rawHost = strtolower(rtrim((string) ($parts['host'] ?? ''), '.'));
-        if ($rawHost === '') {
+        $parsedHost = (string) ($parts['host'] ?? '');
+        if ($parsedHost === '' || str_starts_with($parsedHost, '.') || str_ends_with($parsedHost, '.')) {
             $this->fail('Host endpoint subscription tidak valid.');
         }
+
+        $rawHost = strtolower($parsedHost);
 
         $unbracketedHost = $this->stripIpBrackets($rawHost);
         if (filter_var($unbracketedHost, FILTER_VALIDATE_IP) !== false) {
@@ -227,6 +229,11 @@ class PushEndpointValidator
                     $resolved = $validator->assertSafeWithDns((string) $request->getUri());
                 } catch (ValidationException $exception) {
                     throw new RuntimeException('Blocked unsafe push endpoint: '.$exception->getMessage(), 0, $exception);
+                }
+
+                $requestHost = strtolower($validator->stripIpBrackets($request->getUri()->getHost()));
+                if ($requestHost === '' || $requestHost !== $resolved['host']) {
+                    throw new RuntimeException('Blocked unsafe push endpoint: host mismatch.');
                 }
 
                 $pinnedIp = $resolved['ips'][0];

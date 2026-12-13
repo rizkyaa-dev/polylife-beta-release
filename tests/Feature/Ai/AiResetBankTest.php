@@ -487,4 +487,171 @@ class AiResetBankTest extends TestCase
         $this->assertSame(2, AiResetTicket::query()->where('user_id', $user->id)->where('window_type', 'five_hour')->count());
         Carbon::setTestNow();
     }
+
+    public function test_lower_tier_weekly_ticket_cannot_reset_higher_tier_pro_window(): void
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $this->grantPlan($user, 'plus'); // weekly = 1.25M
+
+        AiResetBank::query()->create([
+            'user_id' => $user->id,
+            'balance_tokens' => 1250000,
+            'last_settled_at' => now(),
+        ]);
+
+        $bank = app(AiResetBankService::class);
+        $plusTicket = $bank->claimCheckpoint($user, AiUsageLedgerService::PERIOD_WEEKLY);
+        $this->assertSame(1250000, $plusTicket->token_cost);
+
+        // Upgrade to Pro (weekly = 2.5M)
+        UserAiSubscription::query()->where('user_id', $user->id)->update(['status' => 'expired', 'ends_at' => now()->subMinute()]);
+        $this->grantPlan($user, 'pro');
+        $proSub = UserAiSubscription::query()->where('user_id', $user->id)->where('status', 'active')->firstOrFail();
+
+        AiUsageLedger::query()->create([
+            'user_id' => $user->id,
+            'period_type' => AiUsageLedgerService::PERIOD_WEEKLY,
+            'period_key' => 'sub:'.$proSub->id.':active',
+            'chat_count' => 3,
+            'total_tokens' => 500000,
+            'window_starts_at' => now()->subHour(),
+            'window_ends_at' => now()->addDays(6),
+        ]);
+
+        $entitlement = app(AiEntitlementResolver::class)->summaryFor($user);
+        $summary = $bank->summaryFor($user, $entitlement);
+        $this->assertFalse($summary['available_tickets'][0]['can_use']);
+
+        try {
+            $bank->useTicket($user, AiUsageLedgerService::PERIOD_WEEKLY);
+            $this->fail('Expected DomainException for lower-tier weekly ticket on Pro.');
+        } catch (\DomainException) {
+            $this->assertSame('available', $plusTicket->fresh()->status);
+            $this->assertSame(500000, app(AiEntitlementResolver::class)->summaryFor($user)['weekly_tokens_used']);
+        }
+
+        // Gifted ticket (token_cost = 0) remains usable on Pro.
+        $bank->giftTicketsForUsers([$user], [AiUsageLedgerService::PERIOD_WEEKLY]);
+        $usedGift = $bank->useTicket($user, AiUsageLedgerService::PERIOD_WEEKLY);
+        $this->assertSame(0, $usedGift->token_cost);
+        $this->assertSame('used', $usedGift->status);
+        $this->assertSame('available', $plusTicket->fresh()->status);
+        $this->assertSame(0, app(AiEntitlementResolver::class)->summaryFor($user)['weekly_tokens_used']);
+    }
+
+    public function test_idle_cap_of_four_cycles_cannot_be_bypassed_by_repeated_settlement(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-01 00:00:00', 'Asia/Jakarta'));
+
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $this->grantPlan($user, 'plus'); // weekly = 1.25M -> idle 40% = 500k/week
+        UserAiSubscription::query()->where('user_id', $user->id)->update(['ends_at' => now()->addDays(120)]);
+
+        AiResetBank::query()->create([
+            'user_id' => $user->id,
+            'balance_tokens' => 0,
+            'last_settled_at' => now(),
+        ]);
+
+        // Idle for 12 full weeks (84 days) -> capped at 4 cycles = 2,000,000
+        Carbon::setTestNow(Carbon::parse('2026-11-24 00:00:00', 'Asia/Jakarta'));
+        $bank = app(AiResetBankService::class);
+        $this->assertSame(2000000, $bank->settleForUser($user)->balance_tokens);
+        $this->assertSame(2000000, $bank->settleForUser($user)->balance_tokens);
+        $this->assertSame(2000000, $bank->settleForUser($user)->balance_tokens);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_affiliation_upgrade_without_starts_at_does_not_back_credit_idle_cycles(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-01 00:00:00', 'Asia/Jakarta'));
+
+        $template = \App\Models\AffiliationTemplate::query()->create([
+            'affiliation_type' => 'university',
+            'affiliation_name' => 'Universitas Pro Idle',
+            'is_active' => true,
+        ]);
+        $proPlan = AiPlan::query()->where('code', 'pro')->firstOrFail();
+        \App\Models\AiAffiliationEntitlement::query()->create([
+            'affiliation_template_id' => $template->id,
+            'plan_id' => $proPlan->id,
+            'is_active' => true,
+            'bypass_limits' => false,
+            'starts_at' => null,
+            'ends_at' => null,
+        ]);
+
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        AiResetBank::query()->create([
+            'user_id' => $user->id,
+            'balance_tokens' => 0,
+            'last_settled_at' => now(),
+        ]);
+
+        // 30 days later, user becomes verified into the Pro affiliation.
+        Carbon::setTestNow(Carbon::parse('2026-12-01 00:00:00', 'Asia/Jakarta'));
+        $user->forceFill([
+            'affiliation_template_id' => $template->id,
+            'affiliation_type' => $template->affiliation_type,
+            'affiliation_name' => $template->affiliation_name,
+            'affiliation_status' => 'verified',
+            'affiliation_verified_at' => now(),
+        ])->save();
+
+        $bank = app(AiResetBankService::class);
+        $this->assertSame(0, $bank->settleForUser($user->fresh())->balance_tokens);
+
+        // After 7 full days of actually holding the Pro affiliation, 1 idle week (1,000,000) is credited.
+        Carbon::setTestNow(Carbon::parse('2026-12-08 00:00:00', 'Asia/Jakarta'));
+        $this->assertSame(1000000, $bank->settleForUser($user->fresh())->balance_tokens);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_use_ticket_rechecks_active_window_inside_transaction_and_does_not_double_burn(): void
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $this->grantPlan($user, 'plus');
+        $sub = UserAiSubscription::query()->where('user_id', $user->id)->where('status', 'active')->firstOrFail();
+
+        $t1 = AiResetTicket::query()->create([
+            'user_id' => $user->id,
+            'window_type' => AiUsageLedgerService::PERIOD_FIVE_HOUR,
+            'token_cost' => 416667,
+            'status' => 'available',
+            'claimed_at' => now()->subDay(),
+            'expires_at' => now()->addDays(6),
+        ]);
+        $t2 = AiResetTicket::query()->create([
+            'user_id' => $user->id,
+            'window_type' => AiUsageLedgerService::PERIOD_FIVE_HOUR,
+            'token_cost' => 416667,
+            'status' => 'available',
+            'claimed_at' => now(),
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        AiUsageLedger::query()->create([
+            'user_id' => $user->id,
+            'period_type' => AiUsageLedgerService::PERIOD_FIVE_HOUR,
+            'period_key' => 'sub:'.$sub->id.':active',
+            'chat_count' => 1,
+            'total_tokens' => 40000,
+            'window_starts_at' => now()->subMinutes(10),
+            'window_ends_at' => now()->addHours(4),
+        ]);
+
+        $bank = app(AiResetBankService::class);
+        $used = $bank->useTicket($user, AiUsageLedgerService::PERIOD_FIVE_HOUR);
+        $this->assertSame($t1->id, $used->id);
+        $this->assertSame('used', $t1->fresh()->status);
+
+        try {
+            $bank->useTicket($user, AiUsageLedgerService::PERIOD_FIVE_HOUR);
+            $this->fail('Expected DomainException when window is already reset.');
+        } catch (\DomainException) {
+            $this->assertSame('available', $t2->fresh()->status);
+        }
+    }
 }

@@ -96,3 +96,18 @@ class ServicePinTest(unittest.TestCase):
                 DEPLOY.write_state('services.env', 'POLYLIFE_SERVICES_IMAGE=example.invalid/other:latest\n')
                 with self.assertRaisesRegex(ValueError, 'Invalid billing and worker image pin'):
                     DEPLOY.pinned_services_image()
+
+    def test_prepare_infrastructure_starts_db_redis_and_redis_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.env').write_text('APP_ENV=production\n', encoding='utf-8')
+            run_mock = Mock()
+            with patch.object(DEPLOY, 'ROOT', root), \
+                patch.object(DEPLOY, 'run', run_mock), \
+                patch.object(DEPLOY.subprocess, 'check_output', return_value='172.18.0.1\n'):
+                DEPLOY.prepare_infrastructure()
+
+            run_mock.assert_called_once_with(
+                DEPLOY.COMPOSE + ['up', '-d', '--wait', '--wait-timeout', '210', 'db', 'redis', 'redis-cache']
+            )
+            self.assertIn('TRUSTED_PROXIES=172.18.0.1', (root / '.env').read_text(encoding='utf-8'))

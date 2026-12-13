@@ -136,6 +136,17 @@ class AppServiceProvider extends ServiceProvider
             }
 
             if (! app()->environment('local')) {
+                if (! app()->environment('testing')) {
+                    $canonicalAppUrl = rtrim(trim((string) config('app.url')), '/');
+                    if ($canonicalAppUrl !== '' && filter_var($canonicalAppUrl, FILTER_VALIDATE_URL) !== false) {
+                        $canonicalHost = strtolower((string) parse_url($canonicalAppUrl, PHP_URL_HOST));
+                        $normalizedRequestHost = strtolower(trim((string) $requestHost));
+                        if ($canonicalHost !== '' && ($normalizedRequestHost === $canonicalHost || ! \App\Support\Security\ProxyTrustSettings::isTrustedHost($normalizedRequestHost))) {
+                            URL::forceRootUrl($canonicalAppUrl);
+                        }
+                    }
+                }
+
                 URL::forceScheme('https');
             }
         }

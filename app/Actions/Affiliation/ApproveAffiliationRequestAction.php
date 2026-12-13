@@ -61,8 +61,8 @@ class ApproveAffiliationRequestAction
             'rejection_reason' => null,
         ])->save();
 
-        if ($user?->isAdminOnly() && $user->isActiveAccount()) {
-            ($this->upsertAdminAssignmentAction)($user, 'active', null, (int) $actor->id);
+        if ($user?->isAdminOnly()) {
+            $this->upsertAdminAssignmentAction->syncForUser($user, (int) $actor->id, 'Afiliasi admin dipindahkan.');
         }
 
         AuditLogger::log(

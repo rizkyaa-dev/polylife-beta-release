@@ -341,4 +341,126 @@ class AiTokenAccountingTest extends TestCase
         // Accumulated total tokens: 160 + 340 = 500
         $this->assertSame(500, $run->total_tokens);
     }
+
+    public function test_token_accounting_still_debits_usage_ledger_when_run_row_was_deleted_mid_flight(): void
+    {
+        config()->set('ai_subscription.enforced', true);
+        \App\Models\AiPlan::ensureDefaults();
+
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $turn = app(\App\Services\Ai\AiConversationBranchService::class)->beginTurn($user, 'Mid-flight delete', responseMode: \App\Services\Ai\Enums\ResponseMode::Eco);
+        $session = $turn['session'];
+        $run = $turn['run'];
+        $run->update(['attempts' => 1]);
+        $dailyKey = (string) $run->usage_daily_key;
+        $step = $run->steps()->create([
+            'sequence' => 1,
+            'kind' => 'reasoning_summary',
+            'status' => 'running',
+            'label' => 'AI',
+        ]);
+
+        $billingSnapshot = [
+            'user_id' => (int) $user->id,
+            'usage_daily_key' => $dailyKey,
+            'usage_cycle_key' => $run->usage_cycle_key,
+            'usage_window_keys' => $run->usage_window_keys,
+        ];
+
+        $runId = $run->id;
+        $stepId = $step->id;
+        $session->delete();
+
+        app(\App\Services\Ai\AiTokenAccounting::class)->record(
+            $runId,
+            $stepId,
+            1,
+            new LlmTokenUsage(promptTokens: 400, completionTokens: 200, totalTokens: 600),
+            $billingSnapshot
+        );
+
+        $ledger = \App\Models\AiUsageLedger::query()
+            ->where('user_id', $user->id)
+            ->where('period_type', 'daily')
+            ->where('period_key', $dailyKey)
+            ->first();
+
+        $this->assertNotNull($ledger);
+        $this->assertGreaterThan(0, $ledger->total_tokens);
+    }
+
+    public function test_cancelled_stream_usage_debits_usage_ledger_via_token_accounting(): void
+    {
+        config()->set('ai_subscription.enforced', true);
+        \App\Models\AiPlan::ensureDefaults();
+
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $turn = app(\App\Services\Ai\AiConversationBranchService::class)->beginTurn(
+            $user,
+            'Cancelled stream billing check',
+            responseMode: \App\Services\Ai\Enums\ResponseMode::Eco
+        );
+        $run = $turn['run'];
+        $run->update(['attempts' => 1]);
+        $step = $run->steps()->create([
+            'sequence' => 1,
+            'kind' => 'reasoning_summary',
+            'status' => 'running',
+            'label' => 'AI',
+        ]);
+
+        $chunks = [
+            "data: ".json_encode(['choices' => [['delta' => ['content' => str_repeat('Halo dunia AI! ', 40)], 'finish_reason' => null]]])."\n\n",
+            "data: ".json_encode(['choices' => [['delta' => ['content' => 'lanjutan'], 'finish_reason' => null]]])."\n\n",
+            "data: [DONE]\n\n",
+        ];
+
+        $stream = new class($chunks) implements \Psr\Http\Message\StreamInterface
+        {
+            private int $index = 0;
+
+            public function __construct(private array $chunks) {}
+            public function __toString(): string { return implode('', $this->chunks); }
+            public function close(): void {}
+            public function detach() { return null; }
+            public function getSize(): ?int { return null; }
+            public function tell(): int { return $this->index; }
+            public function eof(): bool { return $this->index >= count($this->chunks); }
+            public function isSeekable(): bool { return false; }
+            public function seek(int $offset, int $whence = SEEK_SET): void {}
+            public function rewind(): void { $this->index = 0; }
+            public function isWritable(): bool { return false; }
+            public function write(string $string): int { return 0; }
+            public function isReadable(): bool { return true; }
+            public function read(int $length): string { return $this->chunks[$this->index++] ?? ''; }
+            public function getContents(): string { return ''; }
+            public function getMetadata(?string $key = null) { return null; }
+        };
+
+        $checks = 0;
+        $options = (new LlmRequestOptions)
+            ->withGuard(function () use (&$checks): void {
+                $checks++;
+                if ($checks >= 2) {
+                    throw new \App\Services\Ai\Exceptions\AiRunCancelledException;
+                }
+            })
+            ->withUsageObserver(function (?LlmTokenUsage $usage) use ($run, $step): void {
+                app(\App\Services\Ai\AiTokenAccounting::class)->record($run->id, $step->id, 1, $usage);
+            });
+
+        try {
+            \App\Services\Ai\Providers\ChatCompletionStream::read($stream, $options, 120, 0.0);
+            $this->fail('Expected AiRunCancelledException.');
+        } catch (\App\Services\Ai\Exceptions\AiRunCancelledException) {
+            $ledger = \App\Models\AiUsageLedger::query()
+                ->where('user_id', $user->id)
+                ->where('period_type', 'daily')
+                ->where('period_key', $run->usage_daily_key)
+                ->first();
+
+            $this->assertNotNull($ledger);
+            $this->assertGreaterThan(0, $ledger->total_tokens);
+        }
+    }
 }

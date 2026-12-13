@@ -25,7 +25,8 @@ class AffiliationController extends Controller
         private readonly AffiliationIndexQuery $affiliationIndexQuery,
         private readonly ApproveAffiliationRequestAction $approveAffiliationRequestAction,
         private readonly RejectAffiliationRequestAction $rejectAffiliationRequestAction,
-        private readonly AffiliationNormalizer $affiliationNormalizer
+        private readonly AffiliationNormalizer $affiliationNormalizer,
+        private readonly \App\Actions\User\UpsertAdminAssignmentAction $upsertAdminAssignmentAction
     ) {}
 
     public function index(Request $request)
@@ -463,6 +464,16 @@ class AffiliationController extends Controller
                     'affiliation_verified_at' => null,
                     'affiliation_verified_by' => null,
                 ])->save();
+            }
+
+            if ($user->isAdminOnly()) {
+                $this->upsertAdminAssignmentAction->syncForUser(
+                    $user,
+                    (int) $request->user()->id,
+                    $validated['action'] === 'verify'
+                        ? 'Afiliasi admin dipindahkan.'
+                        : 'Afiliasi admin tidak terverifikasi.'
+                );
             }
         }
 

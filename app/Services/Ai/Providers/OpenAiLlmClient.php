@@ -103,8 +103,17 @@ class OpenAiLlmClient implements LlmClientInterface
             throw AiProviderException::forStatus($response->status());
         }
 
+        $estimatedPromptTokens = 0;
+        if ($streaming) {
+            $promptPayload = json_encode([
+                'messages' => $payload['messages'] ?? [],
+                'tools' => $payload['tools'] ?? [],
+            ], JSON_UNESCAPED_UNICODE) ?: '';
+            $estimatedPromptTokens = max(1, (int) ceil(mb_strlen($promptPayload) / 4));
+        }
+
         $data = $streaming
-            ? ChatCompletionStream::read($response->toPsrResponse()->getBody(), $options)
+            ? ChatCompletionStream::read($response->toPsrResponse()->getBody(), $options, $estimatedPromptTokens)
             : LlmResponseValidator::object($response->json());
         $usage = LlmTokenUsageParser::openAi($data['usage'] ?? null);
         $options->usageObserver?->__invoke($usage);

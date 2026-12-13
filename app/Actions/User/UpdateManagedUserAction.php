@@ -58,6 +58,7 @@ class UpdateManagedUserAction
         }
 
         $emailChanged = $validated['email'] !== $user->email;
+        $accountStatusChanged = $validated['account_status'] !== $user->account_status;
         $affiliationStatusChanged = ($validated['affiliation_status'] ?? $user->affiliation_status) !== $user->affiliation_status;
         $affiliationChanged = $this->affiliationChanged($user, $validated);
         $oldAdminLevel = $user->adminLevel();
@@ -121,42 +122,12 @@ class UpdateManagedUserAction
             }
         }
 
-        if ($oldAdminLevel === User::ADMIN_LEVEL_ADMIN && ($affiliationChanged || $affiliationStatusChanged)) {
-            if ($user->affiliation_status === 'verified' && $user->isActiveAccount()) {
-                AdminAssignment::query()
-                    ->where('user_id', $user->id)
-                    ->where('status', 'active')
-                    ->where(function ($query) use ($user): void {
-                        $query->where('affiliation_template_id', '!=', $user->affiliation_template_id)
-                            ->orWhereNull('affiliation_template_id')
-                            ->orWhere('affiliation_name', '!=', $user->affiliation_name);
-                    })
-                    ->update([
-                        'status' => 'revoked',
-                        'revoked_by' => $actor->id,
-                        'revoked_at' => now(),
-                        'revoke_reason' => 'Afiliasi admin dipindahkan.',
-                        'updated_at' => now(),
-                    ]);
-            } else {
-                AdminAssignment::query()
-                    ->where('user_id', $user->id)
-                    ->where('status', 'active')
-                    ->update([
-                        'status' => 'revoked',
-                        'revoked_by' => $actor->id,
-                        'revoked_at' => now(),
-                        'revoke_reason' => 'Afiliasi admin tidak terverifikasi.',
-                        'updated_at' => now(),
-                    ]);
-            }
+        if ($oldAdminLevel === User::ADMIN_LEVEL_ADMIN && ($affiliationChanged || $affiliationStatusChanged || $accountStatusChanged)) {
+            $revokeReason = ! $user->isActiveAccount()
+                ? ($user->ban_reason_text ?: 'Akun admin diblokir.')
+                : ($user->affiliation_status !== 'verified' ? 'Afiliasi admin tidak terverifikasi.' : 'Afiliasi admin dipindahkan.');
 
-            ($this->upsertAdminAssignmentAction)(
-                $user,
-                $user->affiliation_status === 'verified' && $user->isActiveAccount() ? 'active' : 'revoked',
-                $user->affiliation_status === 'verified' ? null : 'Afiliasi admin tidak terverifikasi.',
-                $actor->id
-            );
+            $this->upsertAdminAssignmentAction->syncForUser($user, (int) $actor->id, $revokeReason);
         }
 
         AuditLogger::log(

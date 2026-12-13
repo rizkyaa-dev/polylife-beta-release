@@ -41,8 +41,14 @@ class AiChatSessionController extends Controller
 
     public function destroy(Request $request, int $session): JsonResponse
     {
-        $chatSession = $this->ownedSession($request, $session);
-        $chatSession->delete();
+        try {
+            $this->branchService->deleteSession($request->user(), $session);
+        } catch (AiConversationBusyException $exception) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $exception->getMessage(),
+            ], 409);
+        }
 
         return response()->json([
             'status' => 'success',

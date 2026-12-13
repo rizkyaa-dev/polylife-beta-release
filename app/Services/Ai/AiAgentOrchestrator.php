@@ -885,8 +885,17 @@ class AiAgentOrchestrator
             $options = $options->withReplyObserver($replyObserver);
         }
 
+        $billingSnapshot = $run->usage_daily_key !== null && $run->session?->user_id !== null
+            ? [
+                'user_id' => (int) $run->session->user_id,
+                'usage_daily_key' => $run->usage_daily_key,
+                'usage_cycle_key' => $run->usage_cycle_key,
+                'usage_window_keys' => is_array($run->usage_window_keys) ? $run->usage_window_keys : null,
+            ]
+            : null;
+
         return $options->withGuard(fn () => $this->ensureRunIsActive($run, $attempt))
-            ->withUsageObserver(fn (?LlmTokenUsage $usage) => $this->tokenAccounting->record($run->id, $step->id, $attempt, $usage));
+            ->withUsageObserver(fn (?LlmTokenUsage $usage) => $this->tokenAccounting->record($run->id, $step->id, $attempt, $usage, $billingSnapshot));
     }
 
     private function requestOptions(
@@ -917,10 +926,12 @@ class AiAgentOrchestrator
 
     private function ensureRunIsActive(AiChatRun $run, ?int $expectedAttempt = null): void
     {
-        $run->refresh();
-        if ($run->status !== 'running' || ($expectedAttempt !== null && $run->attempts !== $expectedAttempt)) {
+        $fresh = $run->fresh();
+        if (! $fresh || $fresh->status !== 'running' || ($expectedAttempt !== null && $fresh->attempts !== $expectedAttempt)) {
             throw new AiRunCancelledException;
         }
+
+        $run->setRawAttributes($fresh->getAttributes(), true);
     }
 
     private function elapsedMilliseconds(float $startedAt): int

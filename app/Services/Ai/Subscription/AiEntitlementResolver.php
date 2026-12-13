@@ -42,7 +42,7 @@ final class AiEntitlementResolver
             ->first();
 
         if ($roleRule !== null) {
-            $candidates[] = $this->fromRoleRule($roleRule, $freePlan, $dailyKey, $nowTz);
+            $candidates[] = $this->fromRoleRule($roleRule, $freePlan, $dailyKey, $nowTz, $user);
         }
 
         // 2. Verified affiliation override (ONLY when affiliation is verified)
@@ -54,7 +54,7 @@ final class AiEntitlementResolver
                 ->first();
 
             if ($affiliationRule !== null && $affiliationRule->isCurrentlyActive()) {
-                $candidates[] = $this->fromAffiliationRule($affiliationRule, $freePlan, $dailyKey, $nowTz);
+                $candidates[] = $this->fromAffiliationRule($affiliationRule, $freePlan, $dailyKey, $nowTz, $user);
             }
         }
 
@@ -114,10 +114,21 @@ final class AiEntitlementResolver
     /**
      * @return array{entitlement: AiEntitlement, score: int, priority: int}
      */
-    private function fromRoleRule(AiRoleEntitlement $rule, ?AiPlan $freePlan, string $dailyKey, Carbon $nowTz): array
+    private function fromRoleRule(AiRoleEntitlement $rule, ?AiPlan $freePlan, string $dailyKey, Carbon $nowTz, User $user): array
     {
         $basePlan = $rule->plan ?? $freePlan;
         $allModes = array_map(fn (ResponseMode $m) => $m->value, ResponseMode::cases());
+        $latestAssignmentAt = $user->isAdminOnly()
+            ? \App\Models\AdminAssignment::query()
+                ->where('user_id', $user->id)
+                ->where('status', 'active')
+                ->max('assigned_at')
+            : null;
+        $effectiveStart = collect([$rule->created_at, $latestAssignmentAt])
+            ->filter()
+            ->map(static fn ($ts): Carbon => Carbon::parse($ts))
+            ->sortByDesc(static fn (Carbon $ts): int => $ts->getTimestamp())
+            ->first();
 
         if ($rule->bypass_limits) {
             $entitlement = new AiEntitlement(
@@ -174,6 +185,7 @@ final class AiEntitlementResolver
             windowScopePrefix: 'role:'.$rule->role_key,
             inputTokenWeight: (float) ($basePlan?->input_token_weight ?? 0.5),
             outputTokenWeight: (float) ($basePlan?->output_token_weight ?? 2.0),
+            startsAt: $effectiveStart,
         );
 
         return ['entitlement' => $entitlement, 'score' => $this->score($allowedModes, $maxEffort, $monthlyToken, $weeklyToken, $cycleToken, $dailyToken), 'priority' => 20];
@@ -182,10 +194,15 @@ final class AiEntitlementResolver
     /**
      * @return array{entitlement: AiEntitlement, score: int, priority: int}
      */
-    private function fromAffiliationRule(AiAffiliationEntitlement $rule, ?AiPlan $freePlan, string $dailyKey, Carbon $nowTz): array
+    private function fromAffiliationRule(AiAffiliationEntitlement $rule, ?AiPlan $freePlan, string $dailyKey, Carbon $nowTz, User $user): array
     {
         $basePlan = $rule->plan ?? $freePlan;
         $allModes = array_map(fn (ResponseMode $m) => $m->value, ResponseMode::cases());
+        $effectiveStart = collect([$rule->starts_at, $rule->created_at, $user->affiliation_verified_at])
+            ->filter()
+            ->map(static fn ($ts): Carbon => Carbon::parse($ts))
+            ->sortByDesc(static fn (Carbon $ts): int => $ts->getTimestamp())
+            ->first();
 
         if ($rule->bypass_limits) {
             $entitlement = new AiEntitlement(
@@ -208,7 +225,7 @@ final class AiEntitlementResolver
                 windowScopePrefix: 'aff:'.$rule->id,
                 inputTokenWeight: (float) ($basePlan?->input_token_weight ?? 0.5),
                 outputTokenWeight: (float) ($basePlan?->output_token_weight ?? 2.0),
-                startsAt: $rule->starts_at,
+                startsAt: $effectiveStart,
                 endsAt: $rule->ends_at,
             );
 
@@ -244,7 +261,7 @@ final class AiEntitlementResolver
             windowScopePrefix: 'aff:'.$rule->id,
             inputTokenWeight: (float) ($basePlan?->input_token_weight ?? 0.5),
             outputTokenWeight: (float) ($basePlan?->output_token_weight ?? 2.0),
-            startsAt: $rule->starts_at,
+            startsAt: $effectiveStart,
             endsAt: $rule->ends_at,
         );
 

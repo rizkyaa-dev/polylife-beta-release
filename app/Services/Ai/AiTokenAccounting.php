@@ -4,6 +4,7 @@ namespace App\Services\Ai;
 
 use App\Models\AiChatRun;
 use App\Models\AiChatRunStep;
+use App\Models\User;
 use App\Services\Ai\DTOs\LlmTokenUsage;
 use Illuminate\Support\Facades\DB;
 
@@ -17,13 +18,42 @@ final class AiTokenAccounting
         $this->entitlementResolver ??= app(\App\Services\Ai\Subscription\AiEntitlementResolver::class);
     }
 
-    public function record(int $runId, int $stepId, int $attempt, ?LlmTokenUsage $usage): void
+    /**
+     * @param  array{user_id: int, usage_daily_key: ?string, usage_cycle_key: ?string, usage_window_keys: ?array<string, string>}|null  $billingSnapshot
+     */
+    public function record(int $runId, int $stepId, int $attempt, ?LlmTokenUsage $usage, ?array $billingSnapshot = null): void
     {
         // Persist before validation/cancellation. A billed late response still counts,
         // but a previous worker attempt cannot affect the current execution.
-        DB::transaction(function () use ($runId, $stepId, $attempt, $usage): void {
+        DB::transaction(function () use ($runId, $stepId, $attempt, $usage, $billingSnapshot): void {
             $run = AiChatRun::query()->lockForUpdate()->find($runId);
-            if (! $run || $run->attempts !== $attempt) {
+            if (! $run) {
+                if (
+                    $usage !== null
+                    && $billingSnapshot !== null
+                    && ! empty($billingSnapshot['usage_daily_key'])
+                    && ($usage->totalTokens > 0 || $usage->promptTokens > 0 || $usage->completionTokens > 0)
+                ) {
+                    $user = User::query()->find((int) ($billingSnapshot['user_id'] ?? 0));
+                    if ($user !== null) {
+                        $entitlement = $this->entitlementResolver->resolve($user);
+                        $this->usageLedger->recordTokenUsage(
+                            (int) $user->id,
+                            (string) $billingSnapshot['usage_daily_key'],
+                            isset($billingSnapshot['usage_cycle_key']) ? (string) $billingSnapshot['usage_cycle_key'] : null,
+                            $usage->promptTokens,
+                            $usage->completionTokens,
+                            $usage->totalTokens,
+                            is_array($billingSnapshot['usage_window_keys'] ?? null) ? $billingSnapshot['usage_window_keys'] : null,
+                            $entitlement->inputTokenWeight,
+                            $entitlement->outputTokenWeight
+                        );
+                    }
+                }
+
+                return;
+            }
+            if ($run->attempts !== $attempt) {
                 return;
             }
             $step = AiChatRunStep::query()->where('run_id', $runId)->lockForUpdate()->findOrFail($stepId);

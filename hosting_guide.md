@@ -335,8 +335,9 @@ DB_ROOT_PASSWORD=GANTI_PASSWORD_ROOT_DB
 
 CACHE_STORE=redis
 SESSION_DRIVER=redis
+SESSION_CONNECTION=default
 SESSION_LIFETIME=120
-SESSION_ENCRYPT=false
+SESSION_ENCRYPT=true
 SESSION_PATH=/
 SESSION_DOMAIN=
 SESSION_SECURE_COOKIE=true
@@ -345,7 +346,8 @@ QUEUE_CONNECTION=redis
 
 REDIS_CLIENT=phpredis
 REDIS_HOST=redis
-REDIS_PASSWORD=null
+REDIS_CACHE_HOST=redis-cache
+REDIS_PASSWORD=GANTI_PASSWORD_REDIS_KUAT
 REDIS_PORT=6379
 
 BROADCAST_CONNECTION=log
@@ -419,6 +421,8 @@ docker compose exec app php artisan storage:link
 docker compose exec app php artisan optimize
 ```
 
+> Catatan upgrade dari container lama (root worker ke non-root `www-data`): jalankan sekali `docker compose exec -u root app chown -R www-data:www-data /var/www/html/storage` agar log/file lama di volume `storage_data` bisa ditulis oleh `www-data`.
+
 Cek app internal:
 
 ```bash
@@ -439,6 +443,13 @@ Isi awal sebelum SSL:
 
 ```nginx
 server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
     listen 80;
     listen [::]:80;
     server_name polylife.site www.polylife.site;
@@ -453,8 +464,11 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header Forwarded "";
     }
 }
 ```
@@ -547,8 +561,11 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header Forwarded "";
     }
 }
 ```
@@ -631,13 +648,20 @@ push main
 -> prune image lama
 ```
 
-Secrets GitHub yang dibutuhkan:
+Secrets GitHub yang dibutuhkan (simpan pada GitHub Environment `production` dengan proteksi branch `main`):
 
 ```text
-SERVER_HOST      IP VPS baru
-SERVER_USER      polylife
-SERVER_PORT      22
-SERVER_SSH_KEY   private key untuk login ke VPS
+SERVER_HOST         IP VPS baru
+SERVER_USER         polylife
+SERVER_PORT         22
+SERVER_SSH_KEY      private key untuk login ke VPS
+SERVER_FINGERPRINT  fingerprint host key SSH VPS (wajib, deploy gagal jika kosong)
+```
+
+Ambil `SERVER_FINGERPRINT` dari VPS:
+
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 ```
 
 Di VPS baru, pastikan folder `/opt/polylife` sudah ada dan berisi:

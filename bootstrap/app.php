@@ -47,10 +47,9 @@ return Application::configure(basePath: dirname(__DIR__))
             SecurityHeaders::class,
         ]);
         $middleware->authenticateSessions();
-        $middleware->trustProxies(
-            at: ProxyTrustSettings::trustedProxies(),
-            headers: ProxyTrustSettings::trustedHeaders()
-        );
+        $middleware->trustHosts();
+        $middleware->replace(\Illuminate\Http\Middleware\TrustHosts::class, \App\Http\Middleware\TrustHosts::class);
+        $middleware->replace(\Illuminate\Http\Middleware\TrustProxies::class, \App\Http\Middleware\TrustProxies::class);
         $middleware->prepend(SanitizeForwardedHeaders::class);
         $middleware->append(RequestCorrelationMiddleware::class);
     })

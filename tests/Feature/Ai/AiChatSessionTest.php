@@ -116,6 +116,46 @@ class AiChatSessionTest extends TestCase
         $this->assertDatabaseHas('ai_chat_sessions', ['id' => $otherSession->id]);
     }
 
+    public function test_user_cannot_delete_chat_session_while_a_run_is_active_on_web_or_mobile(): void
+    {
+        $user = $this->activeUser();
+        $turn = app(\App\Services\Ai\AiConversationBranchService::class)->beginTurn($user, 'Sedang berjalan');
+        $session = $turn['session'];
+        $run = $turn['run'];
+        $run->update([
+            'heartbeat_at' => now(),
+            'lease_expires_at' => now()->addMinutes(5),
+        ]);
+
+        $this->actingAs($user)
+            ->deleteJson(route('ai.sessions.destroy', $session))
+            ->assertStatus(409)
+            ->assertJsonPath('status', 'error');
+
+        $this->app['auth']->forgetGuards();
+        $token = $user->createToken('mobile-test', [AuthController::MOBILE_API_ABILITY], now()->addHour())->plainTextToken;
+        $this->withToken($token)
+            ->deleteJson(route('api.v1.ai.sessions.destroy', $session))
+            ->assertStatus(409)
+            ->assertJsonPath('status', 'error');
+
+        $this->assertDatabaseHas('ai_chat_sessions', ['id' => $session->id]);
+        $this->assertDatabaseHas('ai_chat_runs', ['id' => $run->id, 'status' => 'running']);
+
+        // Once the run lease expires, recovery marks it failed and allows deletion.
+        $run->update(['lease_expires_at' => now()->subMinute()]);
+        $this->travel(5)->seconds();
+
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->shouldUse('web');
+        $this->actingAs($user)
+            ->deleteJson(route('ai.sessions.destroy', $session))
+            ->assertOk()
+            ->assertJsonPath('status', 'success');
+
+        $this->assertDatabaseMissing('ai_chat_sessions', ['id' => $session->id]);
+    }
+
     private function activeUser(): User
     {
         return User::factory()->create([

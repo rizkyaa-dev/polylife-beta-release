@@ -32,7 +32,7 @@ compose_fixture="$(mktemp -d "${RUNNER_TEMP:?}/polylife-compose.XXXXXX")"
 cp docker/production/compose.yml "$compose_fixture/compose.yml"
 touch "$compose_fixture/.env"
 POLYLIFE_IMAGE=polylife-web:fixture POLYLIFE_SERVICES_IMAGE=polylife-services:fixture \
-    DB_PASSWORD=fixture-only DB_ROOT_PASSWORD=fixture-only APP_KEY=fixture-only \
+    DB_PASSWORD=fixture-only DB_ROOT_PASSWORD=fixture-only APP_KEY=fixture-only REDIS_PASSWORD=fixture-only \
     docker compose -f "$compose_fixture/compose.yml" config --format json |
     python3 -c '
 import json, sys
@@ -83,8 +83,9 @@ mysql_fixture() {
 
 wait_for_http() {
     local url="$1"
+    shift
     for _ in {1..20}; do
-        if curl --silent --fail --max-time 2 "$url" >/dev/null; then return; fi
+        if curl --silent --fail --max-time 2 "$@" "$url" >/dev/null; then return; fi
         sleep 1
     done
     return 1
@@ -157,10 +158,12 @@ wait_for_http http://127.0.0.1:8087/up
 
 # Keep the production proxy routes intact; bind the fixture to an unused loopback port.
 proxy_config="$RUNNER_TEMP/polylife-edge.conf"
-sed -e 's/listen 80;/listen 127.0.0.1:18086;/' -e '/listen \[::\]:80;/d' \
+sed -e 's/listen 80 default_server;/listen 127.0.0.1:18086 default_server;/' \
+    -e 's/listen 80;/listen 127.0.0.1:18086;/' \
+    -e '/listen \[::\]:80/d' \
     docker/production/nginx.conf > "$proxy_config"
 proxy_id="$(docker run -d --rm --network host -v "$proxy_config:/etc/nginx/conf.d/default.conf:ro" nginx:alpine)"
-wait_for_http http://127.0.0.1:18086/up
+wait_for_http http://127.0.0.1:18086/up -H 'Host: polylife.site'
 
 old_response="$(fixture "$candidate" refund-notification |
     curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
@@ -169,7 +172,7 @@ old_response="$(fixture "$candidate" refund-notification |
 [[ "$old_response" == 403 ]]
 for _ in 1 2; do
     fixture "$candidate" refund-notification |
-        curl --silent --show-error --fail --max-time 15 -H 'Content-Type: application/json' \
+        curl --silent --show-error --fail --max-time 15 -H 'Host: polylife.site' -H 'Content-Type: application/json' \
             -H 'Accept: application/json' --data-binary @- http://127.0.0.1:18086/api/webhooks/midtrans
     fixture "$candidate" refunded
 done
@@ -179,7 +182,7 @@ kill "$billing_pid"
 wait "$billing_pid" || true
 billing_pid=''
 retry_response="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 15 \
-    -X POST http://127.0.0.1:18086/api/webhooks/midtrans)"
+    -X POST -H 'Host: polylife.site' http://127.0.0.1:18086/api/webhooks/midtrans)"
 [[ "$retry_response" == 503 ]]
 passed 'Proxy returned a retryable 503 while the billing service was down'
 

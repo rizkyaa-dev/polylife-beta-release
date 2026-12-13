@@ -48,24 +48,10 @@ class UpdateUserVerificationAction
         $user->save();
 
         if ($oldAdminLevel === User::ADMIN_LEVEL_ADMIN && $affiliationStatusChanged) {
-            if ($user->affiliation_status !== 'verified' || ! $user->isActiveAccount()) {
-                AdminAssignment::query()
-                    ->where('user_id', $user->id)
-                    ->where('status', 'active')
-                    ->update([
-                        'status' => 'revoked',
-                        'revoked_by' => $actor->id,
-                        'revoked_at' => now(),
-                        'revoke_reason' => 'Afiliasi admin tidak terverifikasi.',
-                        'updated_at' => now(),
-                    ]);
-            }
-
-            ($this->upsertAdminAssignmentAction)(
+            $this->upsertAdminAssignmentAction->syncForUser(
                 $user,
-                $user->affiliation_status === 'verified' && $user->isActiveAccount() ? 'active' : 'revoked',
-                $user->affiliation_status === 'verified' ? null : 'Afiliasi admin tidak terverifikasi.',
-                $actor->id
+                (int) $actor->id,
+                $user->affiliation_status === 'verified' ? 'Afiliasi admin dipindahkan.' : 'Afiliasi admin tidak terverifikasi.'
             );
         }
 

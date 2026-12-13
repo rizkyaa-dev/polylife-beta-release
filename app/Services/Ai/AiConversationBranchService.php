@@ -254,6 +254,24 @@ class AiConversationBranchService
         });
     }
 
+    public function deleteSession(User $user, int $sessionId): void
+    {
+        DB::transaction(function () use ($user, $sessionId): void {
+            $session = AiChatSession::query()
+                ->where('user_id', $user->id)
+                ->lockForUpdate()
+                ->findOrFail($sessionId);
+
+            $this->recoverExpiredRuns($session);
+
+            if ($session->runs()->where('status', 'running')->exists()) {
+                throw new AiConversationBusyException('Tunggu atau batalkan proses AI yang sedang berjalan sebelum menghapus percakapan ini.');
+            }
+
+            $session->delete();
+        });
+    }
+
     public function ensureActiveBranch(AiChatSession $session): AiChatBranch
     {
         if ($session->active_branch_id) {

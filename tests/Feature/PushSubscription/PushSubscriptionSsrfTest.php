@@ -50,6 +50,9 @@ test('push subscribe endpoint rejects non-https, internal, metadata, and private
     'link-local ipv6' => ['https://[fe80::1]/push'],
     'ula ipv6' => ['https://[fc00::1]/push'],
     'ipv4-mapped ipv6 metadata' => ['https://[::ffff:169.254.169.254]/latest/meta-data'],
+    'trailing-dot hostname' => ['https://fcm.googleapis.com./fcm/send/token-123'],
+    'double trailing-dot hostname' => ['https://fcm.googleapis.com../push'],
+    'leading-dot hostname' => ['https://.fcm.googleapis.com/push'],
 ]);
 
 test('store push subscription action enforces endpoint ssrf guard directly', function () {
@@ -192,4 +195,34 @@ test('reminder and broadcast push services configure redirect-disabled webpush c
     $result = app(AffiliationBroadcastPushService::class)->dispatchForBroadcast($broadcast);
     expect($result['success'])->toBe(0)
         ->and($result['failed'])->toBe(1);
+});
+
+test('guarded webpush handler stack pins exact request host and blocks trailing-dot endpoints before transport', function () {
+    $validator = new PushEndpointValidator(static fn (string $host): array => ['216.239.38.55']);
+
+    $method = new ReflectionMethod($validator, 'createGuardedHandlerStack');
+    $method->setAccessible(true);
+    /** @var \GuzzleHttp\HandlerStack $stack */
+    $stack = $method->invoke($validator);
+
+    $capturedOptions = null;
+    $invoked = 0;
+    $stack->setHandler(static function (\Psr\Http\Message\RequestInterface $request, array $options) use (&$capturedOptions, &$invoked) {
+        $invoked++;
+        $capturedOptions = $options;
+
+        return \GuzzleHttp\Promise\Create::promiseFor(new \GuzzleHttp\Psr7\Response(201));
+    });
+
+    $handler = $stack->resolve();
+    $validRequest = new \GuzzleHttp\Psr7\Request('POST', 'https://fcm.googleapis.com/push');
+    $handler($validRequest, [])->wait();
+
+    expect($invoked)->toBe(1)
+        ->and($capturedOptions['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['fcm.googleapis.com:443:216.239.38.55'])
+        ->and($capturedOptions['allow_redirects'] ?? null)->toBeFalse();
+
+    $trailingDotRequest = new \GuzzleHttp\Psr7\Request('POST', 'https://fcm.googleapis.com./push');
+    expect(fn () => $handler($trailingDotRequest, []))->toThrow(\RuntimeException::class);
+    expect($invoked)->toBe(1);
 });

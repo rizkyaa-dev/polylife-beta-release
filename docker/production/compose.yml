@@ -14,18 +14,29 @@ x-app: &app
     APP_KEY: ${APP_KEY:?Set APP_KEY}
     CACHE_STORE: ${CACHE_STORE:-redis}
     SESSION_DRIVER: ${SESSION_DRIVER:-redis}
+    SESSION_CONNECTION: ${SESSION_CONNECTION:-default}
+    SESSION_ENCRYPT: ${SESSION_ENCRYPT:-true}
+    SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
     QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
     REDIS_CLIENT: ${REDIS_CLIENT:-phpredis}
     REDIS_HOST: ${REDIS_HOST:-redis}
+    REDIS_CACHE_HOST: ${REDIS_CACHE_HOST:-redis-cache}
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
     REDIS_PORT: ${REDIS_PORT:-6379}
     LOG_STACK: ${LOG_STACK:-daily}
     LOG_LEVEL: ${LOG_LEVEL:-info}
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
   volumes:
     - storage_data:/var/www/html/storage
   depends_on:
     db:
       condition: service_healthy
     redis:
+      condition: service_healthy
+    redis-cache:
       condition: service_healthy
   networks:
     - polylife
@@ -49,18 +60,27 @@ x-http-health: &http-health
 services:
   app:
     <<: *app
+    cap_add:
+      - NET_BIND_SERVICE
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=80
     ports:
       - '127.0.0.1:8086:80'
     healthcheck: *http-health
 
   billing-webhook:
     <<: *release-service
+    cap_add:
+      - NET_BIND_SERVICE
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=80
     ports:
       - '127.0.0.1:8087:80'
     healthcheck: *http-health
 
   queue:
     <<: *release-service
+    user: 'www-data'
     command: php artisan queue:work --queue=default --sleep=3 --tries=3 --timeout=90 --max-time=3600
     stop_grace_period: 100s
     healthcheck:
@@ -72,6 +92,7 @@ services:
 
   ai-worker:
     <<: *release-service
+    user: 'www-data'
     command: php artisan ai:work --ai-only --queue=ai-fast,ai-compute --sleep=1 --max-time=3600
     stop_grace_period: 360s
     healthcheck:
@@ -83,6 +104,7 @@ services:
 
   ai-worker-heavy:
     <<: *release-service
+    user: 'www-data'
     command: php artisan ai:work --ai-only --queue=ai-heavy,ai-fast,ai-compute --sleep=1 --max-time=3600
     stop_grace_period: 1020s
     healthcheck:
@@ -94,6 +116,7 @@ services:
 
   scheduler:
     <<: *release-service
+    user: 'www-data'
     command: php artisan schedule:work
     healthcheck:
       test: ['CMD-SHELL', 'grep -qa artisan /proc/1/cmdline']
@@ -105,11 +128,37 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ['redis-server', '--appendonly', 'yes', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ['sh', '-ec', 'exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"']
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - polylife
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+  redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ['sh', '-ec', 'exec redis-server --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru --requirepass "$${REDIS_PASSWORD}"']
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli ping | grep -q PONG']
       interval: 10s
       timeout: 5s
       retries: 5

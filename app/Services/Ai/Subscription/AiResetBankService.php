@@ -159,6 +159,8 @@ class AiResetBankService
             if ($sourceType !== null && isset(self::CYCLE_DAYS[$sourceType])) {
                 if (isset($entitlement['starts_at'])) {
                     $anchor = $anchor->max(Carbon::parse($entitlement['starts_at']));
+                } elseif (($entitlement['source'] ?? 'free') !== 'free') {
+                    $anchor = $anchor->max($now);
                 }
                 $limit = $this->limitForWindow($entitlement, $sourceType);
                 $cycleDays = self::CYCLE_DAYS[$sourceType];
@@ -173,7 +175,8 @@ class AiResetBankService
 
                     if (! $hasActiveSourceLedger && $anchor->lt($now)) {
                         $elapsedSeconds = $anchor->diffInSeconds($now);
-                        $idleCycles = min(4, (int) floor($elapsedSeconds / $cycleSeconds));
+                        $totalCycles = (int) floor($elapsedSeconds / $cycleSeconds);
+                        $idleCycles = min(4, $totalCycles);
 
                         if ($idleCycles > 0) {
                             $idleBanked = (int) floor($limit * self::IDLE_CAPTURE_RATIO) * $idleCycles;
@@ -194,7 +197,7 @@ class AiResetBankService
                                 ]);
                             }
 
-                            $anchor = $anchor->copy()->addDays($idleCycles * $cycleDays);
+                            $anchor = $anchor->copy()->addDays($totalCycles * $cycleDays);
                         }
                     }
                 }
@@ -372,49 +375,71 @@ class AiResetBankService
             throw new DomainException('Fitur Bank Reset belum siap.');
         }
 
-        $this->settleForUser($user);
-        $entitlement = $this->entitlementResolver->summaryFor($user);
-
-        if ((bool) ($entitlement['bypass_limits'] ?? false)) {
-            throw new DomainException('Akun bypass tidak memerlukan tiket reset.');
-        }
-
-        if (! $this->isGatedWindow($entitlement, $windowType)) {
-            throw new DomainException('Jendela kuota ini tidak aktif pada paket Anda.');
-        }
-
-        $usedTokens = match ($windowType) {
-            AiUsageLedgerService::PERIOD_FIVE_HOUR => (int) ($entitlement['five_hour_tokens_used'] ?? 0),
-            AiUsageLedgerService::PERIOD_WEEKLY => (int) ($entitlement['weekly_tokens_used'] ?? 0),
-            AiUsageLedgerService::PERIOD_MONTHLY => (int) ($entitlement['monthly_tokens_used'] ?? 0),
-            default => 0,
-        };
-
-        if ($usedTokens <= 0) {
-            throw new DomainException('Kuota jendela ini masih 100%, belum perlu di-reset.');
-        }
-
         return DB::transaction(function () use ($user, $windowType): AiResetTicket {
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+            $this->settleForUser($user);
+            $resolved = $this->entitlementResolver->resolve($user);
+            $entitlement = $this->entitlementResolver->summaryFor($user);
+
+            if ((bool) ($entitlement['bypass_limits'] ?? false)) {
+                throw new DomainException('Akun bypass tidak memerlukan tiket reset.');
+            }
+
+            $currentLimit = $this->limitForWindow($entitlement, $windowType);
+            if (! $this->isGatedWindow($entitlement, $windowType) || $currentLimit === null || $currentLimit <= 0) {
+                throw new DomainException('Jendela kuota ini tidak aktif pada paket Anda.');
+            }
+
+            $activeLedger = $this->ledgerService->findActiveWindow(
+                $user->id,
+                $windowType,
+                $resolved->windowScopePrefix,
+                lock: true
+            );
+
+            if ($activeLedger === null || (int) $activeLedger->total_tokens <= 0) {
+                throw new DomainException('Kuota jendela ini masih 100%, belum perlu di-reset.');
+            }
+
             $now = Carbon::now();
             $ticket = AiResetTicket::query()
                 ->where('user_id', $user->id)
                 ->where('window_type', $windowType)
                 ->where('status', 'available')
                 ->where('expires_at', '>', $now)
+                ->where(function ($query) use ($currentLimit): void {
+                    $query->where('token_cost', 0)
+                        ->orWhere('token_cost', '>=', $currentLimit);
+                })
                 ->orderBy('expires_at')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->first();
 
             if ($ticket === null) {
-                throw new DomainException('Tidak ada tiket reset tersedia untuk jendela ini.');
+                $hasLowerTierTicket = AiResetTicket::query()
+                    ->where('user_id', $user->id)
+                    ->where('window_type', $windowType)
+                    ->where('status', 'available')
+                    ->where('expires_at', '>', $now)
+                    ->exists();
+
+                throw new DomainException(
+                    $hasLowerTierTicket
+                        ? 'Tiket reset tersedia berasal dari paket dengan batas kuota lebih kecil dan tidak dapat digunakan pada paket aktif Anda.'
+                        : 'Tidak ada tiket reset tersedia untuk jendela ini.'
+                );
+            }
+
+            $affected = $this->ledgerService->resetActiveWindowsForUsers([$user->id], [$windowType]);
+            if ($affected <= 0) {
+                throw new DomainException('Kuota jendela ini masih 100%, belum perlu di-reset.');
             }
 
             $ticket->status = 'used';
             $ticket->used_at = $now;
             $ticket->save();
-
-            $this->ledgerService->resetActiveWindowsForUsers([$user->id], [$windowType]);
 
             AiResetBankEvent::query()->create([
                 'user_id' => $user->id,
@@ -536,9 +561,12 @@ class AiResetBankService
             }
         }
 
-        $availableTickets = $availableRows->map(function (AiResetTicket $ticket) use ($windowMeta): array {
+        $availableTickets = $availableRows->map(function (AiResetTicket $ticket) use ($windowMeta, $entitlement): array {
             $meta = $windowMeta[$ticket->window_type] ?? ['label' => $ticket->window_type, 'title' => 'Reset', 'used' => 0];
             $expiresAt = $ticket->expires_at->timezone('Asia/Jakarta');
+            $ticketLimit = $this->limitForWindow($entitlement, $ticket->window_type);
+            $tierEligible = $this->isGatedWindow($entitlement, $ticket->window_type)
+                && ((int) $ticket->token_cost === 0 || ($ticketLimit !== null && (int) $ticket->token_cost >= $ticketLimit));
 
             return [
                 'id' => $ticket->id,
@@ -546,7 +574,7 @@ class AiResetBankService
                 'label' => $meta['label'],
                 'title' => $meta['title'],
                 'expires_at_label' => $expiresAt->format('d M Y H:i').' WIB',
-                'can_use' => $meta['used'] > 0,
+                'can_use' => $meta['used'] > 0 && $tierEligible,
                 'is_gift' => (int) $ticket->token_cost === 0,
             ];
         })->values()->all();
