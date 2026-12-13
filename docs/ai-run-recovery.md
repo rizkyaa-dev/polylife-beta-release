@@ -15,13 +15,16 @@ php artisan schedule:work
 These are separate processes. `ai:work` resolves the same connection and queue
 names as the dispatcher; local mode uses queue:listen to reload PHP changes,
 while production uses queue:work. `--once` processes at most one job.
+If a local child exceeds 990 seconds, Symfony stops it. The listener reports
+the timeout in the console and logs `ai.local_worker.timed_out` before waiting
+for the next job. The queue reservation and run lease still govern recovery.
 Production still needs a supervised worker and scheduler. `php artisan serve`
 alone serves HTTP, but intentionally does not execute long AI jobs.
 
 Run the request-fingerprint migration when deploying. Restart workers after PHP
 changes and rebuild frontend assets. Queue visibility/retry_after must exceed
-the worker's 510-second timeout. Database, Redis and Beanstalkd reservations have
-a minimum of 540 seconds; set SQS visibility to at least 540 seconds and
+the worker's 990-second timeout. Database, Redis and Beanstalkd reservations have
+a minimum of 1020 seconds. Set SQS visibility to at least 1020 seconds and
 configure other backends accordingly. Providers have bounded request timeouts,
 and claimed runs receive an effort-specific turn deadline plus recovery grace.
 

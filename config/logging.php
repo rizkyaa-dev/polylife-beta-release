@@ -24,7 +24,8 @@ return [
     |
     */
 
-    'default' => env('LOG_CHANNEL', 'stack'),
+    // env() parses an explicit "null" as PHP null. LogManager needs the channel name.
+    'default' => env('LOG_CHANNEL', 'stack') ?? 'null',
 
     /*
     |--------------------------------------------------------------------------
@@ -60,7 +61,7 @@ return [
 
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', (string) env('LOG_STACK', 'daily')),
+            'channels' => explode(',', (string) (env('LOG_STACK', 'daily') ?? 'null')),
             'ignore_exceptions' => false,
         ],
 

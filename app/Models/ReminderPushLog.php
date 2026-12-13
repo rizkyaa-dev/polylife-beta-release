@@ -13,11 +13,15 @@ class ReminderPushLog extends Model
         'reminder_id',
         'user_id',
         'milestone_seconds',
+        'deadline_epoch',
+        'delivered_subscription_ids',
         'sent_at',
     ];
 
     protected $casts = [
         'sent_at' => 'datetime',
+        'deadline_epoch' => 'integer',
+        'delivered_subscription_ids' => 'array',
     ];
 
     public function reminder()

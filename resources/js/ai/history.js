@@ -1,4 +1,4 @@
-import { sendJson } from './transport';
+import { sendJson } from './transport.js';
 
 export function initHistory(workspaceUrl) {
     const sidebar = document.querySelector('[data-ai-sidebar]');

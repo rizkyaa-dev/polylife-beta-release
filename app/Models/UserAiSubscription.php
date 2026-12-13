@@ -21,6 +21,7 @@ class UserAiSubscription extends Model
         'weekly_token_limit_snapshot',
         'monthly_token_limit_snapshot',
         'payment_transaction_id',
+        'renewed_from_id',
         'granted_by',
         'notes',
         'cancelled_at',
@@ -29,6 +30,7 @@ class UserAiSubscription extends Model
     protected $casts = [
         'starts_at' => 'datetime',
         'ends_at' => 'datetime',
+        'renewed_from_id' => 'integer',
         'cancelled_at' => 'datetime',
         'token_limit_snapshot' => 'integer',
         'daily_chat_limit_snapshot' => 'integer',

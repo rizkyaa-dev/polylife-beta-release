@@ -2,23 +2,18 @@
 
 namespace App\Services;
 
-use App\Models\PushSubscription;
 use App\Models\Reminder;
 use App\Models\ReminderPushLog;
+use App\Services\Reminder\ReminderPushBatch;
 use App\Support\Security\PushEndpointValidator;
 use App\Support\Time\WorkspaceClock;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Log;
-use Minishlink\WebPush\Subscription as WebPushSubscription;
 use Minishlink\WebPush\WebPush;
 
 class ReminderPushService
 {
-    /**
-    * Seconds before due time when push should fire.
-    */
-    private const MILESTONES = [86400, 3600, 300, 60, 0];
+    private const MILESTONES = [0, 60, 300, 3600, 86400];
 
     public function sendDueReminderPushes(?Carbon $now = null): int
     {
@@ -26,94 +21,100 @@ class ReminderPushService
             return 0;
         }
 
-        $referenceNow = $now ? $now->copy() : Carbon::now();
-        $clock = app(WorkspaceClock::class);
-        $webPush = $this->buildWebPush();
-
+        $now = $now?->copy() ?? Carbon::now();
         $totalSent = 0;
-
-        $this->dueRemindersQuery($referenceNow)->chunkById(100, function (Collection $reminders) use ($referenceNow, $clock, $webPush, &$totalSent): void {
-            $reminderIds = $reminders->pluck('id')->all();
-            $sentLogs = [];
-            if ($reminderIds !== []) {
-                $existingLogs = ReminderPushLog::query()
-                    ->whereIn('reminder_id', $reminderIds)
-                    ->get(['reminder_id', 'user_id', 'milestone_seconds']);
-                foreach ($existingLogs as $log) {
-                    $sentLogs[$log->reminder_id.':'.$log->user_id.':'.$log->milestone_seconds] = true;
-                }
-            }
-
-            $pendingLogRows = [];
-            $chunkQueued = 0;
-
-            foreach ($reminders as $reminder) {
-                $deadline = $clock->parseWallClockFromRaw(
-                    $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
-                    $reminder->user
-                );
-                if (! $deadline) {
-                    continue;
-                }
-
-                $nowForUser = $referenceNow->copy()->setTimezone($deadline->getTimezone());
-                $secondsLeft = $nowForUser->diffInSeconds($deadline, false);
-                if ($secondsLeft < -86400 || $secondsLeft > 86400) {
-                    continue;
-                }
-
-                foreach (self::MILESTONES as $milestone) {
-                    if ($secondsLeft > $milestone) {
-                        continue;
-                    }
-
-                    $logKey = $reminder->id.':'.$reminder->user_id.':'.$milestone;
-                    if (isset($sentLogs[$logKey])) {
-                        continue;
-                    }
-
-                    $sentForReminder = $this->queueReminderNotifications($reminder, $milestone, $webPush, $deadline);
-
-                    if ($sentForReminder > 0) {
-                        $sentLogs[$logKey] = true;
-                        $pendingLogRows[] = [
-                            'reminder_id' => $reminder->id,
-                            'user_id' => $reminder->user_id,
-                            'milestone_seconds' => $milestone,
-                            'sent_at' => $referenceNow->copy()->utc(),
-                        ];
-                        $chunkQueued += $sentForReminder;
-                    }
-                }
-            }
-
-            if ($chunkQueued === 0) {
-                return;
-            }
-
-            $expiredEndpoints = [];
-            try {
-                foreach ($webPush->flush() as $report) {
-                    if ($report->isSubscriptionExpired()) {
-                        $expiredEndpoints[] = (string) $report->getEndpoint();
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::warning('reminder.push.flush_failed', ['error' => $e->getMessage()]);
-            }
-
-            if ($expiredEndpoints !== []) {
-                PushSubscription::query()->whereIn('endpoint', array_values(array_unique($expiredEndpoints)))->delete();
-            }
-
-            if ($pendingLogRows !== []) {
-                ReminderPushLog::query()->insertOrIgnore($pendingLogRows);
-            }
-
-            $totalSent += $chunkQueued;
+        $this->dueRemindersQuery($now)->chunkById(100, function (Collection $reminders) use ($now, &$totalSent): void {
+            $totalSent += $this->sendChunk($reminders, $now);
         });
 
         return $totalSent;
+    }
+
+    private function sendChunk(Collection $reminders, Carbon $now): int
+    {
+        $clock = app(WorkspaceClock::class);
+        $batch = new ReminderPushBatch($this->buildWebPush(), app(PushEndpointValidator::class));
+        $logs = ReminderPushLog::query()
+            ->whereIn('reminder_id', $reminders->modelKeys())
+            ->get()
+            ->keyBy(fn (ReminderPushLog $log) => $log->reminder_id.':'.$log->user_id.':'.$log->milestone_seconds);
+        $receipts = [];
+
+        foreach ($reminders as $reminder) {
+            $subscriptions = $reminder->user?->pushSubscriptions;
+            if (! $subscriptions || $subscriptions->isEmpty()) {
+                continue;
+            }
+
+            $deadline = $clock->parseWallClockFromRaw($reminder->getRawOriginal('waktu_reminder'), $reminder->user);
+            if (! $deadline) {
+                continue;
+            }
+
+            $secondsLeft = $deadline->getTimestamp() - $now->getTimestamp();
+            $milestone = $this->currentMilestone($secondsLeft);
+            if ($milestone === null) {
+                continue;
+            }
+
+            $log = $logs->get($reminder->id.':'.$reminder->user_id.':'.$milestone);
+            // Legacy receipts covered the whole user and did not retain the deadline.
+            if ($log && $log->deadline_epoch === null && $reminder->updated_at?->lte($log->sent_at)) {
+                continue;
+            }
+            $delivered = $log?->deadline_epoch === $deadline->getTimestamp() ? $log->delivered_subscription_ids : [];
+            $remaining = $subscriptions->except($delivered);
+            if ($remaining->isEmpty()) {
+                continue;
+            }
+
+            $receipts[$reminder->id] = [
+                'reminder_id' => $reminder->id,
+                'user_id' => $reminder->user_id,
+                'milestone_seconds' => $milestone,
+                'deadline_epoch' => $deadline->getTimestamp(),
+                'delivered_subscription_ids' => $delivered,
+                'sent_at' => $now->copy()->utc(),
+            ];
+            $payload = $this->payload($reminder, $deadline, $milestone, $secondsLeft);
+            foreach ($remaining as $subscription) {
+                $batch->queue($reminder->id, $subscription, $payload);
+            }
+        }
+
+        $rows = [];
+        $total = 0;
+        foreach ($batch->flush() as $reminderId => $confirmed) {
+            $row = $receipts[$reminderId];
+            $row['delivered_subscription_ids'] = json_encode(
+                array_merge($row['delivered_subscription_ids'], $confirmed),
+                JSON_THROW_ON_ERROR
+            );
+            $rows[] = $row;
+            $total += count($confirmed);
+        }
+        if ($rows !== []) {
+            ReminderPushLog::query()->upsert(
+                $rows,
+                ['reminder_id', 'user_id', 'milestone_seconds'],
+                ['deadline_epoch', 'delivered_subscription_ids', 'sent_at']
+            );
+        }
+
+        return $total;
+    }
+
+    private function currentMilestone(int $secondsLeft): ?int
+    {
+        if ($secondsLeft >= -86400) {
+            foreach (self::MILESTONES as $milestone) {
+                if ($secondsLeft <= $milestone) {
+                    return $milestone;
+                }
+            }
+        }
+
+        return null;
     }
 
     protected function canSend(): bool
@@ -162,104 +163,28 @@ class ReminderPushService
             ?? 'Reminder';
     }
 
-    protected function queueReminderNotifications(Reminder $reminder, int $milestoneSeconds, WebPush $webPush, ?Carbon $deadline = null): int
+    private function payload(Reminder $reminder, Carbon $deadline, int $milestone, int $secondsLeft): string
     {
-        $user = $reminder->user;
-        if (! $user) {
-            return 0;
-        }
-
-        $subscriptions = $user->pushSubscriptions;
-        if ($subscriptions->isEmpty()) {
-            return 0;
-        }
-
-        $title = $this->resolveTitle($reminder);
-        $resolvedDeadline = $deadline ?? app(WorkspaceClock::class)->parseWallClockFromRaw(
-            $reminder->getRawOriginal('waktu_reminder') ?? $reminder->waktu_reminder,
-            $user
-        );
-        $deadlineIso = $resolvedDeadline?->toIso8601String() ?? '';
         $url = route('workspace.home');
-        $tag = sprintf('reminder-%s-%s', $reminder->id, $milestoneSeconds);
-
         $body = match (true) {
-            $milestoneSeconds <= 0 => 'Waktu habis. Segera selesaikan atau jadwalkan ulang.',
-            $milestoneSeconds <= 60 => 'Tinggal 1 menit lagi.',
-            $milestoneSeconds <= 300 => 'Tinggal 5 menit lagi.',
-            $milestoneSeconds <= 3600 => 'Tinggal 1 jam lagi.',
+            $secondsLeft <= 0 => 'Waktu habis. Segera selesaikan atau jadwalkan ulang.',
+            $secondsLeft < 60 => 'Tinggal kurang dari 1 menit lagi.',
+            $secondsLeft === 3600 => 'Tinggal 1 jam lagi.',
+            $secondsLeft < 3600 => sprintf('Tinggal %d menit lagi.', (int) ceil($secondsLeft / 60)),
             default => 'Reminder akan segera jatuh tempo.',
         };
 
-        $payload = json_encode([
-            'title' => $title,
+        return json_encode([
+            'title' => $this->resolveTitle($reminder),
             'body' => $body,
             'url' => $url,
-            'tag' => $tag,
+            'tag' => sprintf('reminder-%s-%s', $reminder->id, $milestone),
             'data' => [
                 'url' => $url,
-                'deadline' => $deadlineIso,
+                'deadline' => $deadline->toIso8601String(),
                 'reminder_id' => $reminder->id,
-                'milestone' => $milestoneSeconds,
+                'milestone' => $milestone,
             ],
-        ]);
-
-        $queued = 0;
-        $endpointValidator = app(PushEndpointValidator::class);
-
-        /** @var PushSubscription $subscription */
-        foreach ($subscriptions as $subscription) {
-            if (! $endpointValidator->isSafeForDelivery((string) $subscription->endpoint)) {
-                Log::warning('reminder.push.blocked_unsafe_endpoint', [
-                    'subscription_id' => $subscription->id,
-                ]);
-
-                continue;
-            }
-
-            try {
-                $webPush->queueNotification(
-                    WebPushSubscription::create([
-                        'endpoint' => $subscription->endpoint,
-                        'publicKey' => $subscription->p256dh,
-                        'authToken' => $subscription->auth_token,
-                        'contentEncoding' => $subscription->content_encoding ?: 'aes128gcm',
-                    ]),
-                    $payload
-                );
-                $queued++;
-            } catch (\Throwable $e) {
-                Log::warning('reminder.push.queue_failed', [
-                    'subscription_id' => $subscription->id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        return $queued;
-    }
-
-    protected function alreadySent(int $reminderId, int $userId, int $milestoneSeconds): bool
-    {
-        return ReminderPushLog::where([
-            'reminder_id' => $reminderId,
-            'user_id' => $userId,
-            'milestone_seconds' => $milestoneSeconds,
-        ])->exists();
-    }
-
-    protected function markSent(int $reminderId, int $userId, int $milestoneSeconds, Carbon $timestamp): void
-    {
-        ReminderPushLog::create([
-            'reminder_id' => $reminderId,
-            'user_id' => $userId,
-            'milestone_seconds' => $milestoneSeconds,
-            'sent_at' => $timestamp,
-        ]);
-    }
-
-    protected function dropExpiredSubscription(string $endpoint): void
-    {
-        PushSubscription::where('endpoint', $endpoint)->delete();
+        ], JSON_THROW_ON_ERROR);
     }
 }

@@ -46,6 +46,7 @@ final class AiCodeGenerationAgent
         }
         $payload = json_encode([
             'coding_brief' => $brief->toArray(),
+            'file_languages' => $this->artifacts->fileLanguages($brief),
             'original_request' => $prompt,
             'source_artifact' => $sourceArtifact,
             'design_plan' => $designPlan,
@@ -74,8 +75,8 @@ final class AiCodeGenerationAgent
             Log::warning('ai.coding.artifact_validation_failed', [
                 'attempt' => $attempt + 1,
                 'language' => $brief->language,
-                'files' => $brief->files,
-                'errors' => $errors,
+                'file_count' => count($brief->files),
+                'errors' => array_keys($errors),
             ]);
             if ($attempt === 0) {
                 // Repair within the same deadline and isolated envelope, never renew it.

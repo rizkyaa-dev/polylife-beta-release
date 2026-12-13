@@ -12,7 +12,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 final class AiSubscriptionWebhookService
 {
     public function __construct(
-        private readonly MidtransSnapClient $snapClient
+        private readonly MidtransSnapClient $snapClient,
+        private readonly AiSubscriptionRefundService $refunds,
     ) {}
 
     /**
@@ -105,14 +106,7 @@ final class AiSubscriptionWebhookService
                     'raw_notification' => $sanitizedPayload,
                 ]);
 
-                UserAiSubscription::query()
-                    ->where('payment_transaction_id', $transaction->id)
-                    ->where('status', 'active')
-                    ->update([
-                        'status' => 'cancelled',
-                        'cancelled_at' => now(),
-                        'notes' => 'Dibatalkan otomatis karena refund/chargeback.',
-                    ]);
+                $this->refunds->cancelPaidTime($transaction);
 
                 return $transaction->fresh();
             }
@@ -161,7 +155,8 @@ final class AiSubscriptionWebhookService
         }
 
         $plan = $transaction->plan;
-        $durationDays = max(1, (int) $plan->duration_days);
+        // Only orders created before checkout snapshots use the original fallback.
+        $durationDays = $transaction->duration_days_snapshot ?? max(1, (int) $plan->duration_days);
 
         $existingActive = UserAiSubscription::query()
             ->where('user_id', $transaction->user_id)
@@ -197,6 +192,7 @@ final class AiSubscriptionWebhookService
             'weekly_token_limit_snapshot' => $plan->weekly_token_limit,
             'monthly_token_limit_snapshot' => $plan->monthly_token_limit,
             'payment_transaction_id' => $transaction->id,
+            'renewed_from_id' => $samePlanSub?->id,
             'notes' => 'Aktif via Midtrans Order '.$transaction->order_id,
         ]);
     }

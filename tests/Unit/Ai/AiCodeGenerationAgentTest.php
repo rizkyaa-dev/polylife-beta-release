@@ -18,6 +18,38 @@ use Tests\TestCase;
 
 class AiCodeGenerationAgentTest extends TestCase
 {
+    public function test_multi_file_coder_and_repair_share_the_validators_per_file_language_contract(): void
+    {
+        $brief = new AiCodingBrief('html', 'browser', ['index.html', 'styles.css', 'client.js', 'README.md'], [], [], [], true);
+        $client = new class implements LlmClientInterface
+        {
+            public array $requests = [];
+
+            public function chat(array $messages, array $tools = [], ?string $systemInstruction = null, ?LlmRequestOptions $options = null): LlmResponse
+            {
+                $content = $messages[0]->content;
+                $request = json_decode(substr($content, strpos($content, '{'), strrpos($content, '}') - strpos($content, '{') + 1), true, 32, JSON_THROW_ON_ERROR);
+                $this->requests[] = [$systemInstruction, $request];
+                $labels = $request['file_languages'] ?? array_fill(0, 4, $request['coding_brief']['language']);
+                if (! isset($request['validation_feedback'])) {
+                    $labels[1] = 'html'; // First answer violates the CSS file contract.
+                }
+                $blocks = array_map(fn ($lang, $body) => "~~~$lang\n$body\n~~~", $labels, ['<html></html>', 'body {}', 'alert(1)', '# Guide']);
+
+                return new LlmResponse(implode("\n", $blocks));
+            }
+        };
+        $agent = new AiCodeGenerationAgent(new LlmInference($client), app(AiCodingPromptBuilder::class), app(AiDesignIntentResolver::class), app(AiCodingArtifactValidator::class));
+        $result = $agent->generate('site', $brief, (new AiCodingInstructionRouter)->forLanguage('html'), new LlmRequestOptions);
+        $this->assertCount(2, $client->requests);
+        foreach ($client->requests as [$instructions, $request]) {
+            $this->assertStringContainsString('file_languages', $instructions);
+            $this->assertSame(['html', 'css', 'javascript', 'markdown'], $request['file_languages']);
+        }
+        $this->assertStringContainsString('css', $client->requests[1][1]['validation_feedback']['language']);
+        $this->assertSame([], app(AiCodingArtifactValidator::class)->errors($result, $brief));
+    }
+
     public function test_coder_receives_one_untrusted_envelope_without_tools_or_brief_in_system(): void
     {
         $client = new class implements LlmClientInterface

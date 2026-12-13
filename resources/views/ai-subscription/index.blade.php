@@ -315,7 +315,7 @@
                             <section class="ai-sub-panel p-5 sm:p-6 space-y-4">
                                 <div class="ai-sub-panel-header">
                                     <div>
-                                        <p class="ai-sub-eyebrow">Bank Reset Otomatis</p>
+                                        <p class="ai-sub-eyebrow">Bank Reset</p>
                                         <h2 class="ai-sub-heading">Tabungan Sisa Kuota &amp; Checkpoint</h2>
                                     </div>
                                     <button type="button"

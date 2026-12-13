@@ -75,7 +75,7 @@ final class AiCodingInstructionRouter
 
         $instructions = <<<PROMPT
 [MODE ARTIFAK KODE: {$language}]
-- Jawab permintaan coding dengan penjelasan singkat lalu fenced code block berlabel bahasa `{$language}`.
+- Beri penjelasan singkat. Label blok mengikuti bahasa tiap file, bukan selalu `{$language}`.
 - Setiap file harus berada dalam fenced code block terpisah. Tulis nama file pada teks tepat sebelum blok jika ada lebih dari satu file.
 - Kode harus lengkap, konsisten, dan langsung dapat disalin. Jangan memotong bagian kode dengan placeholder seperti "lanjutkan sendiri".
 - Jangan memasukkan rahasia, API key, kredensial, atau data pribadi ke kode.

@@ -34,7 +34,8 @@ final class AiSubscriptionCheckoutService
             ->latest('id')
             ->first();
 
-        if ($reusable !== null && $reusable->amount_idr === $plan->price_idr) {
+        if ($reusable !== null && $reusable->amount_idr === $plan->price_idr
+            && $reusable->duration_days_snapshot === $plan->duration_days) {
             return $reusable;
         }
 
@@ -48,6 +49,7 @@ final class AiSubscriptionCheckoutService
             'plan_id' => $plan->id,
             'provider' => 'midtrans',
             'amount_idr' => $plan->price_idr,
+            'duration_days_snapshot' => $plan->duration_days,
             'status' => 'pending',
             'expires_at' => $expiresAt,
         ]);

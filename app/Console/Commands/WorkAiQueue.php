@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Services\Ai\AiRunDispatcher;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 
 final class WorkAiQueue extends Command
 {
@@ -62,7 +64,7 @@ final class WorkAiQueue extends Command
         }
 
         if (app()->environment('local')) {
-            return $this->call('queue:listen', $options);
+            return $this->listenLocally($options);
         }
 
         if ($maxTime > 0) {
@@ -70,5 +72,29 @@ final class WorkAiQueue extends Command
         }
 
         return $this->call('queue:work', $options);
+    }
+
+    private function listenLocally(array $options): int
+    {
+        // The listener supervises one fresh queue:work --once process per job.
+        // Symfony stops a timed-out child before throwing. Resume the listener
+        // without replaying the job or interfering with its reservation and lease.
+        while (true) {
+            try {
+                return $this->call('queue:listen', $options);
+            } catch (ProcessTimedOutException $error) {
+                if (! $error->isGeneralTimeout()
+                    || $error->getExceededTimeout() !== (float) $options['--timeout']
+                    || ! str_contains($error->getProcess()->getCommandLine(), 'queue:work')) {
+                    throw $error;
+                }
+
+                Log::error('ai.local_worker.timed_out', ['timeout_seconds' => $options['--timeout']]);
+                $this->error(sprintf(
+                    'Worker lokal dihentikan setelah %d detik. Listener kembali menunggu pekerjaan berikutnya.',
+                    $options['--timeout']
+                ));
+            }
+        }
     }
 }

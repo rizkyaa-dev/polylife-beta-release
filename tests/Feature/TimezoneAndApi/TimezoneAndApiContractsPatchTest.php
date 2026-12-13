@@ -34,14 +34,13 @@ use App\Services\Ai\Providers\GeminiLlmClient;
 use App\Services\Ai\Providers\MockLlmClient;
 use App\Services\Ai\Providers\OpenAiLlmClient;
 use App\Services\Ai\Tools\GetAcademicSummaryTool;
-use App\Services\ReminderPushService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Minishlink\WebPush\WebPush;
+use Tests\Support\RecordingReminderWebPush;
 
 function tzPatchMobileTokenFor(User $user): string
 {
@@ -182,7 +181,7 @@ test('V-ACT-08: AiAgentOrchestrator catches AiActionException cleanly without to
     Todolist::query()->create(['user_id' => $user->id, 'nama_item' => 'Baca Modul A', 'status' => false]);
     Todolist::query()->create(['user_id' => $user->id, 'nama_item' => 'Baca Modul B', 'status' => false]);
 
-    $mock = new MockLlmClient();
+    $mock = new MockLlmClient;
     $mock->queueResponse(new LlmResponse(
         content: null,
         toolCalls: [
@@ -246,42 +245,11 @@ test('V-ACT-09: ReminderPushService fires on user wall-clock timezone instead of
         'content_encoding' => 'aes128gcm',
     ]);
 
-    $fakeWebPush = new class extends WebPush {
-        /** @var list<array<string, mixed>> */
-        public array $captured = [];
-
-        public function __construct() {}
-
-        public function queueNotification(\Minishlink\WebPush\SubscriptionInterface $subscription, ?string $payload = null, array $options = [], array $auth = []): void
-        {
-            $this->captured[] = json_decode((string) $payload, true);
-        }
-
-        public function flush(?int $batchSize = null): \Generator
-        {
-            if (false) {
-                yield;
-            }
-        }
-    };
-
-    $service = new class($fakeWebPush) extends ReminderPushService {
-        public function __construct(private readonly WebPush $fake) {}
-
-        protected function canSend(): bool
-        {
-            return true;
-        }
-
-        protected function buildWebPush(): WebPush
-        {
-            return $this->fake;
-        }
-    };
-
-    $sent = $service->sendDueReminderPushes(now());
-    expect($sent)->toBe(10)
-        ->and($fakeWebPush->captured)->toHaveCount(10);
+    $fakeWebPush = new RecordingReminderWebPush;
+    $sent = $fakeWebPush->service()->sendDueReminderPushes(now());
+    expect($sent)->toBe(2)
+        ->and($fakeWebPush->captured)->toHaveCount(2)
+        ->and(collect($fakeWebPush->captured)->pluck('data.milestone')->all())->toBe([0, 0]);
 
     $deadlines = collect($fakeWebPush->captured)->pluck('data.deadline')->unique()->values()->all();
     expect($deadlines)->toContain('2026-05-10T14:00:00+07:00')
@@ -303,10 +271,10 @@ test('V-ACT-10, V-ACT-11, V-ACT-12: API resources and write endpoints consistent
     $todo->load('reminders');
     $reminder->load('todolist');
 
-    $remData = (new ReminderItemResource($reminder))->resolve(new Request());
+    $remData = (new ReminderItemResource($reminder))->resolve(new Request);
     expect($remData['scheduled_at'])->toBe('2026-05-10T14:30:00+07:00');
 
-    $todoData = (new TodolistResource($todo))->resolve(new Request());
+    $todoData = (new TodolistResource($todo))->resolve(new Request);
     expect($todoData['reminder_at'])->toBe('2026-05-10T14:30:00+07:00');
 
     $jadwal = Jadwal::query()->create([
@@ -319,7 +287,7 @@ test('V-ACT-10, V-ACT-11, V-ACT-12: API resources and write endpoints consistent
         'end_time' => '19:00:00',
         'is_completed' => false,
     ]);
-    $jadwalData = (new JadwalResource($jadwal))->resolve(new Request());
+    $jadwalData = (new JadwalResource($jadwal))->resolve(new Request);
     expect($jadwalData['start_at'])->toBe('2026-05-10T18:00:00+07:00')
         ->and($jadwalData['end_at'])->toBe('2026-05-10T19:00:00+07:00');
 
@@ -603,7 +571,7 @@ test('V-LAT-07 & V-LAT-15: Gemini merges consecutive tool results and OpenAI/Gem
         ], 200),
     ]);
 
-    $academicTool = (new GetAcademicSummaryTool())->schema();
+    $academicTool = (new GetAcademicSummaryTool)->schema();
 
     $gemini = new GeminiLlmClient(apiKey: 'gem-key');
     $gemini->chat([

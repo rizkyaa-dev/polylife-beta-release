@@ -14,6 +14,7 @@ class AiPaymentTransaction extends Model
         'plan_id',
         'provider',
         'amount_idr',
+        'duration_days_snapshot',
         'status',
         'payment_type',
         'snap_token',
@@ -30,6 +31,7 @@ class AiPaymentTransaction extends Model
 
     protected $casts = [
         'amount_idr' => 'integer',
+        'duration_days_snapshot' => 'integer',
         'paid_at' => 'datetime',
         'expires_at' => 'datetime',
         'raw_notification' => 'array',

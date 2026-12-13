@@ -118,18 +118,31 @@ if (root) {
             : 'ai-sub-alert ai-sub-alert-success';
     };
 
-    const syncOrder = async (syncUrl) => {
+    // History and entitlements are rendered together by Laravel. A new Snap
+    // order is absent from this document even if it is still pending.
+    const refreshHistory = (orderId) => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', 'riwayat');
+        url.searchParams.set('order_id', orderId);
+        window.location.replace(url.href);
+    };
+
+    const syncOrder = async (syncUrl, orderId, isNew = false) => {
         try {
             const res = await postJson(syncUrl, {});
+            if (!res.transaction_status) throw new Error('Status transaksi tidak tersedia.');
             if (res.transaction_status === 'paid') {
                 showAlert('Pembayaran berhasil dikonfirmasi. Paket AI Anda telah aktif.');
-                window.setTimeout(() => window.location.reload(), 700);
             } else {
-                showAlert(`Status transaksi saat ini: ${String(res.transaction_status ?? 'pending').toUpperCase()}.`);
+                showAlert(`Status transaksi saat ini: ${res.transaction_status.toUpperCase()}.`);
             }
+            if (!isNew && res.transaction_status === 'pending') return false;
         } catch (err) {
             showAlert(err.message || 'Gagal memeriksa status pembayaran.', true);
+            if (!isNew) return false;
         }
+        window.setTimeout(() => refreshHistory(orderId), 700);
+        return true;
     };
 
     root.querySelectorAll('[data-checkout-plan]').forEach((button) => {
@@ -146,10 +159,16 @@ if (root) {
                 const data = await postJson(url, { plan_code: planCode });
                 if (typeof window.snap?.pay === 'function' && data.snap_token) {
                     window.snap.pay(data.snap_token, {
-                        onSuccess: () => syncOrder(data.sync_url),
-                        onPending: () => syncOrder(data.sync_url),
-                        onError: () => showAlert('Pembayaran tidak berhasil diselesaikan.', true),
-                        onClose: () => showAlert('Jendela pembayaran ditutup. Anda dapat melanjutkan dari Riwayat Transaksi.'),
+                        onSuccess: () => syncOrder(data.sync_url, data.order_id, true),
+                        onPending: () => syncOrder(data.sync_url, data.order_id, true),
+                        onError: () => {
+                            showAlert('Pembayaran tidak berhasil diselesaikan.', true);
+                            window.setTimeout(() => refreshHistory(data.order_id), 700);
+                        },
+                        onClose: () => {
+                            showAlert('Jendela pembayaran ditutup. Anda dapat melanjutkan dari Riwayat Transaksi.');
+                            refreshHistory(data.order_id);
+                        },
                     });
                 } else if (data.redirect_url) {
                     window.location.href = data.redirect_url;
@@ -170,11 +189,9 @@ if (root) {
             const syncUrl = button.dataset.syncUrl;
             if (!syncUrl) return;
             button.disabled = true;
-            try {
-                await syncOrder(syncUrl);
-            } finally {
-                button.disabled = false;
-            }
+            const refreshing = await syncOrder(syncUrl, button.dataset.syncOrder);
+            if (!refreshing) button.disabled = false;
+            else button.closest?.('td')?.querySelector('a')?.removeAttribute('href');
         });
     });
 }
