@@ -223,6 +223,8 @@ test('guarded webpush handler stack pins exact request host and blocks trailing-
         ->and($capturedOptions['allow_redirects'] ?? null)->toBeFalse();
 
     $trailingDotRequest = new \GuzzleHttp\Psr7\Request('POST', 'https://fcm.googleapis.com./push');
-    expect(fn () => $handler($trailingDotRequest, []))->toThrow(\RuntimeException::class);
+    $rejectedPromise = $handler($trailingDotRequest, []);
+    expect($rejectedPromise)->toBeInstanceOf(\GuzzleHttp\Promise\PromiseInterface::class);
+    expect(fn () => $rejectedPromise->wait())->toThrow(\GuzzleHttp\Exception\ConnectException::class);
     expect($invoked)->toBe(1);
 });

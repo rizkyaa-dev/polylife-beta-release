@@ -228,12 +228,23 @@ class PushEndpointValidator
                 try {
                     $resolved = $validator->assertSafeWithDns((string) $request->getUri());
                 } catch (ValidationException $exception) {
-                    throw new RuntimeException('Blocked unsafe push endpoint: '.$exception->getMessage(), 0, $exception);
+                    return \GuzzleHttp\Promise\Create::rejectionFor(
+                        new \GuzzleHttp\Exception\ConnectException(
+                            'Blocked unsafe push endpoint: '.$exception->getMessage(),
+                            $request,
+                            $exception
+                        )
+                    );
                 }
 
                 $requestHost = strtolower($validator->stripIpBrackets($request->getUri()->getHost()));
                 if ($requestHost === '' || $requestHost !== $resolved['host']) {
-                    throw new RuntimeException('Blocked unsafe push endpoint: host mismatch.');
+                    return \GuzzleHttp\Promise\Create::rejectionFor(
+                        new \GuzzleHttp\Exception\ConnectException(
+                            'Blocked unsafe push endpoint: host mismatch.',
+                            $request
+                        )
+                    );
                 }
 
                 $pinnedIp = $resolved['ips'][0];

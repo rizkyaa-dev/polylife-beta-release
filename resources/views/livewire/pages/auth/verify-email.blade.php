@@ -32,7 +32,7 @@ new #[Layout('layouts.guest')] class extends Component
         RateLimiter::hit($rateLimiterKey, 60);
 
         if (Auth::user()->hasVerifiedEmail()) {
-            $this->redirectIntended(default: route('workspace.home', absolute: false), navigate: true);
+            $this->redirectIntended(default: route('workspace.home', absolute: false));
 
             return;
         }

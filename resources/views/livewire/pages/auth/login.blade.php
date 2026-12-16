@@ -43,7 +43,7 @@ new #[Layout('layouts.guest')] class extends Component
         $user = Auth::user();
 
         if ($user && ! $user->isActiveAccount()) {
-            $this->redirect(route('account.banned', absolute: false), navigate: true);
+            $this->redirect(route('account.banned', absolute: false));
 
             return;
         }
@@ -51,7 +51,7 @@ new #[Layout('layouts.guest')] class extends Component
         $defaultRouteName = $user ? $user->defaultDashboardRouteName() : 'workspace.home';
         $defaultRoute = route($defaultRouteName, absolute: false);
 
-        $this->redirectIntended(default: $defaultRoute, navigate: true);
+        $this->redirectIntended(default: $defaultRoute);
     }
 }; ?>
 

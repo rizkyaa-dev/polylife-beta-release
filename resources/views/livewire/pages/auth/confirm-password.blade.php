@@ -47,7 +47,7 @@ new #[Layout('layouts.guest')] class extends Component
         RateLimiter::clear($throttleKey);
         session(['auth.password_confirmed_at' => time()]);
 
-        $this->redirectIntended(default: route('workspace.home', absolute: false), navigate: true);
+        $this->redirectIntended(default: route('workspace.home', absolute: false));
     }
 }; ?>
 

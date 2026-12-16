@@ -16,8 +16,8 @@ class StorePushSubscriptionRequest extends FormRequest
     {
         return [
             'endpoint' => ['required', 'string', 'max:2048', 'url', new SafePushEndpoint],
-            'keys.p256dh' => ['required', 'string'],
-            'keys.auth' => ['required', 'string'],
+            'keys.p256dh' => ['required', 'string', 'max:255'],
+            'keys.auth' => ['required', 'string', 'max:255'],
             'content_encoding' => ['nullable', 'string', 'max:20'],
         ];
     }

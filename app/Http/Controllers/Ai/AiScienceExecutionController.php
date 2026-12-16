@@ -24,10 +24,14 @@ final class AiScienceExecutionController extends Controller
     public function submit(Request $request, int $execution): JsonResponse
     {
         $ticket = $this->owned($request, $execution);
+        abort_unless($request->isJson(), 415, 'Scientific submission must use application/json.');
+        $contentLength = $request->header('Content-Length');
+        abort_if($contentLength !== null && (int) $contentLength > 32768, 413, 'Scientific result exceeds its resource limit.');
         abort_if(strlen($request->getContent()) > 32768, 413, 'Scientific result exceeds its resource limit.');
         $validated = $request->validate(['attempt' => ['required', 'integer', 'min:1'], 'token' => ['required', 'string', 'size:48'],
             'result' => ['required_without:failure', Rule::prohibitedIf($request->exists('failure')), 'array'],
             'failure' => ['required_without:result', Rule::prohibitedIf($request->exists('result')), 'in:timeout,unavailable,invalid_input,execution_failed,syntax_error,version_mismatch,cancelled']]);
+        abort_if(strlen(json_encode($validated, JSON_THROW_ON_ERROR)) > 32768, 413, 'Scientific result exceeds its resource limit.');
         $validated['attempt'] = (int) $validated['attempt'];
         $this->broker->submit($ticket, $validated);
 

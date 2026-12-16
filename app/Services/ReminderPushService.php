@@ -143,6 +143,7 @@ class ReminderPushService
 
         return Reminder::with(['user.profile', 'user.pushSubscriptions', 'todolist', 'tugas', 'jadwal', 'kegiatan'])
             ->where('aktif', true)
+            ->whereHas('user', fn ($query) => $query->where('account_status', 'active')->whereNull('banned_at'))
             ->whereBetween('waktu_reminder', [
                 $nowUtc->copy()->subHours(40)->format('Y-m-d H:i:s'),
                 $nowUtc->copy()->addHours(40)->format('Y-m-d H:i:s'),

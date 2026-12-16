@@ -141,7 +141,9 @@ final class ScienceExecutionBroker
             if ($ticket->status !== 'running_client' || $ticket->attempt !== $submission['attempt'] || $ticket->lease_expires_at->lessThanOrEqualTo(now())) {
                 throw new ConflictHttpException('Scientific execution attempt is no longer active.');
             }
-            $payload['submission'] = ['hash' => $hash, 'candidate' => $submission['result'] ?? null,
+            $executionMode = (string) ($payload['plan']['execution_mode'] ?? 'registered_kernel');
+            $candidate = $executionMode === 'client_script' ? ($submission['result'] ?? null) : null;
+            $payload['submission'] = ['hash' => $hash, 'candidate' => $candidate,
                 'failure' => $submission['failure'] ?? null];
             $ticket->update(['status' => 'queued_server', 'private_payload' => $payload, 'lease_expires_at' => now()->addSeconds(45)]);
             $this->dispatchCompute($ticket->id);
