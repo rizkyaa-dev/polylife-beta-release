@@ -75,7 +75,6 @@ return [
     'ai_heavy_queue' => env('AI_HEAVY_QUEUE', 'ai-heavy'),
     'ai_compute_queue' => env('AI_COMPUTE_QUEUE', 'ai-compute'),
     'ai_science_browser_enabled' => (bool) env('AI_SCIENCE_BROWSER_ENABLED', false),
-    'ai_science_kernel_enabled' => (bool) env('AI_SCIENCE_KERNEL_ENABLED', true),
     'ai_redispatch_after_seconds' => (int) env('AI_REDISPATCH_AFTER_SECONDS', 120),
     'ai_worker_start_timeout_seconds' => (int) env('AI_WORKER_START_TIMEOUT_SECONDS', 300),
     'ai_max_dispatch_attempts' => (int) env('AI_MAX_DISPATCH_ATTEMPTS', 3),

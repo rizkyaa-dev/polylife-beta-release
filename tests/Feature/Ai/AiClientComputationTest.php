@@ -32,7 +32,7 @@ class AiClientComputationTest extends TestCase
     {
         Queue::fake();
         config(['services.ai_science_browser_enabled' => true, 'services.ai_science_dynamic_enabled' => $enabled,
-            'services.ai_science_kernel_enabled' => ! $localOnly,
+            'ai_science.tier0.enabled' => false, 'ai_science.tier1.enabled' => false, 'ai_science.tier2.enabled' => false,
             'services.ai_science_capability_telemetry_enabled' => true, 'services.ai_queue_connection' => 'database']);
         $user = User::factory()->create(['account_status' => 'active', 'role' => 'user', 'email_verified_at' => now()]);
         UserAiAssistant::create(['user_id' => $user->id, 'assistant_name' => 'Test', 'personality_tone' => 'friendly_peer', 'thinking_effort' => 'low']);
@@ -108,7 +108,7 @@ class AiClientComputationTest extends TestCase
         $this->assertSame(220, $s['turn']['run']->fresh()->total_tokens);
         $this->assertStringContainsString('isolated client-computation', $s['client']->requests[1]['systemInstruction']);
         $ticket = AiScienceExecution::firstOrFail();
-        $this->assertSame('kernel_disabled', $ticket->private_payload['plan']['routing_reason']);
+        $this->assertSame('server_tiers_disabled', $ticket->private_payload['plan']['routing_reason']);
         $this->assertArrayNotHasKey('kernel_fallback', $ticket->private_payload['plan']);
         $broker = app(ScienceExecutionBroker::class);
         $claim = $broker->claim($ticket, (string) Str::uuid());
@@ -178,9 +178,9 @@ class AiClientComputationTest extends TestCase
 
     }
 
-    public function test_client_fallback_resumes_once_without_server_execution_or_trust_promotion(): void
+    public function test_client_script_resumes_once_without_server_execution_or_trust_promotion(): void
     {
-        $s = $this->scenario();
+        $s = $this->scenario(localOnly: true);
         $this->assertSame('awaiting_science', $s['processed']['phase']);
         $broker = app(ScienceExecutionBroker::class);
         $ticket = AiScienceExecution::firstOrFail();
@@ -202,7 +202,7 @@ class AiClientComputationTest extends TestCase
         $this->assertSame('unverified', $result['model_verification']);
         $completed = $s['orchestrator']->processRun($s['turn']['run']->id);
         $this->assertSame('completed', $completed['run']->status);
-        $this->assertCount(4, $s['client']->requests);
+        $this->assertCount(3, $s['client']->requests);
         $this->actingAs($s['user'])->get(route('ai.workspace', ['session' => $s['turn']['session']->id]))
             ->assertOk()->assertSee('Skrip dan hasil lokal')->assertSee('function compute')
             ->assertSee('Skrip 1 · Menghitung volume tabung · belum terverifikasi')->assertSee('1 skrip')
@@ -213,11 +213,11 @@ class AiClientComputationTest extends TestCase
 
         $this->getJson(route('ai.runs.show', ['run' => $s['turn']['run']->id]))
             ->assertOk()->assertJsonPath('run.steps.1.label', 'Skrip 1 · Menghitung volume tabung · belum terverifikasi');
-        $history = $s['client']->requests[3]['messages'];
+        $history = $s['client']->requests[2]['messages'];
         $tool = $history[count($history) - 1]->toolResult['result'];
         $this->assertArrayNotHasKey('program', $tool);
         $this->assertSame('client_reported_only', $tool['result']['verification']['status']);
-        $this->assertDatabaseHas('ai_science_capability_gaps', ['capability' => 'unsupported_domain', 'unsupported_count' => 1, 'prepared_count' => 1, 'client_result_count' => 1]);
+        $this->assertDatabaseCount('ai_science_capability_gaps', 0);
         $step = AiChatRunStep::where('tool_name', 'delegate_science_problem')->firstOrFail();
         $this->assertSame('client_script', $step->public_metadata['execution_mode']);
         $this->assertFalse(app(ScienceContractStore::class)->isUsable($step));
@@ -226,34 +226,25 @@ class AiClientComputationTest extends TestCase
         app(ScienceContractStore::class)->resolve($step->id, collect([$step->id => $step]));
     }
 
-    public function test_disabled_fallback_does_not_make_an_extra_inference_call(): void
+    public function test_disabled_dynamic_mode_does_not_make_an_extra_inference_call(): void
     {
-        $s = $this->scenario(false);
+        $s = $this->scenario(enabled: false, localOnly: true);
         $this->assertSame('completed', $s['processed']['run']->status);
-        $this->assertCount(3, $s['client']->requests);
+        $this->assertCount(2, $s['client']->requests);
         $this->assertDatabaseCount('ai_science_executions', 0);
-    }
-
-    public function test_missing_input_never_enters_client_fallback(): void
-    {
-        $s = $this->scenario(true, 'needs_clarification');
-        $this->assertCount(3, $s['client']->requests);
-        $this->assertSame('completed', $s['processed']['run']->status);
-        $this->assertDatabaseCount('ai_science_executions', 0);
-        $this->assertDatabaseCount('ai_science_capability_gaps', 0);
     }
 
     public function test_dynamic_planner_can_request_clarification_without_executing(): void
     {
-        $s = $this->scenario(true, 'unsupported', 'needs_clarification');
-        $this->assertCount(4, $s['client']->requests);
+        $s = $this->scenario(enabled: true, clientStatus: 'needs_clarification', localOnly: true);
+        $this->assertCount(3, $s['client']->requests);
         $this->assertSame('completed', $s['processed']['run']->status);
         $this->assertDatabaseCount('ai_science_executions', 0);
     }
 
     public function test_lost_client_lease_resumes_with_no_numerical_result(): void
     {
-        $s = $this->scenario();
+        $s = $this->scenario(localOnly: true);
         $ticket = AiScienceExecution::firstOrFail();
         $this->travelTo($ticket->lease_expires_at->addSecond());
         app(ScienceExecutionBroker::class)->execute($ticket->id);
@@ -282,7 +273,10 @@ class AiClientComputationTest extends TestCase
         $this->assertArrayNotHasKey('science_request', $result);
         $this->assertSame($values, $result['result']['values']);
         $this->assertSame('client_reported_only', $result['result']['verification']['status']);
-        $this->assertSame('Compute reactor volume with D=0.08 m, L=6 m.', collect($history)->firstWhere('role', 'user')->content);
+        $this->assertMatchesRegularExpression(
+            '/^Compute reactor volume with D=0\.08 m, L=6 m\.\n\n\[Waktu saat ini: \d{2}:\d{2} [^\]]+\]$/',
+            collect($history)->firstWhere('role', 'user')->content
+        );
         $run = $s['turn']['run']->fresh(['userMessage', 'assistantMessage', 'branch']);
         $assembler = app(EcoContextAssembler::class);
         $policy = EcoContextPolicy::fromArray($run->context_policy);
@@ -348,7 +342,7 @@ class AiClientComputationTest extends TestCase
     {
         // Small arithmetic isolates continuation; this does not assert that a real planner should split it.
         Queue::fake();
-        config(['services.ai_science_kernel_enabled' => false, 'services.ai_science_browser_enabled' => true,
+        config(['services.ai_science_browser_enabled' => true,
             'services.ai_science_dynamic_enabled' => true, 'services.ai_queue_connection' => 'database']);
         $user = User::factory()->create(['account_status' => 'active', 'role' => 'user', 'email_verified_at' => now()]);
         $client = new class($stageCount) implements LlmClientInterface

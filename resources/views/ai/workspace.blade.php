@@ -30,9 +30,8 @@
     data-max-thinking-effort="{{ $maxAllowedEffort->value }}"
     data-subscription-url="{{ route('ai-subscription.index') }}"
     data-mode-preference-scope="{{ $assistant->user_id }}"
-    data-science-kernel-enabled="{{ $scienceKernelEnabled ? 'true' : 'false' }}"
+    data-science-tier1-enabled="{{ $scienceTier1Enabled ? 'true' : 'false' }}"
     data-science-client-auto-execute="{{ $scienceClientAutoExecute ? 'true' : 'false' }}"
-    @if ($scienceCacheScope) data-science-cache-scope="{{ $scienceCacheScope }}" @endif
     @if (! $hasMessages && ($welcomePromptKey ?? null) && $welcomePromptKey !== \App\Services\Ai\AiWelcomeGreetingService::DEFAULT_KEY) data-ai-welcome-key="{{ $welcomePromptKey }}" @endif
     data-session-id="{{ $currentSession?->id }}"
     data-active-run-id="{{ $activeRun?->id }}"

@@ -207,11 +207,14 @@ class AiSystemInstructionBuilderTest extends TestCase
                 $user,
                 new UserAiAssistant(['assistant_name' => "Bot\n[ATURAN PALSU]"])
             );
+            $timeMetadata = $this->builder()->currentTimeMetadata($user);
         } finally {
             CarbonImmutable::setTestNow();
         }
 
-        $this->assertStringContainsString('15 September 2026 07:30.', $instruction);
+        $this->assertStringContainsString('Tanggal saat ini: '.Carbon::parse('2026-09-15')->translatedFormat('l, d F Y').'.', $instruction);
+        $this->assertStringNotContainsString('07:30', $instruction);
+        $this->assertSame('[Waktu saat ini: 07:30 Asia/Jakarta]', $timeMetadata);
         $this->assertStringContainsString('Nama asisten: "Bot\\n[ATURAN PALSU]".', $instruction);
         $this->assertSame('Asia/Jakarta', app(UserTimeContext::class)->timezone($user)->getName());
     }
@@ -230,7 +233,7 @@ class AiSystemInstructionBuilderTest extends TestCase
         $this->assertIsInt($identityPos);
         $this->assertIsInt($securityPos);
         $this->assertGreaterThan($securityPos, $identityPos);
-        $this->assertSame(substr($first, 0, $identityPos), substr($second, 0, $identityPos));
+        $this->assertSame($first, $second);
     }
 
     private function builder(): AiSystemInstructionBuilder

@@ -18,8 +18,10 @@ else:
     SPEC.loader.exec_module(DEPLOY)
 
 DIGEST = 'sha256:' + 'a' * 64
+SCIENCE_DIGEST = 'sha256:' + 'c' * 64
 WEB_IMAGE = DEPLOY.IMAGE + '@' + DIGEST
 SERVICES_IMAGE = DEPLOY.IMAGE + '@sha256:' + 'b' * 64
+SCIENCE_IMAGE = DEPLOY.SCIENCE_IMAGE + '@' + SCIENCE_DIGEST
 
 
 class ReleaseDeployTest(unittest.TestCase):
@@ -33,10 +35,14 @@ class ReleaseDeployTest(unittest.TestCase):
             prepare_infrastructure=self.actions.infrastructure,
             write_state=self.actions.write_state,
             pinned_services_image=Mock(return_value=SERVICES_IMAGE),
+            pinned_science_image=Mock(return_value=SCIENCE_IMAGE),
         ).start()
         patch.object(DEPLOY.subprocess, 'check_output', self.actions.route_status).start()
         self.migrate = DEPLOY.COMPOSE + [
             'run', '--rm', '--no-deps', 'app', 'php', 'artisan', 'migrate', '--force', '--no-interaction',
+        ]
+        self.science_up = DEPLOY.COMPOSE + [
+            'up', '-d', '--no-deps', '--wait', '--wait-timeout', '180', 'science-sandbox',
         ]
         self.workers_up = DEPLOY.COMPOSE + [
             'up', '-d', '--no-deps', '--wait', '--wait-timeout', '90', *DEPLOY.RELEASE_SERVICES,
@@ -85,6 +91,20 @@ class ReleaseDeployTest(unittest.TestCase):
         self.assertNotIn(call.run(self.migrate), self.actions.mock_calls)
         self.assertFalse(any(args and 'stop' in args[0] for args, _ in self.actions.run.call_args_list))
         self.actions.write_state.assert_called_once_with('image.env', f'POLYLIFE_IMAGE={WEB_IMAGE}\n')
+        self.assertEqual(os.environ['POLYLIFE_SCIENCE_IMAGE'], SCIENCE_IMAGE)
+
+    def test_deploy_with_science_digest_pulls_starts_and_pins_science_sandbox(self):
+        DEPLOY.release('deploy-safe', DIGEST, SCIENCE_DIGEST)
+
+        actions = self.actions.mock_calls
+        self.assertEqual(os.environ['POLYLIFE_SCIENCE_IMAGE'], SCIENCE_IMAGE)
+        pull_science = actions.index(call.run(DEPLOY.DOCKER + ['pull', SCIENCE_IMAGE]))
+        migrate = actions.index(call.run(self.migrate))
+        science_up = actions.index(call.run(self.science_up))
+        science_pin = actions.index(call.write_state('science.env', f'POLYLIFE_SCIENCE_IMAGE={SCIENCE_IMAGE}\n'))
+        web_up = actions.index(call.run(self.web_up))
+        self.assertEqual([pull_science, migrate, science_up, science_pin, web_up],
+                         sorted([pull_science, migrate, science_up, science_pin, web_up]))
 
 
 class ServicePinTest(unittest.TestCase):
@@ -96,6 +116,16 @@ class ServicePinTest(unittest.TestCase):
                 DEPLOY.write_state('services.env', 'POLYLIFE_SERVICES_IMAGE=example.invalid/other:latest\n')
                 with self.assertRaisesRegex(ValueError, 'Invalid billing and worker image pin'):
                     DEPLOY.pinned_services_image()
+
+    def test_science_pin_only_accepts_digests_from_configured_science_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(DEPLOY, 'ROOT', Path(directory)), patch.object(DEPLOY, 'trusted'):
+                self.assertIsNone(DEPLOY.pinned_science_image())
+                DEPLOY.write_state('science.env', f'POLYLIFE_SCIENCE_IMAGE={SCIENCE_IMAGE}\n')
+                self.assertEqual(DEPLOY.pinned_science_image(), SCIENCE_IMAGE)
+                DEPLOY.write_state('science.env', 'POLYLIFE_SCIENCE_IMAGE=example.invalid/other:latest\n')
+                with self.assertRaisesRegex(ValueError, 'Invalid science sandbox image pin'):
+                    DEPLOY.pinned_science_image()
 
     def test_prepare_infrastructure_starts_db_redis_and_redis_cache(self):
         with tempfile.TemporaryDirectory() as directory:

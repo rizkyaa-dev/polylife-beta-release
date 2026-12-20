@@ -20,13 +20,15 @@ use App\Services\Ai\DTOs\LlmToolCall;
 use App\Services\Ai\Eco\EcoContextTools;
 use App\Services\Ai\Eco\EcoToolSelector;
 use App\Services\Ai\Exceptions\AiActionException;
-use App\Services\Ai\Science\AiScienceAgent;
 use App\Services\Ai\Science\AiScienceDelegation;
 use App\Services\Ai\Science\Client\ClientComputationAgent;
-use App\Services\Ai\Science\Client\ScienceCapabilityTelemetry;
+use App\Services\Ai\Science\Contracts\ScienceExecutionTier;
+use App\Services\Ai\Science\Routing\ScienceTierRouter;
 use App\Services\Ai\Science\ScienceContractStore;
 use App\Services\Ai\Science\ScienceExecutionBroker;
 use App\Services\Ai\Science\ScienceTaskPolicy;
+use App\Services\Ai\Science\Tier0\Tier0ExpressionRunner;
+use App\Services\Ai\Science\Tier2\ScienceSandboxClient;
 use App\Services\Ai\ToolActivityPresenter;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Str;
@@ -44,12 +46,13 @@ final class AiToolCallDispatcher
         private readonly AiCodingDelegation $codingDelegation,
         private readonly AiCodeGenerationAgent $codeGenerationAgent,
         private readonly AiDesignArtifactEvaluator $designEvaluator,
-        private readonly AiScienceAgent $scienceAgent,
         private readonly AiScienceDelegation $scienceDelegation,
         private readonly ScienceContractStore $scienceContracts,
         private readonly ScienceExecutionBroker $scienceBroker,
         private readonly ClientComputationAgent $clientComputation,
-        private readonly ScienceCapabilityTelemetry $scienceTelemetry,
+        private readonly ScienceTierRouter $scienceRouter,
+        private readonly Tier0ExpressionRunner $tier0Runner,
+        private readonly ScienceSandboxClient $tier2Sandbox,
         private readonly EcoContextTools $ecoContextTools,
         private readonly EcoToolSelector $ecoTools,
         private readonly AiRunRuntime $runtime,
@@ -299,51 +302,50 @@ final class AiToolCallDispatcher
                 }
             }
 
+            $specialistThinkingEffort = $state->specialistThinkingEffort();
             $state->deadlineAt = max(
                 $state->deadlineAt,
-                $state->runStartedAt + $this->inferencePolicy->scienceRunTimeoutSeconds($state->thinkingEffort)
+                $state->runStartedAt + $this->inferencePolicy->scienceRunTimeoutSeconds($specialistThinkingEffort)
             );
             $this->runtime->heartbeat($state->run, $state->deadlineAt);
             $toolStep->update(['private_payload' => ['science_request' => $scienceRequest]]);
 
             $scienceOptions = $this->runtime->observedOptions(
-                $this->runtime->requestOptions($state->thinkingEffort, $state->deadlineAt, 8192, true),
+                $this->runtime->requestOptions($specialistThinkingEffort, $state->deadlineAt, 8192, true),
                 $state->run,
                 $toolStep,
                 $state->expectedAttempt
             );
 
-            $kernelEnabled = (bool) config('services.ai_science_kernel_enabled', true);
-            if (! $kernelEnabled) {
-                $result = $state->run->science_client && config('services.ai_science_dynamic_enabled', false)
-                    ? $this->runtime->performModelCall($toolStep, fn () => $this->clientComputation->planLocal($scienceRequest, $scienceOptions))
-                    : [
-                        'status' => 'unsupported',
-                        'result' => null,
-                        'model_verification' => 'unverified',
-                        'model' => 'Server computation is disabled. A compatible client and enabled local computation are required; no server fallback is permitted.',
-                    ];
-            } else {
-                $result = $this->runtime->performModelCall($toolStep, fn () => $state->run->science_client
-                    ? $this->scienceAgent->plan($scienceRequest, $scienceOptions)
-                    : $this->scienceAgent->solve($scienceRequest, $scienceOptions));
-            }
-            $this->runtime->ensureRunIsActive($state->run, $state->expectedAttempt);
+            $selectedTier = $this->scienceRouter->select(
+                $scienceRequest,
+                hasClientRunner: (bool) $state->run->science_client,
+                clientSupportsPyodide: false,
+            );
 
-            if ($kernelEnabled && $result['status'] === 'unsupported') {
-                $this->scienceTelemetry->record('unsupported', $result['capability_gaps'] ?? []);
-                if ($state->run->science_client && config('services.ai_science_dynamic_enabled', false)) {
-                    $result = $this->runtime->performModelCall(
-                        $toolStep,
-                        fn () => $this->clientComputation->plan($scienceRequest, $result, $scienceOptions)
-                    );
-                    $this->runtime->ensureRunIsActive($state->run, $state->expectedAttempt);
-                    $this->scienceTelemetry->record(
-                        $result['status'] === 'ready' ? 'prepared' : 'failure',
-                        $result['kernel_fallback']['capability_gaps'] ?? []
-                    );
-                }
-            }
+            $result = match ($selectedTier) {
+                ScienceExecutionTier::Tier0Expression => $this->tier0Runner->evaluate(
+                    expression: (string) $scienceRequest['expression'],
+                    variables: is_array($scienceRequest['variables'] ?? null) ? $scienceRequest['variables'] : [],
+                    targetUnit: isset($scienceRequest['target_unit']) ? (string) $scienceRequest['target_unit'] : null,
+                    outputKey: ($scienceRequest['output_names'][0] ?? null) ?: 'value',
+                )->toToolPayload(),
+                ScienceExecutionTier::Tier2Sandbox => $this->tier2Sandbox->execute([
+                    'code' => (string) ($scienceRequest['python_code'] ?? ''),
+                    'inputs' => is_array($scienceRequest['variables'] ?? null) ? $scienceRequest['variables'] : [],
+                ])->toToolPayload(),
+                ScienceExecutionTier::ClientScript => $this->runtime->performModelCall(
+                    $toolStep,
+                    fn () => $this->clientComputation->planLocal($scienceRequest, $scienceOptions)
+                ),
+                ScienceExecutionTier::Tier1Pyodide, ScienceExecutionTier::Unsupported => [
+                    'status' => 'unsupported',
+                    'result' => null,
+                    'model_verification' => 'unverified',
+                    'model' => 'No compatible scientific execution tier is enabled for this request; no server fallback is permitted.',
+                ],
+            };
+            $this->runtime->ensureRunIsActive($state->run, $state->expectedAttempt);
 
             if ($state->run->science_client && $result['status'] === 'ready') {
                 $this->scienceBroker->suspend(
@@ -357,11 +359,14 @@ final class AiToolCallDispatcher
                 return AiToolCallOutcome::awaitingScience();
             }
 
-            $toolStep->update(['private_payload' => array_merge($toolStep->private_payload ?? [], $result)]);
+            $toolStep->update([
+                'status' => ($result['status'] ?? null) === 'computed' ? 'completed' : $toolStep->status,
+                'private_payload' => array_merge($toolStep->private_payload ?? [], $result),
+            ]);
             if ($this->scienceContracts->isUsable($toolStep->fresh())) {
                 $result['science_step_id'] = $toolStep->id;
                 $toolStep->update(['private_payload' => array_merge($toolStep->private_payload ?? [], ['science_step_id' => $toolStep->id])]);
-                $state->availableScience->put($toolStep->id, $toolStep);
+                $state->availableScience->put($toolStep->id, $toolStep->fresh());
             } else {
                 unset($result['science_step_id']);
             }

@@ -13,6 +13,7 @@ import sys
 ROOT = Path('/opt/polylife')
 AUTH = Path('/etc/polylife/docker')
 IMAGE = 'ghcr.io/rizkyaa-dev/polylife-beta-release'
+SCIENCE_IMAGE = IMAGE + '/science-sandbox'
 DOCKER = ['/usr/bin/docker', '--config', str(AUTH)]
 COMPOSE = DOCKER + [
     'compose', '--project-directory', str(ROOT), '--env-file', str(ROOT / '.env'),
@@ -85,17 +86,46 @@ def start_billing():
         raise ValueError('The billing image does not expose the expected Midtrans POST route')
 
 
+def pinned_science_image():
+    path = ROOT / 'science.env'
+    if not path.exists():
+        return None
+    trusted(path)
+    pin = re.fullmatch(r'POLYLIFE_SCIENCE_IMAGE=(' + re.escape(SCIENCE_IMAGE) + '@' + DIGEST + r')\n?',
+                       path.read_text(encoding='utf-8'))
+    if pin is None:
+        raise ValueError('Invalid science sandbox image pin')
+    return pin[1]
+
+
+def start_science(science_image):
+    if science_image is None:
+        return
+    run(COMPOSE + ['up', '-d', '--no-deps', '--wait', '--wait-timeout', '180', 'science-sandbox'])
+
+
 def start_workers():
     run(COMPOSE + ['up', '-d', '--no-deps', '--wait', '--wait-timeout', '90', *RELEASE_SERVICES])
 
 
-def release(command, digest):
+def release(command, digest, science_digest=None):
     web_image = IMAGE + '@' + digest
     rollback = command == 'rollback'
     services_image = pinned_services_image() if rollback else web_image
-    os.environ.update(POLYLIFE_IMAGE=web_image, POLYLIFE_SERVICES_IMAGE=services_image)
+    if science_digest is not None:
+        science_image = SCIENCE_IMAGE + '@' + science_digest
+    elif rollback:
+        science_image = pinned_science_image()
+    else:
+        science_image = pinned_science_image()
+    env_updates = dict(POLYLIFE_IMAGE=web_image, POLYLIFE_SERVICES_IMAGE=services_image)
+    if science_image is not None:
+        env_updates['POLYLIFE_SCIENCE_IMAGE'] = science_image
+    os.environ.update(env_updates)
     configured()
     run(DOCKER + ['pull', web_image])
+    if science_digest is not None and not rollback:
+        run(DOCKER + ['pull', science_image])
 
     if not rollback:
         prepare_infrastructure()
@@ -106,6 +136,10 @@ def release(command, digest):
         run(COMPOSE + ['run', '--rm', '--no-deps', 'app', 'php', 'artisan',
                        'migrate', '--force', '--no-interaction'])
 
+    if science_digest is not None and not rollback:
+        start_science(science_image)
+        write_state('science.env', 'POLYLIFE_SCIENCE_IMAGE=' + science_image + '\n')
+
     start_billing()
     if not rollback:
         # Once this image can acknowledge payments, keep it available for recovery.
@@ -115,7 +149,7 @@ def release(command, digest):
     run(COMPOSE + ['exec', '-T', 'app', 'php', 'artisan', 'storage:link', '--force'])
     run(COMPOSE + ['exec', '-T', 'app', 'php', 'artisan', 'optimize'])
     write_state('image.env', 'POLYLIFE_IMAGE=' + web_image + '\n')
-    print(f'PolyLife {command} completed: {digest}; billing and workers: {services_image}')
+    print(f'PolyLife {command} completed: {digest}; billing and workers: {services_image}; science: {science_image}')
 
 
 def main():
@@ -124,10 +158,11 @@ def main():
         raise ValueError('Use sudo to invoke the installed deployment entry point')
     args = sys.argv[1:]
     if args not in (['login'], ['check'], ['status']) and not (
-        len(args) == 2 and args[0] in {'deploy', 'deploy-safe', 'rollback'}
+        len(args) in {2, 3} and args[0] in {'deploy', 'deploy-safe', 'rollback'}
         and re.fullmatch(DIGEST, args[1])
+        and (len(args) == 2 or re.fullmatch(DIGEST, args[2]))
     ):
-        raise ValueError('Usage: polylife-deploy {login|check|status|deploy-safe sha256:DIGEST|rollback sha256:DIGEST}')
+        raise ValueError('Usage: polylife-deploy {login|check|status|deploy-safe sha256:DIGEST [sha256:SCIENCE_DIGEST]|rollback sha256:DIGEST}')
 
     with open('/run/lock/polylife-deploy.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

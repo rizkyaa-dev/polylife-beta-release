@@ -2,7 +2,7 @@
 
 namespace App\Services\Ai\Science\Client;
 
-use App\Services\Ai\Science\ScienceSolverRegistry;
+use App\Services\Ai\Science\Contracts\ScienceRuntime;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -25,7 +25,7 @@ final class ScienceCapabilityTelemetry
         $capabilities = array_slice(array_values(array_unique(array_intersect($capabilities, self::CAPABILITIES))), 0, 8);
         try {
             foreach ($capabilities ?: ['unregistered_computation'] as $capability) {
-                $key = ['kernel_version' => ScienceSolverRegistry::KERNEL_VERSION, 'capability' => $capability];
+                $key = ['kernel_version' => ScienceRuntime::VERSION, 'capability' => $capability];
                 DB::table('ai_science_capability_gaps')->insertOrIgnore($key + ['created_at' => now(), 'updated_at' => now()]);
                 DB::table('ai_science_capability_gaps')->where($key)->increment($column, 1, ['updated_at' => now()]);
             }

@@ -64,6 +64,7 @@ jobs:
 
     outputs:
       digest: ${{ steps.build.outputs.digest }}
+      science_digest: ${{ steps.build_science.outputs.digest }}
 
     steps:
       - name: Checkout code
@@ -101,6 +102,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Extract metadata Docker (Science Sandbox)
+        id: meta_science
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/science-sandbox
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest
+
+      - name: Build & Push Science Sandbox Image
+        id: build_science
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: services/science-sandbox
+          file: services/science-sandbox/Dockerfile
+          push: true
+          tags: ${{ steps.meta_science.outputs.tags }}
+          labels: ${{ steps.meta_science.outputs.labels }}
+          cache-from: type=gha,scope=science-sandbox
+          cache-to: type=gha,mode=max,scope=science-sandbox
+
   # ─── JOB 3: DEPLOY KE VPS ────────────────────────────────
   deploy:
     name: Deploy ke VPS
@@ -128,16 +150,17 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+          SCIENCE_DIGEST: ${{ needs.build-and-push.outputs.science_digest }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT }}
           fingerprint: ${{ secrets.SERVER_FINGERPRINT }}
-          envs: GHCR_TOKEN,IMAGE_DIGEST
+          envs: GHCR_TOKEN,IMAGE_DIGEST,SCIENCE_DIGEST
           command_timeout: 32m
           script: |
             set -e
             printf '%s' "$GHCR_TOKEN" | sudo -n /usr/local/sbin/polylife-deploy login
             unset GHCR_TOKEN
-            sudo -n /usr/local/sbin/polylife-deploy deploy-safe "$IMAGE_DIGEST"
+            sudo -n /usr/local/sbin/polylife-deploy deploy-safe "$IMAGE_DIGEST" "$SCIENCE_DIGEST"

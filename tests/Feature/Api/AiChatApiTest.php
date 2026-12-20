@@ -92,7 +92,7 @@ test('a mobile turn is queued once and its reply is available in the session his
 
 test('mobile opts into supported local scripts only', function () {
     Queue::fake();
-    config(['services.ai_science_kernel_enabled' => false, 'services.ai_science_browser_enabled' => true,
+    config(['services.ai_science_browser_enabled' => true,
         'services.ai_science_dynamic_enabled' => true, 'services.ai_science_client_auto_execute' => true]);
     $this->withToken(aiMobileToken(User::factory()->create()));
     $id = $this->postJson('/api/v1/ai/chat', [

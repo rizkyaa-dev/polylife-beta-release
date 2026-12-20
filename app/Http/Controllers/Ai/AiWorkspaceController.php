@@ -10,7 +10,6 @@ use App\Services\Ai\AiConversationBranchService;
 use App\Services\Ai\AiTokenUsageSummary;
 use App\Services\Ai\AiWelcomeGreetingService;
 use App\Services\Ai\Enums\ThinkingEffort;
-use App\Services\Ai\Science\ScienceCacheScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +20,6 @@ class AiWorkspaceController extends Controller
 {
     public function __construct(
         private readonly AiConversationBranchService $branchService,
-        private readonly ScienceCacheScope $scienceCacheScope,
         private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null,
         private ?\App\Services\Ai\Subscription\AiEntitlementGuard $entitlementGuard = null,
         private ?AiWelcomeGreetingService $welcomeGreeting = null
@@ -111,10 +109,8 @@ class AiWorkspaceController extends Controller
             'latestRunTokens' => $latestRunTokens,
             'thinkingEfforts' => ThinkingEffort::cases(),
             'thinkingSupported' => strtolower((string) config('services.ai_provider')) === 'deepseek',
-            'scienceKernelEnabled' => (bool) config('services.ai_science_kernel_enabled', true),
+            'scienceTier1Enabled' => (bool) config('ai_science.tier1.enabled', false),
             'scienceClientAutoExecute' => (bool) config('services.ai_science_client_auto_execute', true),
-            'scienceCacheScope' => config('services.ai_science_browser_enabled') && config('services.ai_science_kernel_enabled', true)
-                ? $this->scienceCacheScope->forUser((int) $user->id) : null,
             'hasEarlierMessages' => isset($lineage) && $lineage->count() > 100,
             'aiEntitlement' => $this->entitlementResolver->summaryFor($user),
             'welcomePrompt' => $welcome['text'],

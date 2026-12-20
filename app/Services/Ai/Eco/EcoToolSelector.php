@@ -34,12 +34,12 @@ final class EcoToolSelector
                     fn (array $tool): bool => ($tool['name'] ?? null) !== AiCodingDelegation::TOOL_NAME
                 ));
 
-            return [...$this->workspace->forDomains($domains), ...$base];
+            return [...$base, ...$this->sortedByName($this->workspace->forDomains($domains))];
         }
 
         $includeMutating = $this->hasMutationIntent($prompt, $recentHistory);
 
-        return [...$this->compactBaseDeclarations(), ...$this->workspace->forDomains($domains, $includeMutating)];
+        return [...$this->compactBaseDeclarations(), ...$this->sortedByName($this->workspace->forDomains($domains, $includeMutating))];
     }
 
     public function discover(array $domains): array
@@ -124,5 +124,16 @@ final class EcoToolSelector
         $recent = collect($history)->where('role', 'user')->reverse()->take(2)->pluck('content')->implode(' ');
 
         return preg_match(self::MUTATION_PATTERN, trim($recent.' '.$prompt)) === 1;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $tools
+     * @return list<array<string, mixed>>
+     */
+    private function sortedByName(array $tools): array
+    {
+        usort($tools, static fn (array $a, array $b): int => strcmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+
+        return $tools;
     }
 }

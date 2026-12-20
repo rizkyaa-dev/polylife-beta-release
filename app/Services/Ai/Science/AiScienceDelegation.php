@@ -43,6 +43,11 @@ final class AiScienceDelegation
 
         $request = Validator::make($arguments, ['problem' => ['required', 'string', 'max:6000'],
             'context' => ['sometimes', 'string', 'max:6000'],
+            'expression' => ['sometimes', 'string', 'max:512'],
+            'variables' => ['sometimes', 'array', 'max:32'],
+            'target_unit' => ['sometimes', 'string', 'max:64'],
+            'python_code' => ['sometimes', 'string', 'max:32000'],
+            'tier_hint' => ['sometimes', 'in:auto,expression,light,heavy'],
             'software_request' => ['sometimes', 'required', 'string', 'max:300'],
             'output_names' => ['sometimes', 'array', 'max:32'],
             'output_names.*' => ['required', 'string', 'max:128', 'distinct:strict'],
@@ -90,7 +95,14 @@ final class AiScienceDelegation
 
     public function instruction(): string
     {
-        $routing = config('services.ai_science_kernel_enabled', true) ? '' : "\n[LOCAL-ONLY COMPUTATION POLICY]\nAll requested numerical calculations, including simple arithmetic, must use delegate_science_problem and run only as a sandboxed client program. Do not calculate answers yourself or claim registered kernel execution. The server kernel is disabled by policy, not proven incapable. If the client is unavailable, refuses, times out or lacks data, explain that no calculation occurred; do not substitute server execution or invented values. Explain concepts without a tool when no calculation is requested. Direct clarification of missing data is allowed without computation. Registered solver instructions apply only when kernel routing is enabled. Do not promise registered-kernel execution as a next step. Preserve requested output names in the brief. Local computation includes scripts written and executed to answer a numerical question. Route separate software deliverables under the rules below.\n";
+        $tier2Enabled = (bool) config('ai_science.tier2.enabled', false);
+        $tier0Enabled = (bool) config('ai_science.tier0.enabled', false);
+        $routing = $tier2Enabled
+            ? "\n[SCIENCE COMPUTATION POLICY]\nAll requested numerical calculations must use delegate_science_problem. Server scientific sandbox is available for symbolic, numeric, optimization, and dimensional problems; client scripts remain available when appropriate.\n"
+            : "\n[LOCAL-ONLY COMPUTATION POLICY]\nAll requested numerical calculations, including simple arithmetic, must use delegate_science_problem and run only in an isolated sandbox. Do not calculate answers yourself. If computation is unavailable, refuses, times out or lacks data, explain that no calculation occurred; do not invent values. Explain concepts without a tool when no calculation is requested. Direct clarification of missing data is allowed without computation. Preserve requested output names in the brief. Route separate software deliverables under the rules below.\n";
+        if ($tier0Enabled) {
+            $routing .= "For direct scalar arithmetic, physical formulas, or unit conversions, supply `expression` (and optional `variables`/`target_unit`) for fast Tier 0 evaluation.\n";
+        }
         $routing .= config('services.ai_science_client_auto_execute', true)
             ? "\nClient scripts execute automatically under application policy without a confirmation click. Do not ask the user to approve, click run or execute code themselves. After successful receipt, answer concisely. Do not describe a planner proposal as completed execution. If computation fails, report that failure rather than implying the user forgot to click.\n"
             : "\nClient scripts require a per-program confirmation in the application. Do not claim execution before receipt.\n";
@@ -157,13 +169,18 @@ PROMPT;
     /** @return array{0: string, 1: string} */
     private function routingPolicy(bool $compact): array
     {
-        $routing = config('services.ai_science_kernel_enabled', true)
+        $tier2Enabled = (bool) config('ai_science.tier2.enabled', false);
+        $tier0Enabled = (bool) config('ai_science.tier0.enabled', false);
+        $routing = $tier2Enabled
             ? ($compact
-                ? 'Scientific modeling, nontrivial numerical calculations, and calculation scripts ("tulis dan jalankan skrip") use delegate_science_problem alone. Concepts, capability questions, commentary, and already-computed results need no tool unless the user explicitly asks to compute or recompute.'
-                : 'Scientific modeling/nontrivial numerical calculations require delegate_science_problem. Concepts alone need no tool.')
+                ? 'Numerical/symbolic calculations use delegate_science_problem. Do not call for concepts, capability questions, commentary, or already-computed results unless asked to compute or recompute.'
+                : 'Numerical/symbolic calculations require delegate_science_problem. Concepts alone need no tool.')
             : ($compact
-                ? 'All requested numerical answers require delegate_science_problem through sandboxed local device computation. The server kernel is disabled by policy; do not substitute manual/server calculations. Do not call for concepts, capability questions, clarification, commentary, or already-computed results unless the user explicitly asks to compute or recompute.'
-                : 'All requested numerical answers, including arithmetic, require delegate_science_problem through sandboxed local device computation. The server kernel is disabled by policy; do not substitute manual/server calculations. Concepts and clarification need no computation.');
+                ? 'All requested numerical answers require delegate_science_problem through isolated sandbox computation. Do not substitute manual calculations. Do not call for concepts, capability questions, clarification, commentary, or already-computed results unless the user explicitly asks to compute or recompute.'
+                : 'All requested numerical answers, including arithmetic, require delegate_science_problem through isolated sandbox computation. Do not substitute manual calculations. Concepts and clarification need no computation.');
+        if ($tier0Enabled) {
+            $routing .= ' Use expression/target_unit for direct formulas or unit conversions.';
+        }
 
         $execution = config('services.ai_science_client_auto_execute', true)
             ? ($compact
@@ -181,26 +198,40 @@ PROMPT;
             ? $base
             : [...$base, 'description' => $description];
 
+        $properties = [
+            'problem' => $field(['type' => 'string', 'minLength' => 1, 'maxLength' => 6000],
+                'Concise requested scope. Backend attaches the complete original problem; do not repeat it or derive equations/choose methods for the specialist.'),
+            'context' => $field(['type' => 'string', 'maxLength' => 6000],
+                'Only necessary dependencies and actual prior results with units and verification limits; omit duplicated original facts or a solver recipe.'),
+            'software_request' => [
+                'type' => 'string', 'minLength' => 1, 'maxLength' => 300,
+                'description' => $compact
+                    ? 'Omit for calculations; quote verbatim only for a separate software deliverable.'
+                    : 'First call only, when a separate software artifact is explicitly requested: quote the exact request for that deliverable. Omit for scripts used to calculate, run, or show results.',
+            ],
+            'output_names' => [
+                'type' => 'array', 'maxItems' => 32, 'uniqueItems' => true, 'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 128],
+                'description' => $compact
+                    ? 'Omit or [] unless user supplied exact verbatim keys; never invent names.'
+                    : 'Empty [] unless the user explicitly supplied exact output keys. Nonempty keys must occur verbatim in the original problem; never invent output names.',
+            ],
+        ];
+        if ((bool) config('ai_science.tier0.enabled', false)) {
+            $properties['expression'] = $field(['type' => 'string', 'minLength' => 1, 'maxLength' => 512],
+                'Optional direct mathematical/unit expression (e.g. "0.5 * 2 kg * (10 m/s)^2 to kJ") for fast Tier 0 evaluation.');
+            $properties['variables'] = $field(['type' => 'object'], 'Optional variable bindings for Tier 0 expression evaluation.');
+            $properties['target_unit'] = $field(['type' => 'string', 'maxLength' => 64], 'Optional target unit for Tier 0 conversion.');
+        }
+        if ((bool) config('ai_science.tier2.enabled', false)) {
+            $properties['python_code'] = $field(['type' => 'string', 'maxLength' => 32000],
+                'Optional Python scientific script defining compute(inputs) or result for isolated Tier 2 sandbox (NumPy/SciPy/SymPy/Pint/CVXPY).');
+            $properties['tier_hint'] = $field(['type' => 'string', 'enum' => ['auto', 'expression', 'light', 'heavy']],
+                'Optional execution tier hint.');
+        }
+
         return [
             'type' => 'object',
-            'properties' => [
-                'problem' => $field(['type' => 'string', 'minLength' => 1, 'maxLength' => 6000],
-                    'Concise requested scope. Backend attaches the complete original problem; do not repeat it or derive equations/choose methods for the specialist.'),
-                'context' => $field(['type' => 'string', 'maxLength' => 6000],
-                    'Only necessary dependencies and actual prior results with units and verification limits; omit duplicated original facts or a solver recipe.'),
-                'software_request' => [
-                    'type' => 'string', 'minLength' => 1, 'maxLength' => 300,
-                    'description' => $compact
-                        ? 'Omit for calculations; quote verbatim only for a separate software deliverable.'
-                        : 'First call only, when a separate software artifact is explicitly requested: quote the exact request for that deliverable. Omit for scripts used to calculate, run, or show results.',
-                ],
-                'output_names' => [
-                    'type' => 'array', 'maxItems' => 32, 'uniqueItems' => true, 'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 128],
-                    'description' => $compact
-                        ? 'Omit or [] unless user supplied exact verbatim keys; never invent names.'
-                        : 'Empty [] unless the user explicitly supplied exact output keys. Nonempty keys must occur verbatim in the original problem; never invent output names.',
-                ],
-            ],
+            'properties' => $properties,
             'required' => ['problem'],
             'additionalProperties' => false,
         ];

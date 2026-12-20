@@ -137,19 +137,19 @@ class ScienceDelegationContractTest extends TestCase
         $this->assertStringContainsString('capability questions', $compactDesc);
         $this->assertStringContainsString('already-computed', $compactDesc);
 
-        $originalKernel = config('services.ai_science_kernel_enabled');
+        $originalTier2 = config('ai_science.tier2.enabled');
         try {
-            config(['services.ai_science_kernel_enabled' => false]);
+            config(['ai_science.tier2.enabled' => false]);
             $localCompact = strtolower($delegation->compactEcoInstruction());
             $this->assertStringContainsString('do not call for concepts, capability questions', $localCompact);
             $this->assertStringContainsString('already-computed results', $localCompact);
 
-            config(['services.ai_science_kernel_enabled' => true]);
-            $kernelCompact = strtolower($delegation->compactEcoInstruction());
-            $this->assertStringContainsString('capability questions', $kernelCompact);
-            $this->assertStringContainsString('already-computed results', $kernelCompact);
+            config(['ai_science.tier2.enabled' => true]);
+            $tier2Compact = strtolower($delegation->compactEcoInstruction());
+            $this->assertStringContainsString('concepts, capability questions', $tier2Compact);
+            $this->assertStringContainsString('already-computed results', $tier2Compact);
         } finally {
-            config(['services.ai_science_kernel_enabled' => $originalKernel]);
+            config(['ai_science.tier2.enabled' => $originalTier2]);
         }
     }
 }

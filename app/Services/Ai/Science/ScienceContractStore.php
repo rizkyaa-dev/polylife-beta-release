@@ -3,16 +3,12 @@
 namespace App\Services\Ai\Science;
 
 use App\Models\AiChatRunStep;
-use App\Services\Ai\Science\Models\ModelCanonicalJson;
-use App\Services\Ai\Science\Models\ScienceModelRegistry;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
-/** Branch-scoped references, not planner-provided copies of scientific results. */
+/** Manages reusable computed scientific references on a conversation branch. */
 final class ScienceContractStore
 {
-    public function __construct(private readonly ScienceModelRegistry $models) {}
-
     public function ancestors(Collection $lineage): Collection
     {
         $ids = $lineage->filter(fn ($message) => $message->role === 'assistant' && $message->status === 'completed')->pluck('id');
@@ -41,11 +37,12 @@ final class ScienceContractStore
                 $payload = $step->private_payload;
 
                 return is_array($payload)
-                    && in_array($payload['status'] ?? null, ['ready', 'client_computed'], true)
+                    && in_array($payload['status'] ?? null, ['computed', 'ready', 'client_computed'], true)
                     && is_array($payload['result'] ?? null);
             });
     }
 
+    /** @return array<string, mixed> */
     public function resolve(int $id, Collection $available): array
     {
         $step = $available->get($id);
@@ -53,18 +50,14 @@ final class ScienceContractStore
         if (! $this->isUsable($step)) {
             throw ValidationException::withMessages(['science_step_id' => 'A computed scientific contract is not available on this branch.']);
         }
-        $prepared = $this->models->prepare($payload);
-        if ($payload['domain_model'] ?? null) {
-            if (ModelCanonicalJson::encode($prepared['solver_inputs']) !== ModelCanonicalJson::encode($payload['solver_inputs'])) {
-                throw ValidationException::withMessages(['science_step_id' => 'Domain equations changed; recompute this scientific reference before using it for coding.']);
-            }
-        }
 
-        return ['step_id' => $id, 'solver' => $payload['solver'], 'inputs' => $payload['solver_inputs'],
-            'model' => $payload['model'], 'assumptions' => $payload['assumptions'], 'units' => $payload['units'],
-            'reference_result' => $payload['result'], 'model_verification' => $prepared['model_verification'],
-            'version' => $payload['version'], 'domain_model' => $payload['domain_model'] ?? null,
-            'model_evidence' => $prepared['model_evidence']];
+        return [
+            'step_id' => $id,
+            'tier' => $payload['tier'] ?? 'unknown',
+            'reference_result' => $payload['result'],
+            'model_verification' => $payload['model_verification'] ?? 'server_executed',
+            'version' => $payload['version'] ?? null,
+        ];
     }
 
     public function isUsable(?AiChatRunStep $step): bool
@@ -73,13 +66,14 @@ final class ScienceContractStore
             return false;
         }
         $payload = $step->private_payload;
+        if (! is_array($payload)) {
+            return false;
+        }
+
         $verification = $payload['result']['verification']['status'] ?? null;
 
-        return is_array($payload) && ($payload['status'] ?? null) === 'ready'
-            && ($payload['result']['status'] ?? null) === 'computed' && is_array($payload['solver_inputs'] ?? null)
-            && ($verification !== 'bracketed_interval_checked'
-                || ($payload['result']['kernel_version'] ?? null) === ScienceSolverRegistry::KERNEL_VERSION)
-            && in_array($verification,
-                ['numerically_checked', 'estimated_error_only', 'estimated_local_error_only', 'bracketed_interval_checked'], true);
+        return ($payload['status'] ?? null) === 'computed'
+            && ($payload['result']['status'] ?? null) === 'computed'
+            && in_array($verification, ['server_evaluated_expression', 'server_sandbox_executed'], true);
     }
 }

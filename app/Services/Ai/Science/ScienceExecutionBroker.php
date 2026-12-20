@@ -9,12 +9,13 @@ use App\Models\AiScienceExecution;
 use App\Services\Ai\AiRunDispatcher;
 use App\Services\Ai\AiRunLock;
 use App\Services\Ai\AiRunStateManager;
-use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Exceptions\AiRunCancelledException;
 use App\Services\Ai\Science\Client\ClientComputationContract;
 use App\Services\Ai\Science\Client\ClientComputationPresenter;
 use App\Services\Ai\Science\Client\ScienceCapabilityTelemetry;
+use App\Services\Ai\Science\Contracts\ScienceRuntime;
+use App\Services\Ai\Science\Tier1\PyodideContract;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -25,10 +26,13 @@ final class ScienceExecutionBroker
 {
     public const CLIENT_LEASE_SECONDS = 20;
 
-    public function __construct(private readonly AiRunDispatcher $dispatcher, private readonly AiScienceAgent $agent,
-        private readonly AiRunStateManager $runState, private readonly ScienceCacheScope $cacheScope,
+    public function __construct(
+        private readonly AiRunDispatcher $dispatcher,
+        private readonly AiRunStateManager $runState,
         private readonly ClientComputationContract $clientContract,
-        private readonly ScienceCapabilityTelemetry $telemetry) {}
+        private readonly PyodideContract $pyodideContract,
+        private readonly ScienceCapabilityTelemetry $telemetry,
+    ) {}
 
     public function suspend(AiChatRun $run, AiChatRunStep $step, array $plan, array $checkpoint, float $deadline): AiScienceExecution
     {
@@ -83,7 +87,7 @@ final class ScienceExecutionBroker
             return null;
         }
 
-        return ['id' => $execution->id, 'kernel_version' => ScienceSolverRegistry::KERNEL_VERSION,
+        return ['id' => $execution->id, 'runtime_version' => ScienceRuntime::VERSION,
             'claim_url' => route('ai.science.claim', $execution->id)];
     }
 
@@ -96,13 +100,16 @@ final class ScienceExecutionBroker
                 throw new ConflictHttpException('Scientific execution is already claimed or expired.');
             }
             $payload = $ticket->private_payload;
-            if ($mobile && (($payload['plan']['execution_mode'] ?? null) !== 'client_script'
+            $mode = $payload['plan']['execution_mode'] ?? null;
+            if ($mobile && ($mode !== 'client_script'
                 || ! ClientComputationContract::supportsMobile($payload['plan']['program']['version'] ?? null))) {
                 throw new ConflictHttpException('Local script execution is unavailable.');
             }
-            if (! config('services.ai_science_kernel_enabled', true)
-                && ($payload['plan']['execution_mode'] ?? null) !== 'client_script') {
-                throw new ConflictHttpException('Registered kernel disabled; restart this request for browser-only computation.');
+            if (! in_array($mode, ['client_script', 'pyodide_script'], true)) {
+                throw new ConflictHttpException('Unsupported scientific execution mode.');
+            }
+            if ($mode === 'pyodide_script' && ! $this->pyodideContract->isEnabled()) {
+                throw new ConflictHttpException('Tier 1 Pyodide runtime is disabled.');
             }
             if ($ticket->status === 'waiting_client') {
                 $payload['mobile_runner'] = $mobile;
@@ -112,19 +119,10 @@ final class ScienceExecutionBroker
             }
             $plan = $payload['plan'];
 
-            if (($plan['execution_mode'] ?? null) === 'client_script') {
-                return ['id' => $ticket->id, 'attempt' => $ticket->attempt, 'token' => $payload['client_token'],
-                    'execution_mode' => 'client_script', 'program' => $plan['program'],
-                    'auto_execute' => (bool) config('services.ai_science_client_auto_execute', true),
-                    'model' => $plan['model'], 'units' => $plan['units'],
-                    'lease_expires_at' => $ticket->lease_expires_at->toIso8601String(),
-                    'submit_url' => route('ai.science.submit', $ticket->id)];
-            }
-
             return ['id' => $ticket->id, 'attempt' => $ticket->attempt, 'token' => $payload['client_token'],
-                'kernel_version' => ScienceSolverRegistry::KERNEL_VERSION,
-                'cache_scope' => $this->cacheScope->forUser((int) $run->session()->value('user_id')),
-                'solver' => $plan['solver'], 'inputs' => $plan['solver_inputs'],
+                'execution_mode' => $mode, 'program' => $plan['program'],
+                'auto_execute' => (bool) config('services.ai_science_client_auto_execute', true),
+                'model' => $plan['model'] ?? '', 'units' => $plan['units'] ?? [],
                 'lease_expires_at' => $ticket->lease_expires_at->toIso8601String(),
                 'submit_url' => route('ai.science.submit', $ticket->id)];
         });
@@ -146,8 +144,8 @@ final class ScienceExecutionBroker
             if ($ticket->status !== 'running_client' || $ticket->attempt !== $submission['attempt'] || $ticket->lease_expires_at->lessThanOrEqualTo(now())) {
                 throw new ConflictHttpException('Scientific execution attempt is no longer active.');
             }
-            $executionMode = (string) ($payload['plan']['execution_mode'] ?? 'registered_kernel');
-            $candidate = $executionMode === 'client_script' ? ($submission['result'] ?? null) : null;
+            $executionMode = (string) ($payload['plan']['execution_mode'] ?? '');
+            $candidate = in_array($executionMode, ['client_script', 'pyodide_script'], true) ? ($submission['result'] ?? null) : null;
             $payload['submission'] = ['hash' => $hash, 'candidate' => $candidate,
                 'failure' => $submission['failure'] ?? null];
             $ticket->update(['status' => 'queued_server', 'private_payload' => $payload, 'lease_expires_at' => now()->addSeconds(45)]);
@@ -213,24 +211,25 @@ final class ScienceExecutionBroker
                     throw ValidationException::withMessages(['science_execution' => 'Scientific execution expired.']);
                 }
             };
-            if (($payload['plan']['execution_mode'] ?? null) === 'client_script') {
+            $mode = $payload['plan']['execution_mode'] ?? null;
+            if ($mode === 'client_script') {
                 $guard();
                 $result = $this->clientContract->receipt(
                     $payload['plan'], $payload['submission']['candidate'] ?? null, $payload['submission']['failure'] ?? null,
                     $payload['mobile_runner'] ?? false);
                 $guard();
-            } elseif (! config('services.ai_science_kernel_enabled', true)) {
-                // Existing registered tickets must not replay on the server after a policy switch.
+            } elseif ($mode === 'pyodide_script') {
+                $guard();
+                $result = $this->pyodideContract->receipt(
+                    $payload['plan'], $payload['submission']['candidate'] ?? null, $payload['submission']['failure'] ?? null
+                )->toToolPayload();
+                $guard();
+            } else {
                 $guard();
                 $result = ['status' => 'unsupported', 'result' => null, 'model_verification' => 'unverified',
-                    'model' => 'Registered kernel disabled by deployment policy. Restart this request for local browser computation.',
+                    'model' => 'Unsupported scientific execution mode; no server fallback is permitted.',
                     'execution' => ['requested_runner' => 'browser', 'authoritative_runner' => null,
-                        'verification_method' => 'none', 'client_failure' => 'kernel_disabled']];
-            } else {
-                $result = $this->agent->complete($payload['plan'], new LlmRequestOptions(ensureActive: $guard));
-                $result['execution'] = ['requested_runner' => 'browser', 'authoritative_runner' => 'server',
-                    'verification_method' => 'server_replay', 'client_failure' => $payload['submission']['failure'] ?? null];
-                $result['science_step_id'] = $claimed->step_id;
+                        'verification_method' => 'none', 'client_failure' => 'unsupported_mode']];
             }
         } catch (AiRunCancelledException) {
             return;
@@ -250,8 +249,8 @@ final class ScienceExecutionBroker
                 return;
             }
             $payload = $ticket->private_payload;
-            $dynamic = ($payload['plan']['execution_mode'] ?? null) === 'client_script';
-            if ($dynamic && ($payload['plan']['routing_reason'] ?? null) !== 'kernel_disabled') {
+            $dynamic = in_array($payload['plan']['execution_mode'] ?? null, ['client_script', 'pyodide_script'], true);
+            if ($dynamic && ! in_array($payload['plan']['routing_reason'] ?? null, ['kernel_disabled', 'server_tiers_disabled'], true)) {
                 $this->telemetry->record(($result['status'] ?? null) === 'client_computed' ? 'client_computed' : 'failure', $payload['plan']['kernel_fallback']['capability_gaps'] ?? []);
             }
             $payload['result'] = $result;

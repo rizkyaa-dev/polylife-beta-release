@@ -13,7 +13,6 @@ final class ClientComputationContract
     public static function supportsMobile(?string $version): bool
     {
         return $version === self::VERSION
-            && ! config('services.ai_science_kernel_enabled', true)
             && config('services.ai_science_dynamic_enabled', false)
             && config('services.ai_science_browser_enabled', false)
             && config('services.ai_science_client_auto_execute', true);

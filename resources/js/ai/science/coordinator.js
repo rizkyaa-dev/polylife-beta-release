@@ -1,26 +1,33 @@
 import { postJson } from '../transport.js';
-import { SCIENCE_KERNEL_VERSION } from './contract.js';
 
 /** A lost callback response retries the same submission, never repeats computation. */
 export class ScienceCoordinator {
-    constructor({ post = postJson, clientId = globalThis.crypto?.randomUUID?.(), origin = globalThis.location?.origin,
-        runnerFactory = async () => { const { ScienceRunner } = await import('./runner.js'); return new ScienceRunner(); },
-        cacheFactory = async () => { const { ScienceResultCache } = await import('./cache.js'); return new ScienceResultCache(); },
-        requestApproval = async () => false, kernelEnabled = true, autoExecute = false,
-        clientRunnerFactory = async () => { const { ClientComputationRunner } = await import('./client/runner.js'); return new ClientComputationRunner(); } } = {}) {
+    constructor({
+        post = postJson,
+        clientId = globalThis.crypto?.randomUUID?.(),
+        origin = globalThis.location?.origin,
+        requestApproval = async () => false,
+        tier1Enabled = false,
+        autoExecute = false,
+        clientRunnerFactory = async () => {
+            const { ClientComputationRunner } = await import('./client/runner.js');
+            return new ClientComputationRunner();
+        },
+        pyodideRunnerFactory = async () => {
+            const { PyodideRunner } = await import('./pyodide/runner.js');
+            return new PyodideRunner();
+        },
+    } = {}) {
         this.post = post;
         this.clientId = clientId;
         this.origin = origin;
-        this.runnerFactory = runnerFactory;
-        this.cacheFactory = cacheFactory;
         this.requestApproval = requestApproval;
-        this.kernelEnabled = kernelEnabled;
+        this.tier1Enabled = tier1Enabled;
         this.autoExecute = autoExecute;
         this.clientRunnerFactory = clientRunnerFactory;
+        this.pyodideRunnerFactory = pyodideRunnerFactory;
         this.clientRunner = null;
-        this.runner = null;
-        this.cache = null;
-        this.cacheUnavailable = false;
+        this.pyodideRunner = null;
         this.active = null;
         this.pendingSubmission = null;
         this.disposed = false;
@@ -69,23 +76,25 @@ export class ScienceCoordinator {
                     if (signal.aborted) { this.clientRunner.dispose(); return; }
                     body.result = await this.clientRunner.run(claim.program, { signal });
                 }
-            } else if (!this.kernelEnabled) {
-                body.failure = 'unavailable';
-            } else if (claim.kernel_version !== SCIENCE_KERNEL_VERSION) {
-                body.failure = 'version_mismatch';
+            } else if (claim.execution_mode === 'pyodide_script') {
+                if (!this.tier1Enabled) {
+                    body.failure = 'unavailable';
+                } else {
+                    const { validatePyodideProgram } = await import('./pyodide/contract.js');
+                    validatePyodideProgram(claim.program);
+                    const authorized = this.autoExecute && claim.auto_execute === true
+                        ? true : await this.requestApproval(claim, signal);
+                    if (!authorized) {
+                        body.failure = 'cancelled';
+                    } else {
+                        if (signal.aborted) return;
+                        this.pyodideRunner ??= await this.pyodideRunnerFactory();
+                        if (signal.aborted) { this.pyodideRunner.dispose(); return; }
+                        body.result = await this.pyodideRunner.run(claim.program, { signal });
+                    }
+                }
             } else {
-                if (typeof claim.cache_scope === 'string' && /^[a-f0-9]{64}$/.test(claim.cache_scope)) {
-                    try {
-                        if (!this.cacheUnavailable) this.cache ??= await this.cacheFactory();
-                        body.result = await this.cache?.get(claim.cache_scope, claim.solver, claim.inputs);
-                    } catch { this.cacheUnavailable = true; this.cache = null; }
-                }
-                if (!body.result) {
-                    this.runner ??= await this.runnerFactory();
-                    if (signal.aborted) { this.runner.dispose(); return; }
-                    body.result = await this.runner.run(claim.solver, claim.inputs, { signal });
-                    try { await this.cache?.put(claim.cache_scope, claim.solver, claim.inputs, body.result); } catch { /* cache is optional */ }
-                }
+                body.failure = 'unavailable';
             }
         } catch (error) {
             const allowed = ['timeout', 'unavailable', 'invalid_input', 'execution_failed', 'syntax_error', 'version_mismatch', 'cancelled'];
@@ -109,8 +118,8 @@ export class ScienceCoordinator {
     dispose() {
         this.disposed = true;
         this.active?.controller.abort();
-        this.runner?.dispose();
         this.clientRunner?.dispose();
+        this.pyodideRunner?.dispose();
         this.pendingSubmission = null;
     }
 }

@@ -34,11 +34,6 @@ function createRequestId() {
 }
 
 function initWorkspace(root) {
-    if (/^[a-f0-9]{64}$/.test(root.dataset.scienceCacheScope ?? '')) {
-        void import('./science/cache.js')
-            .then(({ ScienceResultCache }) => new ScienceResultCache().prepare(root.dataset.scienceCacheScope))
-            .catch(() => {}); // Optional storage must never block chat.
-    }
     const input = root.querySelector('[data-ai-input]');
     const form = root.querySelector('[data-ai-form]');
     const send = root.querySelector('[data-ai-send]');
@@ -735,7 +730,7 @@ function initEarlierMessages(root, list, scroller, onLoaded = () => {}) {
 
 async function waitForRun(root, runId, onStatus = () => {}) {
     const url = root.dataset.runUrlTemplate.replace('__RUN__', runId);
-    const science = new ScienceCoordinator({ kernelEnabled: root.dataset.scienceKernelEnabled === 'true',
+    const science = new ScienceCoordinator({ tier1Enabled: root.dataset.scienceTier1Enabled === 'true',
         autoExecute: root.dataset.scienceClientAutoExecute === 'true',
         requestApproval: (claim, signal) => requestClientApproval(root, claim, signal) });
     const dispose = () => science.dispose();

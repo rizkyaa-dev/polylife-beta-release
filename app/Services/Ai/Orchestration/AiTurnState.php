@@ -82,6 +82,13 @@ final class AiTurnState
         return ++$this->stepSequence;
     }
 
+    public function specialistThinkingEffort(): ThinkingEffort
+    {
+        return $this->isCompactEco
+            ? $this->thinkingEffort->clampTo(ThinkingEffort::ecoSpecialistCap())
+            : $this->thinkingEffort;
+    }
+
     public function allowsCodeFencePreview(): bool
     {
         return ! $this->codingDelegationEnabled && $this->scienceAnswerOnly !== true;

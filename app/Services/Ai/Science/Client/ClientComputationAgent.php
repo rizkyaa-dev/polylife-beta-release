@@ -6,7 +6,7 @@ use App\Services\Ai\DTOs\LlmMessage;
 use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\Exceptions\AiProviderException;
 use App\Services\Ai\LlmInference;
-use App\Services\Ai\Science\ScienceSolverRegistry;
+use App\Services\Ai\Science\Contracts\ScienceRuntime;
 use App\Services\Ai\Science\ScienceTaskPolicy;
 use Illuminate\Validation\ValidationException;
 use JsonException;
@@ -19,12 +19,12 @@ final class ClientComputationAgent
     {
         $plan = $this->plan($request, [
             'status' => 'unsupported',
-            'model' => 'Registered kernel is disabled by deployment policy, not a diagnosed capability failure. Prepare the original requested computation directly for the browser sandbox, or clarify/refuse if unsuitable.',
+            'model' => 'Server-side scientific execution tiers are disabled by deployment policy. Prepare the requested computation directly for the isolated client sandbox, or clarify/refuse if unsuitable.',
             'capability_gaps' => [],
         ], $options);
         unset($plan['kernel_fallback']);
 
-        return $plan + ['routing_reason' => 'kernel_disabled'];
+        return $plan + ['routing_reason' => 'server_tiers_disabled'];
     }
 
     public function plan(array $request, array $unsupported, LlmRequestOptions $options): array
@@ -94,7 +94,7 @@ PROMPT;
             'solver' => null, 'solver_inputs' => null, 'domain_model' => null,
             'model_verification' => 'unverified', 'kernel_fallback' => ['status' => 'unsupported',
                 'capability_gaps' => $unsupported['capability_gaps'] ?? [],
-                'kernel_version' => ScienceSolverRegistry::KERNEL_VERSION]];
+                'kernel_version' => ScienceRuntime::VERSION]];
     }
 
     private function ensureActive(LlmRequestOptions $options): void

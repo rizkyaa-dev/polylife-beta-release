@@ -434,7 +434,13 @@ class AiEcoModeTest extends TestCase
     public function test_science_resume_keeps_older_recalled_artifact_available_to_coder(): void
     {
         Queue::fake();
-        config(['services.ai_science_browser_enabled' => true, 'services.ai_queue_connection' => 'database']);
+        config([
+            'ai_science.tier0.enabled' => true,
+            'ai_science.tier1.enabled' => false,
+            'ai_science.tier2.enabled' => false,
+            'services.ai_science_browser_enabled' => false,
+            'services.ai_queue_connection' => 'database',
+        ]);
         $user = $this->user();
         $source = "```html\n<!doctype html><html><body>OLD_EXACT_ARTIFACT</body></html>\n```";
         [$session, , $messages] = $this->conversation($user, [
@@ -445,29 +451,25 @@ class AiEcoModeTest extends TestCase
         $this->assertFalse(app(AiConversationBranchService::class)->recentLineage($session, $messages->last()->id)->contains('id', $sourceId));
         $client = $this->client([
             new LlmResponse(null, [new LlmToolCall('recall', EcoToolSelector::RECALL, ['message_ids' => [$sourceId]])]),
-            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, ['problem' => 'Solve equations.', 'software_request' => 'Revisi halaman lama'])]),
-            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
-                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
+            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, [
+                'problem' => 'Hitung energi kinetik 2 kg pada 10 m/s.',
+                'expression' => '0.5 * 2 kg * (10 m/s)^2 to kJ',
+                'software_request' => 'Revisi halaman lama',
+            ])]),
             fn () => new LlmResponse(null, [new LlmToolCall('code', AiCodingDelegation::TOOL_NAME, [
                 'language' => 'html', 'runtime' => 'browser', 'files' => ['index.html'],
                 'requirements' => ['Tampilkan solusi pada halaman lama'], 'acceptance_criteria' => ['HTML standalone'],
-                'source_message_id' => $sourceId, 'science_step_id' => AiScienceExecution::firstOrFail()->step_id,
+                'source_message_id' => $sourceId,
+                'science_step_id' => \App\Models\AiChatRunStep::where('tool_name', AiScienceDelegation::TOOL_NAME)->firstOrFail()->id,
             ])]),
-            new LlmResponse("```html\n<!doctype html><html><body>x=1, y=2</body></html>\n```"),
+            new LlmResponse("```html\n<!doctype html><html><body>0.1 kJ</body></html>\n```"),
         ]);
         $orchestrator = app(AiAgentOrchestrator::class);
-        $turn = $orchestrator->enqueue($user, 'Revisi halaman lama dengan solusi sistem persamaan.', $session->id, scienceClient: true, responseMode: ResponseMode::Default);
-        $this->assertSame('awaiting_science', $orchestrator->processRun($turn['run']->id)['phase']);
-        $ticket = AiScienceExecution::firstOrFail();
-        $broker = app(ScienceExecutionBroker::class);
-        $claim = $broker->claim($ticket, (string) Str::uuid());
-        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'], 'result' => ['status' => 'computed', 'solution' => [1, 2]]]);
-        $broker->execute($ticket->id);
-
+        $turn = $orchestrator->enqueue($user, 'Revisi halaman lama dengan solusi energi kinetik.', $session->id, scienceClient: true, responseMode: ResponseMode::Default);
         $result = $orchestrator->processRun($turn['run']->id);
         $this->assertSame('completed', $result['run']->status);
-        $this->assertCount(5, $client->requests);
-        $coder = $client->requests[4]['messages'][0]->content;
+        $this->assertCount(4, $client->requests);
+        $coder = $client->requests[3]['messages'][0]->content;
         $envelope = json_decode(trim(str_replace(['<delegated_coding_request>', '</delegated_coding_request>'], '', $coder)), true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame($source, $envelope['source_artifact']);
         $this->assertNotNull($envelope['science_contract']);
@@ -476,15 +478,24 @@ class AiEcoModeTest extends TestCase
     public function test_science_resume_uses_checkpoint_and_does_not_repeat_planning(): void
     {
         Queue::fake();
-        config(['services.ai_science_browser_enabled' => true, 'services.ai_queue_connection' => 'database']);
+        config([
+            'ai_science.tier0.enabled' => false,
+            'ai_science.tier1.enabled' => false,
+            'ai_science.tier2.enabled' => false,
+            'services.ai_science_browser_enabled' => true,
+            'services.ai_science_dynamic_enabled' => true,
+            'services.ai_queue_connection' => 'database',
+        ]);
         $user = $this->user();
         $client = $this->client([
-            new LlmResponse(null, [new LlmToolCall('science', 'delegate_science_problem', ['problem' => 'Solve equations.'])]),
-            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
-                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
-            new LlmResponse('x=1, y=2. Physical formulation unverified.'),
+            new LlmResponse(null, [new LlmToolCall('science', 'delegate_science_problem', ['problem' => 'Hitung 1 + 2.'])]),
+            new LlmResponse(json_encode([
+                'status' => 'ready', 'task_label' => 'Menghitung jumlah', 'model' => 'Simple sum.', 'assumptions' => [], 'units' => ['dimensionless'],
+                'program' => ['source' => 'function compute(i){return {values:{value:3},checks:[{name:"ok",passed:true}]};}', 'inputs' => [], 'checks' => ['ok']],
+            ])),
+            new LlmResponse('Hasilnya 3.'),
         ]);
-        $turn = app(AiAgentOrchestrator::class)->enqueue($user, 'Solve x+2y=5 and 3x+4y=11.', scienceClient: true, responseMode: ResponseMode::Eco);
+        $turn = app(AiAgentOrchestrator::class)->enqueue($user, 'Hitung 1 + 2.', scienceClient: true, responseMode: ResponseMode::Eco);
         $orchestrator = app(AiAgentOrchestrator::class);
         $this->assertSame('awaiting_science', $orchestrator->processRun($turn['run']->id)['phase']);
         $ticket = AiScienceExecution::firstOrFail();
@@ -495,7 +506,8 @@ class AiEcoModeTest extends TestCase
         config(['ai_eco.enabled' => false, 'ai_eco.context_token_budget' => 24000]);
         $broker = app(ScienceExecutionBroker::class);
         $claim = $broker->claim($ticket, (string) Str::uuid());
-        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'], 'result' => ['status' => 'computed', 'solution' => [999, 999]]]);
+        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'],
+            'result' => ['values' => ['value' => 3], 'checks' => [['name' => 'ok', 'passed' => true]]]]);
         $broker->execute($ticket->id);
         $result = $orchestrator->processRun($turn['run']->id);
         $this->assertSame('completed', $result['run']->status);
@@ -503,7 +515,7 @@ class AiEcoModeTest extends TestCase
         $this->assertSame($checkpointInstruction, $client->requests[2]['systemInstruction']);
         $this->assertSame($checkpointHistory, array_map(fn ($message) => $message->toArray(), array_slice($client->requests[2]['messages'], 0, count($checkpointHistory))));
         $tool = collect($client->requests[2]['messages'])->last();
-        $this->assertSame([1, 2], $tool->toolResult['result']['result']['solution']);
+        $this->assertSame(['value' => 3], $tool->toolResult['result']['result']['values']);
         $this->assertNull($result['branch']->fresh()->context_digest);
     }
 
@@ -553,41 +565,53 @@ class AiEcoModeTest extends TestCase
     public function test_eco_mode_science_answer_only_blocks_unrequested_code_while_software_request_allows_direct_code_after_resume(): void
     {
         Queue::fake();
-        config(['services.ai_science_browser_enabled' => true, 'services.ai_queue_connection' => 'database']);
+        config([
+            'ai_science.tier0.enabled' => true,
+            'ai_science.tier1.enabled' => false,
+            'ai_science.tier2.enabled' => false,
+            'services.ai_science_browser_enabled' => true,
+            'services.ai_science_dynamic_enabled' => true,
+            'services.ai_queue_connection' => 'database',
+        ]);
         $user = $this->user();
 
         // (a) Pure calculation without software_request still rejects unrequested code blocks.
         $answerOnlyClient = $this->client([
-            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, ['problem' => 'Solve equations.'])]),
-            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
-                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
-            new LlmResponse("```python\nprint(1, 2)\n```"),
-            new LlmResponse('Solusinya adalah x = 1 dan y = 2.'),
+            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, [
+                'problem' => 'Hitung 2 + 2.',
+                'expression' => '2 + 2',
+            ])]),
+            new LlmResponse("```python\nprint(4)\n```"),
+            new LlmResponse('Solusinya adalah 4.'),
         ]);
-        $answerOnly = app(AiAgentOrchestrator::class)->handle($user, 'Solve x+2y=5 and 3x+4y=11.', responseMode: ResponseMode::Eco);
-        $this->assertSame('Solusinya adalah x = 1 dan y = 2.', $answerOnly['reply']);
-        $this->assertCount(4, $answerOnlyClient->requests);
-        $this->assertStringContainsString('Do not generate replacement code for them to run.', $answerOnlyClient->requests[3]['systemInstruction']);
+        $answerOnly = app(AiAgentOrchestrator::class)->handle($user, 'Hitung 2 + 2.', responseMode: ResponseMode::Eco);
+        $this->assertSame('Solusinya adalah 4.', $answerOnly['reply']);
+        $this->assertCount(3, $answerOnlyClient->requests);
+        $this->assertStringContainsString('Do not generate replacement code for them to run.', $answerOnlyClient->requests[2]['systemInstruction']);
 
         // (b) Calculation with software_request across suspend/resume restores science_answer_only = false and allows direct HTML.
+        config(['ai_science.tier0.enabled' => false]);
         $html = "```html\n<!doctype html><html><body>".str_repeat('<p>x=1, y=2</p>', 60)."</body></html>\n```";
         $deliverableClient = $this->client([
             new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, [
-                'problem' => 'Solve equations.',
+                'problem' => 'Hitung 1 + 2.',
                 'software_request' => 'Buat kalkulator HTML standalone',
             ])]),
-            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
-                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
+            new LlmResponse(json_encode([
+                'status' => 'ready', 'task_label' => 'Menghitung jumlah', 'model' => 'Simple sum.', 'assumptions' => [], 'units' => ['dimensionless'],
+                'program' => ['source' => 'function compute(i){return {values:{value:3},checks:[{name:"ok",passed:true}]};}', 'inputs' => [], 'checks' => ['ok']],
+            ])),
             new LlmResponse($html),
         ]);
         $orchestrator = app(AiAgentOrchestrator::class);
-        $turn = $orchestrator->enqueue($user, 'Solve x+2y=5 and 3x+4y=11. Buat kalkulator HTML standalone.', scienceClient: true, responseMode: ResponseMode::Eco);
+        $turn = $orchestrator->enqueue($user, 'Hitung 1 + 2. Buat kalkulator HTML standalone.', scienceClient: true, responseMode: ResponseMode::Eco);
         $this->assertSame('awaiting_science', $orchestrator->processRun($turn['run']->id)['phase']);
         $ticket = AiScienceExecution::query()->where('run_id', $turn['run']->id)->firstOrFail();
         $this->assertFalse($ticket->private_payload['checkpoint']['science_answer_only']);
         $broker = app(ScienceExecutionBroker::class);
         $claim = $broker->claim($ticket, (string) Str::uuid());
-        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'], 'result' => ['status' => 'computed', 'solution' => [1, 2]]]);
+        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'],
+            'result' => ['values' => ['value' => 3], 'checks' => [['name' => 'ok', 'passed' => true]]]]);
         $broker->execute($ticket->id);
 
         $resumed = $orchestrator->processRun($turn['run']->id);

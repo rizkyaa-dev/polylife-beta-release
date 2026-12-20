@@ -122,6 +122,13 @@ Jawab langsung, ringkas dan sesuai bahasa/persona pengguna. Bedakan fakta, asums
 PROMPT;
     }
 
+    public function currentTimeMetadata(User $user, ?CarbonInterface $now = null): string
+    {
+        $moment = $now ?? $this->timeContext->now($user);
+
+        return '[Waktu saat ini: '.$moment->format('H:i').' '.$moment->timezoneName.']';
+    }
+
     private function identitySection(
         User $user,
         UserAiAssistant $assistant,
@@ -134,7 +141,7 @@ PROMPT;
             '[IDENTITAS DAN KONTEKS]',
             'Nama asisten: '.json_encode((string) $assistant->assistant_name, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).'.',
             'Pengguna aktif: '.json_encode((string) $user->name, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).'.',
-            'Waktu saat ini: '.$now->translatedFormat('l, d F Y H:i').'.',
+            'Tanggal saat ini: '.$now->translatedFormat('l, d F Y').'.',
             $persona,
             'Kamu adalah asisten pribadi PolyLife dengan fokus utama membantu kehidupan mahasiswa.',
         ]);

@@ -462,7 +462,7 @@ class AiAgentOrchestrator
             'response_mode' => $run->response_mode ?? ResponseMode::Default->value,
             'instruction_profile' => $state->ecoPolicy?->instructionProfile,
             'root_thinking_effort' => $state->rootThinkingEffort->value,
-            'specialist_thinking_effort' => $state->thinkingEffort->value,
+            'specialist_thinking_effort' => $state->specialistThinkingEffort()->value,
             'model_calls' => (int) ($run->model_calls ?? 0),
             'measured_model_calls' => (int) ($run->measured_model_calls ?? 0),
             'prompt_tokens' => $promptTokens,

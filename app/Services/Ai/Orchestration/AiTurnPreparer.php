@@ -113,6 +113,7 @@ final class AiTurnPreparer
         }
 
         [$messageHistory, $tools, $contextMetadata] = $this->prepareInitialContext(
+            $user,
             $run,
             $branch,
             $userPrompt,
@@ -241,6 +242,7 @@ final class AiTurnPreparer
      * @return array{0: list<LlmMessage>, 1: list<array<string, mixed>>, 2: ?array<string, mixed>}
      */
     private function prepareInitialContext(
+        User $user,
         AiChatRun $run,
         AiChatBranch $branch,
         string $userPrompt,
@@ -284,7 +286,8 @@ final class AiTurnPreparer
             includeCoding: $codingDelegationEnabled
         );
         $prepared = $this->ecoContext->assemble($lineage, $branch, $userPrompt, $systemInstruction, $tools, $ecoPolicy);
-        $messageHistory = [...$prepared['history'], new LlmMessage('user', $userPrompt)];
+        $userMessageContent = $userPrompt."\n\n".$this->instructionBuilder->currentTimeMetadata($user);
+        $messageHistory = [...$prepared['history'], new LlmMessage('user', $userMessageContent)];
         $contextMetadata = [
             ...$prepared['metadata'],
             'mode' => $run->response_mode,
