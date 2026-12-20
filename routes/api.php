@@ -3,6 +3,7 @@
 use App\Http\Controllers\Ai\AiChatController;
 use App\Http\Controllers\Ai\AiChatSessionController;
 use App\Http\Controllers\Ai\AiRunStatusController;
+use App\Http\Controllers\Ai\AiScienceExecutionController;
 use App\Http\Controllers\Api\AiAssistantSettingsController;
 use App\Http\Controllers\Api\AiConversationController;
 use App\Http\Controllers\Api\AiEntitlementController;
@@ -57,6 +58,11 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             ->name('api.v1.sync.push');
 
         Route::prefix('ai')->name('api.v1.ai.')->group(function () use ($userWriteMiddleware) {
+            Route::post('science/{execution}/claim', [AiScienceExecutionController::class, 'claim'])
+                ->whereNumber('execution')->middleware('throttle:60,1')->name('science.claim');
+            Route::post('science/{execution}/submit', [AiScienceExecutionController::class, 'submit'])
+                ->whereNumber('execution')->middleware('throttle:60,1')->name('science.submit');
+
             Route::middleware(['throttle:90,1,ai-mobile-read', 'cache.headers:private;no_store'])->group(function () {
                 Route::get('assistant-settings', [AiAssistantSettingsController::class, 'show'])->name('assistant-settings.show');
                 Route::get('entitlement', [AiEntitlementController::class, 'show'])->name('entitlement');

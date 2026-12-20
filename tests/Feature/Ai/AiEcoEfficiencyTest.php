@@ -20,6 +20,7 @@ use App\Services\Ai\Eco\EcoContextPolicy;
 use App\Services\Ai\Eco\EcoToolSelector;
 use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Enums\ThinkingEffort;
+use App\Services\Ai\Science\ScienceTaskPolicy;
 use App\Services\Ai\Providers\DeepSeekLlmClient;
 use App\Services\Ai\Science\AiScienceDelegation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -152,16 +153,34 @@ class AiEcoEfficiencyTest extends TestCase
         $this->assertCount(1, $eco['inputs']);
     }
 
-    public function test_coding_delegation_is_counted_and_keeps_the_original_coder_envelope(): void
+    public function test_coding_delegation_is_counted_in_default_while_eco_answers_directly(): void
     {
-        [$default, $eco] = $this->compare('coding_main_and_delegate', 'Buat fungsi PHP penjumlahan dua angka.', [
+        $this->travelTo(Carbon::parse('2026-10-11 10:00:00', 'Asia/Jakarta'));
+        config(['ai_eco.enabled' => true, 'services.ai_queue_connection' => 'sync']);
+        $user = User::factory()->create(['name' => 'Fixture User', 'account_status' => 'active', 'email_verified_at' => now()]);
+        UserAiAssistant::create(['user_id' => $user->id, 'assistant_name' => 'Test', 'thinking_effort' => 'high']);
+        $reply = "```php\n<?php\nfunction sum(float \$a, float \$b): float { return \$a + \$b; }\n```";
+
+        $default = $this->runFixture($user, 'Buat fungsi PHP penjumlahan dua angka.', ResponseMode::Default, [
             new LlmResponse(null, [new LlmToolCall('code', 'delegate_code_generation', [
                 'language' => 'php', 'runtime' => 'server', 'files' => ['sum.php'],
                 'requirements' => ['Fungsi penjumlahan dua angka'], 'acceptance_criteria' => ['Menghasilkan jumlah'],
             ])]),
-            new LlmResponse("```php\n<?php\nfunction sum(float \$a, float \$b): float { return \$a + \$b; }\n```"),
+            new LlmResponse($reply),
         ]);
-        $this->assertSame($default['inputs'][1], $eco['inputs'][1]);
+        $eco = $this->runFixture($user, 'Buat fungsi PHP penjumlahan dua angka.', ResponseMode::Eco, [
+            new LlmResponse($reply),
+        ]);
+
+        $size = fn ($inputs) => array_sum(array_map(fn ($input) => mb_strlen(json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), $inputs));
+        $this->assertSame($reply, $default['reply']);
+        $this->assertSame($reply, $eco['reply']);
+        $this->assertCount(2, $default['inputs']);
+        $this->assertContains(AiCodingDelegation::TOOL_NAME, array_column($default['inputs'][0]['tools'], 'name'));
+        $this->assertCount(1, $eco['inputs']);
+        $this->assertNotContains(AiCodingDelegation::TOOL_NAME, array_column($eco['inputs'][0]['tools'], 'name'));
+        $this->assertFalse($eco['run']->steps->contains('tool_name', AiCodingDelegation::TOOL_NAME));
+        $this->assertLessThan($size($default['inputs']) * 0.90, $size($eco['inputs']));
     }
 
     public function test_scientific_planning_computation_and_finalization_preserve_evidence(): void
@@ -175,7 +194,12 @@ class AiEcoEfficiencyTest extends TestCase
         ]);
         $this->assertSame($default['inputs'][1], $eco['inputs'][1]);
         $this->assertStringNotContainsString('[SCIENCE EVIDENCE ECO]', $eco['inputs'][0]['system']);
+        $this->assertSame(0, substr_count($eco['inputs'][0]['system'], '[SCIENCE ANSWER PRESENTATION]'));
         $this->assertSame(1, substr_count($eco['inputs'][2]['system'], '[SCIENCE EVIDENCE ECO]'));
+        $this->assertSame(1, substr_count($eco['inputs'][2]['system'], '[SCIENCE ANSWER PRESENTATION]'));
+        $this->assertSame(1, substr_count($eco['inputs'][2]['system'], ScienceTaskPolicy::ANSWER_INSTRUCTION));
+        $this->assertSame(1, substr_count($default['inputs'][2]['system'], '[SCIENCE ANSWER PRESENTATION]'));
+        $this->assertSame(1, substr_count($default['inputs'][2]['system'], ScienceTaskPolicy::ANSWER_INSTRUCTION));
         $defaultEvidence = json_decode($default['inputs'][2]['messages'][2]['content'], true, flags: JSON_THROW_ON_ERROR);
         $ecoEvidence = json_decode($eco['inputs'][2]['messages'][2]['content'], true, flags: JSON_THROW_ON_ERROR);
         // Separate runs have separate authorized contract IDs; all scientific evidence is identical.
@@ -242,8 +266,8 @@ class AiEcoEfficiencyTest extends TestCase
             EcoToolSelector::DISCOVER,
             EcoToolSelector::RECALL,
             AiScienceDelegation::TOOL_NAME,
-            AiCodingDelegation::TOOL_NAME,
-        ], array_slice($ecoReadToolNames, 0, 4));
+        ], array_slice($ecoReadToolNames, 0, 3));
+        $this->assertNotContains(AiCodingDelegation::TOOL_NAME, $ecoReadToolNames);
 
         $writeResponses = [
             new LlmResponse(null, [new LlmToolCall('write', 'create_catatan', ['judul' => 'Belajar', 'isi' => 'Catatan singkat.'])]),
@@ -252,6 +276,7 @@ class AiEcoEfficiencyTest extends TestCase
         [, $ecoWrite] = $this->compare('eco_write_tools', 'Buat catatan berjudul Belajar dengan isi Catatan singkat.', $writeResponses);
         $ecoWriteToolNames = array_column($ecoWrite['inputs'][0]['tools'], 'name');
         $this->assertContains('create_catatan', $ecoWriteToolNames);
+        $this->assertNotContains(AiCodingDelegation::TOOL_NAME, $ecoWriteToolNames);
         $this->assertCount(2, $ecoWrite['inputs']);
     }
 
@@ -300,14 +325,16 @@ class AiEcoEfficiencyTest extends TestCase
 
         $maxUser = User::factory()->create(['account_status' => 'active', 'email_verified_at' => now()]);
         UserAiAssistant::create(['user_id' => $maxUser->id, 'assistant_name' => 'Test', 'thinking_effort' => 'max']);
-        $codingRun = $this->runFixture($maxUser, 'Buat fungsi PHP penjumlahan dua angka.', ResponseMode::Eco, [
-            new LlmResponse(null, [new LlmToolCall('code', 'delegate_code_generation', [
-                'language' => 'php', 'runtime' => 'server', 'files' => ['sum.php'],
-                'requirements' => ['Fungsi penjumlahan dua angka'], 'acceptance_criteria' => ['Menghasilkan jumlah'],
+        $scienceRun = $this->runFixture($maxUser, 'Solve x+2y=5 and 3x+4y=11.', ResponseMode::Eco, [
+            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, [
+                'problem' => 'Solve x+2y=5 and 3x+4y=11.',
+                'output_names' => [],
             ])]),
-            new LlmResponse("```php\n<?php\nfunction sum(float \$a, float \$b): float { return \$a + \$b; }\n```"),
+            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
+                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
+            new LlmResponse('x=1, y=2.'),
         ]);
-        $this->assertSame(ThinkingEffort::Low, $codingRun['inputs'][0]['effort']);
-        $this->assertSame(ThinkingEffort::Max, $codingRun['inputs'][1]['effort']);
+        $this->assertSame(ThinkingEffort::Low, $scienceRun['inputs'][0]['effort']);
+        $this->assertSame(ThinkingEffort::Max, $scienceRun['inputs'][1]['effort']);
     }
 }

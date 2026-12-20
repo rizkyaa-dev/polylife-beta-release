@@ -173,6 +173,23 @@ class AiSystemInstructionBuilderTest extends TestCase
         $this->assertSame('Asia/Jakarta', app(UserTimeContext::class)->timezone($user)->getName());
     }
 
+    #[Test]
+    public function it_places_changing_identity_after_stable_rules_for_prefix_caching(): void
+    {
+        $user = new User(['name' => 'User']);
+        $assistant = new UserAiAssistant(['assistant_name' => 'PolyBot']);
+
+        $first = $this->builder()->build($user, $assistant, Carbon::parse('2026-09-15 10:30:00'));
+        $second = $this->builder()->build($user, $assistant, Carbon::parse('2026-09-15 10:31:00'));
+
+        $identityPos = strpos($first, '[IDENTITAS DAN KONTEKS]');
+        $securityPos = strpos($first, '[ATURAN TETAP]');
+        $this->assertIsInt($identityPos);
+        $this->assertIsInt($securityPos);
+        $this->assertGreaterThan($securityPos, $identityPos);
+        $this->assertSame(substr($first, 0, $identityPos), substr($second, 0, $identityPos));
+    }
+
     private function builder(): AiSystemInstructionBuilder
     {
         return app(AiSystemInstructionBuilder::class);

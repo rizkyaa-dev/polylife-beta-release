@@ -227,4 +227,75 @@ class ResilientLlmClientTest extends TestCase
             $this->assertSame([], Cache::getStore()->locks);
         }
     }
+
+    public function test_circuit_breaker_requires_full_failure_threshold_after_cooldown_expires(): void
+    {
+        config([
+            'services.ai_provider_retries' => 0,
+            'services.ai_circuit_failure_threshold' => 2,
+            'services.ai_circuit_cooldown_seconds' => 30,
+        ]);
+        $client = new class implements LlmClientInterface
+        {
+            public int $calls = 0;
+
+            public function chat(array $messages, array $tools = [], ?string $systemInstruction = null, ?LlmRequestOptions $options = null): LlmResponse
+            {
+                $this->calls++;
+                if ($this->calls <= 3) {
+                    throw AiProviderException::forStatus(503);
+                }
+
+                return new LlmResponse('ok');
+            }
+        };
+        $resilient = new ResilientLlmClient($client, 'test');
+
+        foreach (range(1, 2) as $_) {
+            try {
+                $resilient->chat([]);
+            } catch (AiProviderException) {
+            }
+        }
+        try {
+            $resilient->chat([]);
+            $this->fail('Expected open circuit');
+        } catch (AiProviderException $exception) {
+            $this->assertSame('provider_circuit_open', $exception->errorCode);
+        }
+
+        // Simulate cooldown expiration while failure key TTL (5 min) has not expired.
+        Cache::forget('ai:provider:test:circuit-open');
+
+        try {
+            $resilient->chat([]);
+            $this->fail('Expected single transient failure');
+        } catch (AiProviderException $exception) {
+            $this->assertSame('provider_unavailable', $exception->errorCode);
+        }
+
+        $this->assertSame('ok', $resilient->chat([])->content);
+    }
+
+    public function test_completed_provider_response_is_not_discarded_at_deadline_edge(): void
+    {
+        $client = new class implements LlmClientInterface
+        {
+            public function chat(array $messages, array $tools = [], ?string $systemInstruction = null, ?LlmRequestOptions $options = null): LlmResponse
+            {
+                usleep(1_200_000);
+
+                return new LlmResponse('completed_at_edge');
+            }
+        };
+
+        $response = (new ResilientLlmClient($client, 'test'))->chat(
+            [],
+            [],
+            null,
+            new LlmRequestOptions(timeoutSeconds: 5, deadlineAt: hrtime(true) / 1_000_000_000 + 1.1)
+        );
+
+        $this->assertSame('completed_at_edge', $response->content);
+    }
 }

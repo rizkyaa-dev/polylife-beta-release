@@ -209,7 +209,7 @@ class AiEcoModeTest extends TestCase
         $result = app(AiAgentOrchestrator::class)->processRun($turn['run']->id);
 
         $this->assertSame(4200, $result['run']->steps->first()->public_metadata['context']['target_input_tokens']);
-        $this->assertCount(4, $client->requests[0]['tools']);
+        $this->assertCount(3, $client->requests[0]['tools']);
         $this->assertNull($result['branch']->fresh()->context_digest);
     }
 
@@ -317,7 +317,7 @@ class AiEcoModeTest extends TestCase
             ])]),
             new LlmResponse("```html\n<!doctype html><html><body>Updated</body></html>\n```"),
         ]);
-        app(AiAgentOrchestrator::class)->handle($user, 'Ubah tombol tadi.', $session->id, ResponseMode::Eco);
+        app(AiAgentOrchestrator::class)->handle($user, 'Ubah tombol tadi.', $session->id, ResponseMode::Default);
         $main = json_encode($client->requests[0]['messages']);
         $coder = $client->requests[1]['messages'][0]->content;
         $envelope = json_decode(trim(str_replace(['<delegated_coding_request>', '</delegated_coding_request>'], '', $coder)), true, flags: JSON_THROW_ON_ERROR);
@@ -424,7 +424,7 @@ class AiEcoModeTest extends TestCase
             new LlmResponse('Artefak itu tidak tersedia. Mohon pilih sumber pada percakapan ini.'),
         ]);
 
-        app(AiAgentOrchestrator::class)->handle($user, 'Revisi halaman.', $session->id, ResponseMode::Eco);
+        app(AiAgentOrchestrator::class)->handle($user, 'Revisi halaman.', $session->id, ResponseMode::Default);
         $this->assertCount(2, $client->requests);
         $tool = collect($client->requests[1]['messages'])->last();
         $this->assertSame('invalid_arguments', $tool->toolResult['result']['status']);
@@ -456,7 +456,7 @@ class AiEcoModeTest extends TestCase
             new LlmResponse("```html\n<!doctype html><html><body>x=1, y=2</body></html>\n```"),
         ]);
         $orchestrator = app(AiAgentOrchestrator::class);
-        $turn = $orchestrator->enqueue($user, 'Revisi halaman lama dengan solusi sistem persamaan.', $session->id, scienceClient: true, responseMode: ResponseMode::Eco);
+        $turn = $orchestrator->enqueue($user, 'Revisi halaman lama dengan solusi sistem persamaan.', $session->id, scienceClient: true, responseMode: ResponseMode::Default);
         $this->assertSame('awaiting_science', $orchestrator->processRun($turn['run']->id)['phase']);
         $ticket = AiScienceExecution::firstOrFail();
         $broker = app(ScienceExecutionBroker::class);
@@ -505,5 +505,108 @@ class AiEcoModeTest extends TestCase
         $tool = collect($client->requests[2]['messages'])->last();
         $this->assertSame([1, 2], $tool->toolResult['result']['result']['solution']);
         $this->assertNull($result['branch']->fresh()->context_digest);
+    }
+
+    public function test_eco_mode_disables_coding_agent_and_allows_direct_code_implementation(): void
+    {
+        $user = $this->user();
+        $html = "```html\n<!doctype html><html><body>".str_repeat('<p>Direct Eco output</p>', 60)."</body></html>\n```";
+        $client = $this->client([new LlmResponse($html)]);
+
+        $result = app(AiAgentOrchestrator::class)->handle($user, 'Buat halaman HTML standalone.', responseMode: ResponseMode::Eco);
+
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertSame($html, $result['reply']);
+        $this->assertCount(1, $client->requests);
+        $this->assertNotContains(AiCodingDelegation::TOOL_NAME, array_column($client->requests[0]['tools'], 'name'));
+        $this->assertStringNotContainsString('Use science_step_id', $client->requests[0]['systemInstruction']);
+        $this->assertStringContainsString('[CODING MODE ECO]', $client->requests[0]['systemInstruction']);
+        $this->assertStringNotContainsString('WAJIB memanggil delegate_code_generation', $client->requests[0]['systemInstruction']);
+        $this->assertFalse($result['run']->steps->contains('tool_name', AiCodingDelegation::TOOL_NAME));
+    }
+
+    public function test_eco_mode_rejects_hallucinated_coding_delegation_and_recovers_directly(): void
+    {
+        $user = $this->user();
+        $html = "```html\n<!doctype html><html><body>".str_repeat('<p>Recovered directly</p>', 60)."</body></html>\n```";
+        $client = $this->client([
+            new LlmResponse(null, [new LlmToolCall('hallucinated', AiCodingDelegation::TOOL_NAME, [
+                'language' => 'html', 'runtime' => 'browser', 'files' => ['index.html'],
+                'requirements' => ['Buat halaman'], 'acceptance_criteria' => ['HTML standalone'],
+            ])]),
+            new LlmResponse($html),
+        ]);
+
+        $result = app(AiAgentOrchestrator::class)->handle($user, 'Buat halaman HTML standalone.', responseMode: ResponseMode::Eco);
+
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertSame($html, $result['reply']);
+        $this->assertCount(2, $client->requests);
+        $step = $result['run']->steps->firstWhere('tool_name', AiCodingDelegation::TOOL_NAME);
+        $this->assertNotNull($step);
+        $this->assertSame('failed', $step->status);
+        $this->assertSame('action_rejected', $step->private_payload['status']);
+        $tool = collect($client->requests[1]['messages'])->firstWhere('role', 'tool');
+        $this->assertSame('action_rejected', $tool->toolResult['result']['status']);
+    }
+
+    public function test_eco_mode_science_answer_only_blocks_unrequested_code_while_software_request_allows_direct_code_after_resume(): void
+    {
+        Queue::fake();
+        config(['services.ai_science_browser_enabled' => true, 'services.ai_queue_connection' => 'database']);
+        $user = $this->user();
+
+        // (a) Pure calculation without software_request still rejects unrequested code blocks.
+        $answerOnlyClient = $this->client([
+            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, ['problem' => 'Solve equations.'])]),
+            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
+                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
+            new LlmResponse("```python\nprint(1, 2)\n```"),
+            new LlmResponse('Solusinya adalah x = 1 dan y = 2.'),
+        ]);
+        $answerOnly = app(AiAgentOrchestrator::class)->handle($user, 'Solve x+2y=5 and 3x+4y=11.', responseMode: ResponseMode::Eco);
+        $this->assertSame('Solusinya adalah x = 1 dan y = 2.', $answerOnly['reply']);
+        $this->assertCount(4, $answerOnlyClient->requests);
+        $this->assertStringContainsString('Do not generate replacement code for them to run.', $answerOnlyClient->requests[3]['systemInstruction']);
+
+        // (b) Calculation with software_request across suspend/resume restores science_answer_only = false and allows direct HTML.
+        $html = "```html\n<!doctype html><html><body>".str_repeat('<p>x=1, y=2</p>', 60)."</body></html>\n```";
+        $deliverableClient = $this->client([
+            new LlmResponse(null, [new LlmToolCall('science', AiScienceDelegation::TOOL_NAME, [
+                'problem' => 'Solve equations.',
+                'software_request' => 'Buat kalkulator HTML standalone',
+            ])]),
+            new LlmResponse(json_encode(['status' => 'ready', 'model' => 'Unknown order x,y.', 'assumptions' => [], 'units' => ['dimensionless'],
+                'solver' => 'linear_system', 'inputs' => ['matrix' => [[1, 2], [3, 4]], 'rhs' => [5, 11]]])),
+            new LlmResponse($html),
+        ]);
+        $orchestrator = app(AiAgentOrchestrator::class);
+        $turn = $orchestrator->enqueue($user, 'Solve x+2y=5 and 3x+4y=11. Buat kalkulator HTML standalone.', scienceClient: true, responseMode: ResponseMode::Eco);
+        $this->assertSame('awaiting_science', $orchestrator->processRun($turn['run']->id)['phase']);
+        $ticket = AiScienceExecution::query()->where('run_id', $turn['run']->id)->firstOrFail();
+        $this->assertFalse($ticket->private_payload['checkpoint']['science_answer_only']);
+        $broker = app(ScienceExecutionBroker::class);
+        $claim = $broker->claim($ticket, (string) Str::uuid());
+        $broker->submit($ticket, ['attempt' => $claim['attempt'], 'token' => $claim['token'], 'result' => ['status' => 'computed', 'solution' => [1, 2]]]);
+        $broker->execute($ticket->id);
+
+        $resumed = $orchestrator->processRun($turn['run']->id);
+        $this->assertSame('completed', $resumed['run']->status);
+        $this->assertSame($html, $resumed['reply']);
+        $this->assertCount(3, $deliverableClient->requests);
+        $this->assertFalse($resumed['run']->steps->contains('tool_name', AiCodingDelegation::TOOL_NAME));
+    }
+
+    public function test_eco_mode_raises_output_token_budget_for_direct_coding_while_keeping_low_effort(): void
+    {
+        $user = $this->user();
+        UserAiAssistant::create(['user_id' => $user->id, 'assistant_name' => 'Test', 'thinking_effort' => 'high']);
+        $client = $this->client([new LlmResponse("```html\n<!doctype html><html><body>OK</body></html>\n```")]);
+
+        $result = app(AiAgentOrchestrator::class)->handle($user, 'Buat halaman HTML.', responseMode: ResponseMode::Eco);
+
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertSame(ThinkingEffort::Low, $client->requests[0]['options']->thinkingEffort);
+        $this->assertSame(8192, $client->requests[0]['options']->maxOutputTokens);
     }
 }

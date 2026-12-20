@@ -14,7 +14,7 @@
 @section('content')
 @php
     $creator = $broadcast->creator;
-    $creatorName = $creator?->name ?: ($creator?->email ?: 'Admin');
+    $creatorName = $broadcast->creatorName();
     $creatorAvatar = $creator?->profileAvatar;
     $creatorAvatarUrl = $creator && $creatorAvatar
         ? route('pengumuman.creator-avatar', [
@@ -25,7 +25,7 @@
     $creatorInitial = strtoupper(mb_substr($creatorName ?: 'A', 0, 1));
 @endphp
 <div class="grid gap-6 xl:grid-cols-3">
-    <div class="xl:col-span-2 rounded-2xl border border-gray-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div class="min-w-0 [overflow-wrap:anywhere] xl:col-span-2 rounded-2xl border border-gray-100 bg-white p-4 sm:p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
             <div class="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 text-sm font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-100">
                 @if ($creatorAvatarUrl)
@@ -50,10 +50,14 @@
                  alt="Gambar pengumuman"
                  decoding="async"
                  fetchpriority="high"
-                 class="mt-4 max-h-[420px] w-full rounded-xl object-cover">
+                 class="mx-auto mt-4 block h-auto max-w-full rounded-xl object-contain">
         @endif
 
-        <div class="mt-4 whitespace-pre-line text-sm leading-7 text-slate-700 dark:text-slate-200">{{ $broadcast->body }}</div>
+        <div class="mt-5 space-y-4 text-left text-base leading-7 text-slate-700 dark:text-slate-200">
+            @foreach (preg_split('/\n[ \t]*\n+/', str_replace(["\r\n", "\r"], "\n", trim($broadcast->body))) as $paragraph)
+                <p>{!! nl2br(preg_replace('/(?<!\w)\*([^*\n]+)\*(?!\w)/u', '<strong>$1</strong>', e($paragraph)), false) !!}</p>
+            @endforeach
+        </div>
     </div>
 
     <aside class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">

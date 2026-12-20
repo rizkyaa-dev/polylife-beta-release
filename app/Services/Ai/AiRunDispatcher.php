@@ -40,6 +40,7 @@ final class AiRunDispatcher
         $runs = AiChatRun::query()
             ->where('status', 'running')
             ->whereNull('heartbeat_at')
+            ->whereNull('science_execution_id')
             ->where(function ($query) use ($cutoff): void {
                 $query->whereNull('last_dispatched_at')
                     ->orWhere('last_dispatched_at', '<=', $cutoff);
@@ -68,6 +69,7 @@ final class AiRunDispatcher
                 return $lockedRun !== null
                     && $lockedRun->status === 'running'
                     && $lockedRun->heartbeat_at === null
+                    && $lockedRun->science_execution_id === null
                     && (int) $lockedRun->dispatch_attempts < $maxDispatchAttempts;
             }, 3);
 
@@ -75,15 +77,38 @@ final class AiRunDispatcher
                 continue;
             }
 
-            $effort = $run->session?->user?->aiAssistant?->thinking_effort;
-            $this->dispatch(
-                $run->id,
-                $effort instanceof ThinkingEffort ? $effort : ThinkingEffort::High
-            );
+            $this->dispatch($run->id, $this->effortForRun($run));
             $redispatched++;
         }
 
         return $redispatched;
+    }
+
+    public function effortForRun(AiChatRun $run, ?\App\Models\User $user = null): ThinkingEffort
+    {
+        $user ??= $run->session?->user;
+        $assistant = $user === null
+            ? null
+            : ($user->relationLoaded('aiAssistant')
+                ? $user->getRelation('aiAssistant')
+                : $user->aiAssistant()->first());
+        $rawEffort = $assistant?->thinking_effort;
+        $effort = $rawEffort instanceof ThinkingEffort
+            ? $rawEffort
+            : (ThinkingEffort::tryFrom((string) $rawEffort) ?? ThinkingEffort::High);
+
+        if ($user !== null) {
+            $effort = app(\App\Services\Ai\Subscription\AiEntitlementGuard::class)->clampThinkingEffort($user, $effort);
+        }
+
+        $policy = \App\Services\Ai\Eco\EcoContextPolicy::fromArray($run->context_policy);
+        $isEco = $run->response_mode === \App\Services\Ai\Enums\ResponseMode::Eco->value
+            || ($policy !== null && $policy->instructionProfile === \App\Services\Ai\Eco\EcoContextPolicy::COMPACT_INSTRUCTIONS);
+        if ($isEco) {
+            $effort = $effort->clampTo(ThinkingEffort::ecoRootCap());
+        }
+
+        return $effort;
     }
 
     private function queueFor(ThinkingEffort $effort): string

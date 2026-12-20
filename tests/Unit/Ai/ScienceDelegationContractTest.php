@@ -3,6 +3,7 @@
 namespace Tests\Unit\Ai;
 
 use App\Services\Ai\Science\AiScienceDelegation;
+use App\Services\Ai\Science\ScienceTaskPolicy;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -90,5 +91,22 @@ class ScienceDelegationContractTest extends TestCase
         (new AiScienceDelegation)->request([
             'problem' => 'Compute the volume.', 'context' => 'Build a Python CLI', 'software_request' => 'Build a Python CLI',
         ], 'Tulis dan jalankan skrip untuk menghitung volume.', ['Build a Python CLI']);
+    }
+
+    public function test_eco_modes_lazy_load_science_presentation_without_duplicating_sections(): void
+    {
+        $delegation = new AiScienceDelegation;
+        $answerPolicy = ScienceTaskPolicy::ANSWER_INSTRUCTION;
+
+        $this->assertSame(0, substr_count($delegation->compactEcoInstruction(), '[SCIENCE ANSWER PRESENTATION]'));
+        $this->assertSame(0, substr_count($delegation->ecoInstruction(), '[SCIENCE ANSWER PRESENTATION]'));
+
+        $promotedWithScience = $delegation->ecoInstruction().$delegation->ecoEvidenceInstruction(includeAnswerPolicy: false);
+        $this->assertSame(1, substr_count($promotedWithScience, '[SCIENCE ANSWER PRESENTATION]'));
+        $this->assertSame(1, substr_count($promotedWithScience, $answerPolicy));
+
+        $ecoWithScience = $delegation->compactEcoInstruction().$delegation->ecoEvidenceInstruction(includeAnswerPolicy: true);
+        $this->assertSame(1, substr_count($ecoWithScience, '[SCIENCE ANSWER PRESENTATION]'));
+        $this->assertSame(1, substr_count($ecoWithScience, $answerPolicy));
     }
 }

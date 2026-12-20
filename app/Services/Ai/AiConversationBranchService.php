@@ -54,8 +54,12 @@ class AiConversationBranchService
 
         try {
             return DB::transaction(function () use ($user, $prompt, $sessionId, $editedMessageId, $requestId, $scienceClient, $responseMode, $streamReply, $modeAttributes): array {
-                // Lock order: global admission, session, user, then recoverable runs.
-                $this->admission->acquire();
+                // Lock order: SQLite takes global writer upfront before any snapshot read;
+                // row-locking engines acquire session -> user -> ledgers -> global to avoid serializing all users.
+                $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+                if ($isSqlite) {
+                    $this->admission->acquire();
+                }
                 $session = $sessionId
                         ? AiChatSession::query()->where('user_id', $user->id)->lockForUpdate()->findOrFail($sessionId)
                         : AiChatSession::query()->create([
@@ -76,17 +80,21 @@ class AiConversationBranchService
                 if ($activeRuns >= max(1, (int) config('services.ai_max_active_runs_per_user', 2))) {
                     throw new AiUserCapacityException;
                 }
+                if ($session->runs()->where('status', 'running')->exists()) {
+                    throw new AiConversationBusyException;
+                }
+
+                $usageKeys = $this->entitlementGuard->admitTurnInsideTransaction($user, $responseMode);
+
+                if (! $isSqlite) {
+                    $this->admission->acquire();
+                }
                 $globalLimit = max(1, (int) config('services.ai_max_active_runs_global', 100));
                 $globalActiveRuns = AiChatRun::query()->where('status', 'running')
                     ->limit($globalLimit)->get(['id'])->count();
                 if ($globalActiveRuns >= $globalLimit) {
                     throw new AiSystemCapacityException;
                 }
-                if ($session->runs()->where('status', 'running')->exists()) {
-                    throw new AiConversationBusyException;
-                }
-
-                $usageKeys = $this->entitlementGuard->admitTurnInsideTransaction($user, $responseMode);
 
                 $previousBranchId = $session->active_branch_id;
                 if ($editedMessageId !== null) {

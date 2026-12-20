@@ -5,7 +5,7 @@ namespace App\Services\Ai\Science;
 /** Shared responsibility boundary; planning stays inside the existing specialist call. */
 final class ScienceTaskPolicy
 {
-    public const ANSWER_INSTRUCTION = 'Report the requested method and actual values from the executed science results, with their verification limits. For remaining feasible calculations call delegate_science_problem with the prior evidence. When the results cover the request, answer now. If the user wants the executed browser script, refer to its computation details. Do not generate replacement code for them to run.';
+    public const ANSWER_INSTRUCTION = 'Lead with the actual values and units from the science results and a brief explanation. Disclose unresolved failures and limits that affect the requested result. Keep execution metadata and recovered retries out of the answer unless asked. For remaining feasible calculations call delegate_science_problem with the prior evidence. When the results cover the request, answer now. If the user wants the executed browser script, refer to its computation details. Do not generate replacement code for them to run.';
 
     public static function mainInstruction(): string
     {

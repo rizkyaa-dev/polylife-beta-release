@@ -18,7 +18,13 @@ final class AiScienceExecutionController extends Controller
         $ticket = $this->owned($request, $execution);
         $validated = $request->validate(['client_id' => ['required', 'uuid']]);
 
-        return response()->json($this->broker->claim($ticket, $validated['client_id']));
+        $mobile = $request->routeIs('api.v1.ai.science.claim');
+        $claim = $this->broker->claim($ticket, $validated['client_id'], $mobile);
+        if ($mobile) {
+            unset($claim['submit_url']);
+        }
+
+        return response()->json($claim);
     }
 
     public function submit(Request $request, int $execution): JsonResponse

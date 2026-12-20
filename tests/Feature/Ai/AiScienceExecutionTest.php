@@ -294,6 +294,61 @@ class AiScienceExecutionTest extends TestCase
         $this->assertSame('science_execution_expired', $run->fresh()->error_code);
     }
 
+    public function test_resuming_science_run_is_not_killed_by_worker_start_timeout_or_orphan_redispatch(): void
+    {
+        config([
+            'services.ai_worker_start_timeout_seconds' => 30,
+            'services.ai_redispatch_after_seconds' => 30,
+            'services.ai_max_dispatch_attempts' => 2,
+        ]);
+        [$user, , $run, $ticket] = $this->pending();
+        $this->travel(35)->seconds();
+
+        app(ScienceExecutionBroker::class)->execute($ticket->id);
+
+        $this->actingAs($user)->getJson(route('ai.runs.show', $run->id))
+            ->assertStatus(202)
+            ->assertJsonPath('status', 'running')
+            ->assertJsonPath('phase', 'processing');
+
+        $this->assertSame(0, app(AiRunStateManager::class)->expireStale());
+        $this->assertSame(0, app(\App\Services\Ai\AiRunDispatcher::class)->redispatchOrphaned());
+        $this->assertSame('running', $run->fresh()->status);
+
+        $completed = app(AiAgentOrchestrator::class)->processRun($run->id);
+        $this->assertSame('completed', $completed['run']->status);
+    }
+
+    public function test_recover_never_recomputes_a_resuming_science_ticket(): void
+    {
+        [$user, , $run, $ticket] = $this->pending();
+        $this->travel(21)->seconds();
+        $broker = app(ScienceExecutionBroker::class);
+        $broker->execute($ticket->id);
+
+        $pushedBefore = Queue::pushed(ExecuteScienceComputation::class)->count();
+        $ticket->update([
+            'status' => 'resuming',
+            'lease_expires_at' => now()->subSecond(),
+        ]);
+        $run->update(['lease_expires_at' => now()->addMinutes(5)]);
+
+        $broker->recover();
+        $ticket->refresh();
+        $this->assertSame('resuming', $ticket->status);
+        $this->assertTrue($ticket->lease_expires_at->isFuture());
+        $this->assertSame($pushedBefore, Queue::pushed(ExecuteScienceComputation::class)->count());
+
+        $ticket->update(['lease_expires_at' => now()->subSecond()]);
+        $run->update(['lease_expires_at' => now()->subSecond()]);
+
+        $broker->recover();
+        $this->assertSame('failed', $run->fresh()->status);
+        $this->assertSame('run_lease_expired', $run->fresh()->error_code);
+        $this->assertSame('failed', $ticket->fresh()->status);
+        $this->assertSame($pushedBefore, Queue::pushed(ExecuteScienceComputation::class)->count());
+    }
+
     public function test_reconstructed_compute_failure_uses_persistent_claim_not_runtime_fields(): void
     {
         [, , $run, $ticket] = $this->pending();

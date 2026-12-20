@@ -7,12 +7,8 @@ use App\Models\AiChatRun;
 use App\Services\Ai\ActionProposalExecutor;
 use App\Services\Ai\AiActionReceiptPresenter;
 use App\Services\Ai\AiAgentOrchestrator;
-use App\Services\Ai\AiChatResponseFactory;
 use App\Services\Ai\AiMessageLimits;
-use App\Services\Ai\AiReplyPreview;
-use App\Services\Ai\AiRunErrorPresenter;
 use App\Services\Ai\AiRunStateManager;
-use App\Services\Ai\AiTokenUsageSummary;
 use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\Exceptions\AiConversationBusyException;
@@ -20,8 +16,7 @@ use App\Services\Ai\Exceptions\AiEcoUnavailableException;
 use App\Services\Ai\Exceptions\AiIdempotencyConflictException;
 use App\Services\Ai\Exceptions\AiSystemCapacityException;
 use App\Services\Ai\Exceptions\AiUserCapacityException;
-use App\Services\Ai\Science\Client\ClientComputationPresenter;
-use App\Services\Ai\Science\ScienceExecutionBroker;
+use App\Services\Ai\Science\Client\ClientComputationContract;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -33,11 +28,8 @@ class AiChatController extends Controller
     public function __construct(
         private readonly AiAgentOrchestrator $orchestrator,
         private readonly ActionProposalExecutor $proposalExecutor,
-        private readonly AiChatResponseFactory $responseFactory,
-        private readonly AiRunErrorPresenter $errorPresenter,
         private readonly AiRunStateManager $runStateManager,
         private readonly AiActionReceiptPresenter $receiptPresenter,
-        private readonly ScienceExecutionBroker $scienceBroker,
         private ?\App\Services\Ai\Subscription\AiEntitlementGuard $entitlementGuard = null,
         private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null
     ) {
@@ -61,6 +53,7 @@ class AiChatController extends Controller
             'message' => ['required', 'string', 'max:'.AiMessageLimits::MAX_CHARACTERS],
             'request_id' => [$mobile ? 'required' : 'nullable', 'uuid'],
             'science_client' => $mobile ? ['prohibited'] : ['sometimes', 'boolean'],
+            'science_runtime' => $mobile ? ['sometimes', 'string', 'max:40'] : ['prohibited'],
             'stream_reply' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
             'session_id' => [
@@ -81,7 +74,9 @@ class AiChatController extends Controller
                 $validated['message'],
                 $validated['session_id'] ?? null,
                 $validated['request_id'] ?? null,
-                ! $mobile && (bool) ($validated['science_client'] ?? false),
+                $mobile
+                    ? ClientComputationContract::supportsMobile($validated['science_runtime'] ?? null)
+                    : (bool) ($validated['science_client'] ?? false),
                 $responseMode,
                 streamReply: (bool) ($validated['stream_reply'] ?? false)
             );
@@ -190,109 +185,6 @@ class AiChatController extends Controller
                 'message' => 'Pesan belum dapat diedit. Versi sebelumnya tetap aman.',
             ], 500);
         }
-    }
-
-    public function runStatus(Request $request, int $run): JsonResponse
-    {
-        $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
-
-        if ($chatRun->status === 'completed') {
-            return response()->json($this->responseFactory->completed($chatRun));
-        }
-        if ($chatRun->status === 'failed') {
-            $tokenSummary = [
-                'run' => ['tokens' => AiTokenUsageSummary::run($chatRun)],
-                'session_tokens' => AiTokenUsageSummary::session($chatRun->session_id),
-            ];
-            if ($chatRun->error_code === 'user_cancelled') {
-                return response()->json([
-                    ...$tokenSummary,
-                    'status' => 'cancelled',
-                    'run_id' => $chatRun->id,
-                    'message' => $this->errorPresenter->message($chatRun->error_code),
-                ]);
-            }
-
-            return response()->json([
-                ...$tokenSummary,
-                'status' => 'failed',
-                'run_id' => $chatRun->id,
-                'retryable' => $chatRun->retryable,
-                'message' => $this->errorPresenter->message($chatRun->error_code),
-            ]);
-        }
-
-        $steps = $chatRun->steps()->get();
-        $stepLabels = ClientComputationPresenter::labels($steps);
-        $preview = $chatRun->stream_reply ? AiReplyPreview::read($chatRun) : null;
-
-        return response()->json([
-            'status' => 'running',
-            'run_id' => $chatRun->id,
-            ...($preview !== null ? ['partial_reply' => $preview] : []),
-            'phase' => $chatRun->heartbeat_at === null ? 'queued' : 'processing',
-            'science_execution' => $this->scienceBroker->offer($chatRun),
-            'steps' => $steps->map(fn ($step) => [
-                'kind' => $step->kind,
-                'status' => ClientComputationPresenter::status($step),
-                'label' => $stepLabels[$step->id],
-                'execution_mode' => $step->public_metadata['execution_mode'] ?? null,
-            ])->values(),
-        ], 202, ['Cache-Control' => 'no-store, private']);
-    }
-
-    public function mobileRunStatus(Request $request, int $run): JsonResponse
-    {
-        $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
-
-        if ($chatRun->status === 'completed') {
-            $assistantMessage = $chatRun->assistantMessage;
-            if ($assistantMessage !== null) {
-                return response()->json(['status' => 'success', 'run_id' => $chatRun->id, 'reply' => $assistantMessage->content]);
-            }
-
-            report(new \LogicException('Run AI selesai tanpa pesan asisten.'));
-
-            return response()->json([
-                'status' => 'failed', 'run_id' => $chatRun->id,
-                'message' => $this->errorPresenter->message('run_failed'),
-            ]);
-        }
-
-        if ($chatRun->status === 'failed') {
-            return response()->json([
-                'status' => $chatRun->error_code === 'user_cancelled' ? 'cancelled' : 'failed',
-                'run_id' => $chatRun->id,
-                'message' => $this->errorPresenter->message($chatRun->error_code),
-            ]);
-        }
-
-        $preview = $chatRun->stream_reply ? AiReplyPreview::read($chatRun) : null;
-
-        return response()->json([
-            'status' => 'running', 'run_id' => $chatRun->id,
-            ...($preview !== null ? ['partial_reply' => $preview] : []),
-        ], 202);
-    }
-
-    private function ownedRunWithCurrentStatus(Request $request, int $run): AiChatRun
-    {
-        $chatRun = AiChatRun::query()
-            ->whereKey($run)
-            ->whereHas('session', fn ($query) => $query->where('user_id', $request->user()->id))
-            ->firstOrFail();
-
-        if ($chatRun->status === 'running' && $chatRun->heartbeat_at === null) {
-            $this->runStateManager->failIfWorkerDidNotStart($chatRun);
-            $chatRun->refresh();
-        }
-
-        if ($chatRun->status === 'running' && $chatRun->lease_expires_at?->isPast()) {
-            $this->runStateManager->expire($chatRun);
-            $chatRun->refresh();
-        }
-
-        return $chatRun;
     }
 
     public function cancelRun(Request $request, int $run): JsonResponse

@@ -73,6 +73,33 @@ class AiClientComputationTest extends TestCase
         return compact('user', 'client', 'orchestrator', 'turn', 'processed');
     }
 
+    public function test_mobile_claim_is_owned_and_a_native_result_resumes_without_server_replay(): void
+    {
+        $s = $this->scenario(localOnly: true);
+        $ticket = AiScienceExecution::firstOrFail();
+        $path = '/api/v1/ai/science/'.$ticket->id;
+        $ability = \App\Http\Controllers\Api\AuthController::MOBILE_API_ABILITY;
+        $id = (string) Str::uuid();
+        $this->withToken(User::factory()->create()->createToken('other', [$ability], now()->addDay())->plainTextToken)
+            ->postJson($path.'/claim', ['client_id' => $id])->assertNotFound();
+        \Illuminate\Support\Facades\Auth::forgetGuards();
+        $this->withToken($s['user']->createToken('test', [$ability], now()->addDay())->plainTextToken);
+        $this->getJson('/api/v1/ai/runs/'.$ticket->run_id)->assertAccepted()
+            ->assertJsonPath('science_execution.id', $ticket->id);
+        $claim = $this->postJson($path.'/claim', ['client_id' => $id])->assertOk()
+            ->assertJsonMissingPath('submit_url')->assertJsonPath('program.version', 'client-js-1')->json();
+        $this->postJson($path.'/submit', [
+            'attempt' => $claim['attempt'], 'token' => $claim['token'],
+            'result' => ['values' => ['V' => .03], 'checks' => [['name' => 'positive', 'passed' => true]]],
+        ])->assertAccepted();
+        app(ScienceExecutionBroker::class)->execute($ticket->id);
+        $result = $ticket->fresh()->private_payload['result'];
+        $this->assertSame('quickjs-native', $result['execution']['reported_runner']);
+        $this->assertSame('client_reported_only', $result['result']['verification']['status']);
+        $s['orchestrator']->processRun($ticket->run_id);
+        $this->getJson('/api/v1/ai/runs/'.$ticket->run_id)->assertJsonPath('status', 'success');
+    }
+
     public function test_local_only_mode_skips_registered_planning_and_server_replay(): void
     {
         $s = $this->scenario(localOnly: true);

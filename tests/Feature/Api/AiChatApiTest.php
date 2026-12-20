@@ -88,6 +88,17 @@ test('a mobile turn is queued once and its reply is available in the session his
     Queue::assertPushed(ProcessAiChatRun::class, 1);
 });
 
+test('mobile opts into supported local scripts only', function () {
+    Queue::fake();
+    config(['services.ai_science_kernel_enabled' => false, 'services.ai_science_browser_enabled' => true,
+        'services.ai_science_dynamic_enabled' => true, 'services.ai_science_client_auto_execute' => true]);
+    $this->withToken(aiMobileToken(User::factory()->create()));
+    $id = $this->postJson('/api/v1/ai/chat', [
+        'message' => '12 + 7', 'request_id' => (string) Str::uuid(), 'science_runtime' => 'client-js-1',
+    ])->assertAccepted()->json('run_id');
+    expect(AiChatRun::findOrFail($id)->science_client)->toBeTrue();
+});
+
 test('mobile ai rejects requests without a uuid or claiming browser computation', function () {
     Queue::fake();
     $this->withToken(aiMobileToken(User::factory()->create()));
@@ -140,4 +151,25 @@ test('web chat can opt in and keeps streaming previews private and out of cache'
     $response = $this->getJson($url)->assertAccepted()->assertJsonPath('partial_reply', 'Jawaban sedang ditulis');
     expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
     $this->actingAs(User::factory()->create())->getJson($url)->assertNotFound();
+});
+
+test('reply preview preserves inline backticks, hides fenced blocks by default, and streams fences when allowed', function () {
+    Queue::fake();
+    $owner = User::factory()->create();
+    $accepted = $this->actingAs($owner)->postJson(route('ai.chat'), [
+        'message' => 'Halo', 'request_id' => (string) Str::uuid(), 'stream_reply' => true,
+    ])->assertAccepted();
+    $run = AiChatRun::query()->findOrFail($accepted->json('run_id'));
+
+    $preview = AiReplyPreview::observer($run, $run->attempts);
+    $preview("Jalankan `php artisan test` sekarang.\n```php\necho 1;\n```");
+    expect(AiReplyPreview::read($run))->toBe("Jalankan `php artisan test` sekarang.\n");
+
+    $preview(null);
+    $preview("Ringkasan:\n~~~html\n<p>hi</p>\n~~~");
+    expect(AiReplyPreview::read($run))->toBe("Ringkasan:\n");
+
+    $ecoPreview = AiReplyPreview::observer($run, $run->attempts, allowCodeFences: true);
+    $ecoPreview("```html\n<p>Eco</p>\n```");
+    expect(AiReplyPreview::read($run))->toBe("```html\n<p>Eco</p>\n```");
 });

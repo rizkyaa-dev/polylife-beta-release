@@ -1,7 +1,7 @@
 @foreach ($broadcasts as $broadcast)
     @php
         $creator = $broadcast->creator;
-        $creatorName = $creator?->name ?: ($creator?->email ?: 'Admin');
+        $creatorName = $broadcast->creatorName();
         $creatorAvatar = $creator?->profileAvatar;
         $creatorAvatarUrl = $creator && $creatorAvatar
             ? route('pengumuman.creator-avatar', [

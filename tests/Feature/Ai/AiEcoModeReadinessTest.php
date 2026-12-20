@@ -93,7 +93,7 @@ class AiEcoModeReadinessTest extends TestCase
         $this->assertSame('completed', $result['run']->status);
         $this->assertStringContainsString('[KONTEKS ECO]', $client->requests[0]['systemInstruction']);
         $this->assertStringContainsString('[EKSEKUSI ECO]', $client->requests[0]['systemInstruction']);
-        $this->assertCount(4, $client->requests[0]['tools']);
+        $this->assertCount(3, $client->requests[0]['tools']);
         $this->assertSame('eco', $result['run']->steps->first()->public_metadata['context']['mode']);
     }
 

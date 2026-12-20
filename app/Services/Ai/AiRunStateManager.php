@@ -45,6 +45,7 @@ final class AiRunStateManager
         $unclaimedIds = AiChatRun::query()
             ->where('status', 'running')
             ->whereNull('heartbeat_at')
+            ->whereNull('science_execution_id')
             ->where(function ($query) use ($timeoutCutoff): void {
                 $query->where(fn ($sub) => $sub->whereNotNull('started_at')->where('started_at', '<=', $timeoutCutoff))
                     ->orWhere(fn ($sub) => $sub->whereNotNull('last_dispatched_at')->where('last_dispatched_at', '<=', $timeoutCutoff));
@@ -97,6 +98,7 @@ final class AiRunStateManager
         if (! $force && $run instanceof AiChatRun) {
             if ($run->status !== 'running'
                 || $run->heartbeat_at !== null
+                || $run->science_execution_id !== null
                 || $run->last_dispatched_at === null) {
                 return false;
             }
@@ -117,6 +119,7 @@ final class AiRunStateManager
             if (! $lockedRun
                 || $lockedRun->status !== 'running'
                 || $lockedRun->heartbeat_at !== null
+                || $lockedRun->science_execution_id !== null
                 || $lockedRun->last_dispatched_at === null) {
                 return false;
             }

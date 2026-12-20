@@ -87,20 +87,25 @@ final class ScienceExecutionBroker
             'claim_url' => route('ai.science.claim', $execution->id)];
     }
 
-    public function claim(AiScienceExecution $execution, string $clientId): array
+    public function claim(AiScienceExecution $execution, string $clientId, bool $mobile = false): array
     {
-        return $this->locked($execution, function ($run, $ticket) use ($clientId): array {
+        return $this->locked($execution, function ($run, $ticket) use ($clientId, $mobile): array {
             $this->requireActive($run, $ticket);
             if ($ticket->lease_expires_at->lessThanOrEqualTo(now())
                 || ! ($ticket->status === 'waiting_client' || ($ticket->status === 'running_client' && $ticket->client_id === $clientId))) {
                 throw new ConflictHttpException('Scientific execution is already claimed or expired.');
             }
             $payload = $ticket->private_payload;
+            if ($mobile && (($payload['plan']['execution_mode'] ?? null) !== 'client_script'
+                || ! ClientComputationContract::supportsMobile($payload['plan']['program']['version'] ?? null))) {
+                throw new ConflictHttpException('Local script execution is unavailable.');
+            }
             if (! config('services.ai_science_kernel_enabled', true)
                 && ($payload['plan']['execution_mode'] ?? null) !== 'client_script') {
                 throw new ConflictHttpException('Registered kernel disabled; restart this request for browser-only computation.');
             }
             if ($ticket->status === 'waiting_client') {
+                $payload['mobile_runner'] = $mobile;
                 $payload['client_token'] = Str::random(48);
                 $ticket->update(['status' => 'running_client', 'client_id' => $clientId,
                     'attempt' => $ticket->attempt + 1, 'private_payload' => $payload]);
@@ -211,7 +216,8 @@ final class ScienceExecutionBroker
             if (($payload['plan']['execution_mode'] ?? null) === 'client_script') {
                 $guard();
                 $result = $this->clientContract->receipt(
-                    $payload['plan'], $payload['submission']['candidate'] ?? null, $payload['submission']['failure'] ?? null);
+                    $payload['plan'], $payload['submission']['candidate'] ?? null, $payload['submission']['failure'] ?? null,
+                    $payload['mobile_runner'] ?? false);
                 $guard();
             } elseif (! config('services.ai_science_kernel_enabled', true)) {
                 // Existing registered tickets must not replay on the server after a policy switch.
@@ -315,11 +321,18 @@ final class ScienceExecutionBroker
                 if ($ticket->lease_expires_at->isFuture()) {
                     return;
                 }
-                $ticket->update(['lease_expires_at' => now()->addSeconds(45)]);
                 if ($ticket->status === 'ready') {
+                    $ticket->update(['lease_expires_at' => now()->addSeconds(45)]);
                     $this->dispatchResume($run, $ticket->private_payload);
+                } elseif ($ticket->status === 'resuming') {
+                    if ($run->lease_expires_at === null || $run->lease_expires_at->lessThanOrEqualTo(now())) {
+                        $this->runState->fail($run, 'run_lease_expired', true);
+                        $ticket->update(['status' => 'failed', 'private_payload' => null]);
+                    } else {
+                        $ticket->update(['lease_expires_at' => $run->lease_expires_at->copy()->addSeconds(30)]);
+                    }
                 } else {
-                    $ticket->update(['status' => 'queued_server']);
+                    $ticket->update(['status' => 'queued_server', 'lease_expires_at' => now()->addSeconds(45)]);
                     $this->dispatchCompute($ticket->id);
                 }
             });

@@ -22,21 +22,14 @@ final class AiCodingDelegation
 [DELEGASI CODING WAJIB]
 Anda menangani percakapan, klarifikasi, dan spesifikasi; coding agent menangani implementasi.
 Untuk membuat, mengubah, memperbaiki/debug, atau refactor artefak perangkat lunak yang diminta pengguna, panggil delegate_code_generation. Skrip untuk menjalankan perhitungan atau simulasi dan melaporkan hasilnya ditangani delegate_science_problem.
-Putuskan berdasarkan MAKNA pesan dan konteks percakapan, bukan keyword. Contoh: "pengen bikin web statis buat porto" dan follow-up "stand alone aja gasi" merupakan permintaan implementasi.
-Gabungkan kebutuhan relevan yang telah disepakati dari percakapan pada cabang ini ke brief lengkap. Follow-up pendek tetap mengacu pada proyek terkait; perpindahan topik eksplisit tidak mewarisi kebutuhan proyek lama.
-Untuk pertanyaan konsep, diskusi ide, struktur folder, atau penjelasan kode tanpa permintaan implementasi, jawab biasa. Klarifikasi hanya jika informasi penting benar-benar kurang; gunakan asumsi wajar untuk detail opsional.
-Brief bukan source code, tidak boleh berisi secret atau salinan data workspace yang tidak diperlukan.
-Requirements memuat kebutuhan produk dan kualitas dasar yang mendukungnya (responsif, terbaca, keyboard/focus, feedback kontrol). Jangan mengubah asumsi menjadi fitur wajib. Toggle tema, filter, dependency dan workflow baru hanya jika diminta atau disepakati.
-Tulis acceptance criteria dari kebutuhan tersebut, bukan dari wishlist fitur. Pertahankan scope saat merevisi; klarifikasi hanya keputusan penting, bukan wizard desain.
-Pertahankan fakta eksplisit seperti nama brand. Data yang belum diberikan (identitas, alamat, jam, fasilitas, klaim produk) memakai placeholder singkat atau contoh berlabel dekat konten, bukan laporan proses pembuatan halaman. Jangan mewajibkan kontak aktif ke nomor rekaan. Pilihan kreatif desain boleh; mengarang fakta pengguna/usahanya tidak.
-Untuk UI, isi design_intent dari MAKNA tujuan, tugas utama, audiens, perangkat dan lama pemakaian dalam konteks. Nilai unknown sah; jangan menebak demografi, brand atau preferensi warna. Catat pilihan yang belum didukung konteks dalam assumptions, bukan requirements.
-Pilih goal (showcase/conversion/reading/productivity/information), interaction, session, density dan expression yang relevan. Warna mengikuti brand/preferensi atau arah yang dipilih secara sadar, bukan stereotip audiens. accent_hex hanya jika ada warna konkret enam digit.
-Tulis visual_direction konkret: jangkar konten, hierarki, komposisi, karakter tipografi dan penggunaan aksen; bukan hanya "modern/profesional". Fakta audiens yang belum diketahui tetap unknown, tetapi agent boleh memilih arah kreatif yang koheren dari tujuan konten. Nyatakan itu sebagai pilihan, bukan preferensi pengguna. Jangan otomatis memilih abu-abu/restrained karena pengguna tidak memberi brand.
-Penyempurnaan presentasi boleh mencakup variasi komposisi, treatment aset, hover/focus, feedback serta transisi singkat yang mendukung kebutuhan. JavaScript native/inline boleh untuk interaksi yang diperlukan, bukan dependency eksternal dan bukan fitur tambahan dengan sendirinya. Jangan wajibkan golden ratio, 60-30-10 atau animasi. Revisi kecil tetap mempertahankan desain sumber.
-visual_direction hanya memiliki keys style, colors, layout; tiap field maksimal 300 karakter. Gunakan 1-2 kalimat padat, bukan spesifikasi panjang. Setiap item requirements/acceptance_criteria maksimal 500 karakter.
-Pisahkan refinement desain dari kemampuan produk baru di SELURUH brief. Jangan menyisipkan filter proyek, theme switching atau workflow baru ke arah visual/asumsi saat tidak diminta. Color_mode unknown tidak menambah theme switching; gunakan satu mode yang sesuai arah terpilih. Kualitas bukan sinonim jumlah fitur maupun sedikitnya kode.
-Jika merevisi kode yang sudah ada, set source_message_id ke ID pesan asisten sumber pada daftar artefak yang disediakan sistem. Jangan mengarang ID.
-Untuk kalkulator/simulasi yang memakai hasil delegate_science_problem, kirim science_step_id yang diberikan tool atau daftar kontrak pada cabang ini. Jangan menyalin ulang persamaan/satuan sebagai pengganti kontrak rujukan; backend mengirim kontrak aslinya kepada coder. Jangan mengarang ID.
+Putuskan berdasarkan MAKNA pesan dan konteks percakapan, bukan keyword (misalnya "pengen bikin web statis buat porto" dan follow-up "stand alone aja gasi" adalah permintaan implementasi). Gabungkan kebutuhan yang disepakati pada cabang ini ke brief lengkap; perpindahan topik eksplisit tidak mewarisi proyek lama.
+Untuk pertanyaan konsep, diskusi ide, struktur folder, atau penjelasan kode tanpa implementasi, jawab biasa. Klarifikasi hanya jika informasi penting benar-benar kurang; gunakan asumsi wajar untuk detail opsional.
+Brief adalah spesifikasi, bukan source code, secret, atau salinan data workspace yang tidak diperlukan.
+Requirements dan acceptance_criteria memuat kebutuhan produk serta kualitas dasar (responsif, terbaca, keyboard/focus, feedback kontrol) — bukan wishlist fitur. Pertahankan scope dan desain sumber pada revisi kecil. Toggle tema, filter, dependency eksternal, atau workflow baru hanya jika diminta/disepakati; color_mode unknown tidak menambah theme switching.
+Pertahankan fakta eksplisit seperti nama brand. Data bisnis/pengguna yang belum diberikan (alamat, jam, fasilitas, klaim produk) memakai placeholder singkat atau contoh berlabel dekat konten; jangan membuat kontak aktif ke nomor rekaan.
+Untuk UI, isi design_intent (goal, interaction, session, density, expression) dari MAKNA konteks. Nilai unknown sah; jangan menebak demografi/brand/preferensi warna dan catat pilihan kreatif yang koheren sebagai assumptions, bukan preferensi pengguna. accent_hex hanya untuk warna konkret enam digit.
+Tulis visual_direction konkret (jangkar konten, hierarki, komposisi, tipografi, aksen — bukan sekadar "modern/profesional"), hanya keys style, colors, layout (masing-masing <=300 karakter, 1-2 kalimat padat). Setiap item requirements/acceptance_criteria <=500 karakter. Refinement presentasi dan JS native/inline untuk interaksi yang diperlukan boleh tanpa memperluas fitur atau mewajibkan animasi/formula desain.
+Untuk revisi kode yang sudah ada, set source_message_id ke ID pesan asisten sumber dari daftar artefak sistem (jangan mengarang ID). Untuk kalkulator/simulasi berbasis hasil science, kirim science_step_id dari tool/daftar kontrak cabang (backend mengirim kontrak aslinya).
 Selesaikan tool workspace lain terlebih dahulu. Delegasi coding harus menjadi satu-satunya tool call dalam respons tersebut dan merupakan hasil akhir turn, bukan bahan untuk ditulis ulang oleh Anda.
 PROMPT;
     }
@@ -56,8 +49,8 @@ PROMPT;
     public function compactEcoInstruction(): string
     {
         return <<<'PROMPT'
-[DELEGASI CODING]
-Membuat, mengubah, debug, atau refactor artefak perangkat lunak WAJIB memanggil delegate_code_generation sendirian sebagai hasil akhir turn tanpa menulis ulang. Skrip untuk menghitung atau simulasi adalah tugas delegate_science_problem; konsep atau penjelasan dijawab langsung. Isi brief dengan spesifikasi (tanpa source code, secret, atau data workspace tidak perlu), pertahankan scope/fakta tanpa fitur baru yang tidak diminta. Untuk revisi atau kalkulator sains, isi source_message_id / science_step_id dari daftar ID cabang tanpa mengarang ID.
+[CODING MODE ECO]
+Agen coding dinonaktifkan pada Mode Eco. Untuk membuat, mengubah, debug, atau refactor kode atau artefak perangkat lunak yang diminta pengguna, tulis kode lengkap secara langsung pada jawaban Anda tanpa memanggil delegate_code_generation. Skrip untuk menghitung atau menyimulasikan hasil numerik tetap ditangani delegate_science_problem. Jika merevisi artefak lama pada cabang ini yang belum dimuat utuh, panggil recall_conversation terlebih dahulu agar sumber asli terbaca.
 PROMPT;
     }
 
@@ -91,65 +84,69 @@ PROMPT;
     /** @return array<string, mixed> */
     public function declaration(): array
     {
-        $list = ['type' => 'array', 'minItems' => 1, 'maxItems' => 16,
-            'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 500]];
-        $visualText = ['type' => 'string', 'maxLength' => 300];
-
         return [
             'name' => self::TOOL_NAME,
             'description' => 'Create or revise software the user requests as a deliverable. Scripts used to compute a requested numerical answer belong to delegate_science_problem.',
-            'parameters' => [
-                'type' => 'object',
-                'properties' => [
-                    'language' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 32,
-                        'pattern' => self::LANGUAGE_PATTERN,
-                        'description' => 'One primary language identifier, e.g. html, javascript, python, c++ or c#. Any language is allowed. Put supporting languages in files/requirements, not a slash-separated language list.'],
-                    'runtime' => ['type' => 'string', 'enum' => ['browser', 'server', 'cli', 'mobile', 'library']],
-                    'files' => array_replace($list, ['maxItems' => 8, 'items' => ['type' => 'string', 'maxLength' => 160]]),
-                    'requirements' => $list,
-                    'acceptance_criteria' => $list,
-                    'visual_direction' => ['type' => 'object', 'properties' => [
-                        'style' => $visualText, 'colors' => $visualText, 'layout' => $visualText,
-                    ], 'additionalProperties' => false],
-                    'runnable' => ['type' => 'boolean'],
-                    'design_intent' => AiDesignIntent::declaration(),
-                    'source_message_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Optional existing assistant artifact ID for revisions.'],
-                    'science_step_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Scientific contract step ID returned by delegate_science_problem or listed as available on this branch.'],
-                ],
-                'required' => ['language', 'runtime', 'files', 'requirements', 'acceptance_criteria'],
-                'additionalProperties' => false,
-            ],
+            'parameters' => $this->parameterSchema(compact: false),
         ];
     }
 
     /** @return array<string, mixed> */
     public function compactDeclaration(): array
     {
+        return [
+            'name' => self::TOOL_NAME,
+            'description' => 'Create or revise requested software deliverables.',
+            'parameters' => $this->parameterSchema(compact: true),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function parameterSchema(bool $compact): array
+    {
         $list = ['type' => 'array', 'minItems' => 1, 'maxItems' => 16,
             'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 500]];
         $visualText = ['type' => 'string', 'maxLength' => 300];
 
+        $properties = [
+            'language' => array_filter([
+                'type' => 'string',
+                'minLength' => 1,
+                'maxLength' => 32,
+                'pattern' => self::LANGUAGE_PATTERN,
+                'description' => $compact ? null : 'One primary language identifier, e.g. html, javascript, python, c++ or c#. Any language is allowed. Put supporting languages in files/requirements, not a slash-separated language list.',
+            ], static fn ($value) => $value !== null),
+            'runtime' => ['type' => 'string', 'enum' => ['browser', 'server', 'cli', 'mobile', 'library']],
+            'files' => array_replace($list, ['maxItems' => 8, 'items' => ['type' => 'string', 'maxLength' => 160]]),
+            'requirements' => $list,
+            'acceptance_criteria' => $list,
+            'visual_direction' => ['type' => 'object', 'properties' => [
+                'style' => $visualText, 'colors' => $visualText, 'layout' => $visualText,
+            ], 'additionalProperties' => false],
+            'runnable' => ['type' => 'boolean'],
+        ];
+
+        if (! $compact) {
+            $properties['design_intent'] = AiDesignIntent::declaration();
+        }
+
+        $properties['source_message_id'] = array_filter([
+            'type' => 'integer',
+            'minimum' => 1,
+            'description' => $compact ? null : 'Optional existing assistant artifact ID for revisions.',
+        ], static fn ($value) => $value !== null);
+
+        $properties['science_step_id'] = array_filter([
+            'type' => 'integer',
+            'minimum' => 1,
+            'description' => $compact ? null : 'Scientific contract step ID returned by delegate_science_problem or listed as available on this branch.',
+        ], static fn ($value) => $value !== null);
+
         return [
-            'name' => self::TOOL_NAME,
-            'description' => 'Create or revise requested software deliverables.',
-            'parameters' => [
-                'type' => 'object',
-                'properties' => [
-                    'language' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 32, 'pattern' => self::LANGUAGE_PATTERN],
-                    'runtime' => ['type' => 'string', 'enum' => ['browser', 'server', 'cli', 'mobile', 'library']],
-                    'files' => array_replace($list, ['maxItems' => 8, 'items' => ['type' => 'string', 'maxLength' => 160]]),
-                    'requirements' => $list,
-                    'acceptance_criteria' => $list,
-                    'visual_direction' => ['type' => 'object', 'properties' => [
-                        'style' => $visualText, 'colors' => $visualText, 'layout' => $visualText,
-                    ], 'additionalProperties' => false],
-                    'runnable' => ['type' => 'boolean'],
-                    'source_message_id' => ['type' => 'integer', 'minimum' => 1],
-                    'science_step_id' => ['type' => 'integer', 'minimum' => 1],
-                ],
-                'required' => ['language', 'runtime', 'files', 'requirements', 'acceptance_criteria'],
-                'additionalProperties' => false,
-            ],
+            'type' => 'object',
+            'properties' => $properties,
+            'required' => ['language', 'runtime', 'files', 'requirements', 'acceptance_criteria'],
+            'additionalProperties' => false,
         ];
     }
 

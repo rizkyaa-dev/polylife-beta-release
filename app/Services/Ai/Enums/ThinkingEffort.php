@@ -58,4 +58,10 @@ enum ThinkingEffort: string
     {
         return $this->exceeds($max) ? $max : $this;
     }
+
+    public static function ecoRootCap(): self
+    {
+        return self::tryFrom((string) config('ai_eco.root_thinking_effort', self::Low->value))
+            ?? self::Low;
+    }
 }

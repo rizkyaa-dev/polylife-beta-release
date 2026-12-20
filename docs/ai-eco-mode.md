@@ -45,7 +45,9 @@ before the promotion have a null policy and use the original instruction builder
    satisfy the soft planning target. Some large tasks can therefore exceed it.
 4. Workspace tools are selected using the existing domain catalog. An unmatched
    request receives the small discovery/recall declarations instead of the complete
-   workspace schema set. Coding and science delegations remain available.
+   workspace schema set. Default retains both coding and science delegations; Eco
+   disables coding delegation (`delegate_code_generation`) and handles coding directly
+   while retaining science delegation.
    Both modes use compact orchestration instructions. Specialist planning prompts,
    schemas, validation, original evidence and thinking effort remain unchanged.
    Detailed science evidence rules load only after science is called or an existing

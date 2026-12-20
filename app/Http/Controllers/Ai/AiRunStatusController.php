@@ -63,7 +63,7 @@ class AiRunStatusController extends Controller
             'status' => 'running',
             'run_id' => $chatRun->id,
             ...($preview !== null ? ['partial_reply' => $preview] : []),
-            'phase' => $chatRun->heartbeat_at === null ? 'queued' : 'processing',
+            'phase' => $chatRun->heartbeat_at === null && $chatRun->science_execution_id === null ? 'queued' : 'processing',
             'science_execution' => $this->scienceBroker->offer($chatRun),
             'steps' => $steps->map(fn ($step) => [
                 'kind' => $step->kind,
@@ -109,8 +109,11 @@ class AiRunStatusController extends Controller
 
         $preview = $chatRun->stream_reply ? AiReplyPreview::read($chatRun) : null;
 
+        $offer = $this->scienceBroker->offer($chatRun);
+
         return response()->json([
             'status' => 'running', 'run_id' => $chatRun->id,
+            ...($offer ? ['science_execution' => ['id' => $offer['id']]] : []),
             ...($preview !== null ? ['partial_reply' => $preview] : []),
         ], 202);
     }

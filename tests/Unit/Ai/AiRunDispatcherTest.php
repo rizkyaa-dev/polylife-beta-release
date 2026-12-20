@@ -44,6 +44,46 @@ class AiRunDispatcherTest extends TestCase
         Queue::assertPushedOn('ai-fast', ProcessAiChatRun::class, fn (ProcessAiChatRun $job): bool => $job->runId === 43);
     }
 
+    public function test_eco_and_entitlement_clamped_runs_dispatch_and_redispatch_to_fast_queue(): void
+    {
+        Queue::fake();
+        config([
+            'services.ai_queue_connection' => 'database',
+            'services.ai_redispatch_after_seconds' => 30,
+            'services.ai_worker_start_timeout_seconds' => 300,
+        ]);
+
+        $ecoUser = \App\Models\User::factory()->create(['account_status' => 'active', 'email_verified_at' => now()]);
+        \App\Models\UserAiAssistant::create(['user_id' => $ecoUser->id, 'assistant_name' => 'Eco', 'thinking_effort' => 'max']);
+        $turn = app(\App\Services\Ai\AiAgentOrchestrator::class)->enqueue($ecoUser, 'Halo Eco', responseMode: ResponseMode::Eco);
+        Queue::assertPushedOn('ai-fast', ProcessAiChatRun::class, fn (ProcessAiChatRun $job): bool => $job->runId === $turn['run']->id);
+
+        $turn['run']->update([
+            'started_at' => now()->subSeconds(60),
+            'last_dispatched_at' => now()->subSeconds(60),
+        ]);
+        $this->assertSame(1, app(AiRunDispatcher::class)->redispatchOrphaned());
+        $this->assertCount(2, Queue::pushed(ProcessAiChatRun::class, fn (ProcessAiChatRun $job): bool => $job->runId === $turn['run']->id && $job->queue === 'ai-fast'));
+
+        config(['ai_subscription.enforced' => true]);
+        $this->seed(\Database\Seeders\AiSubscriptionPlanSeeder::class);
+        $freeUser = \App\Models\User::factory()->create(['account_status' => 'active', 'email_verified_at' => now()]);
+        \App\Models\UserAiAssistant::create(['user_id' => $freeUser->id, 'assistant_name' => 'Free', 'thinking_effort' => 'high']);
+        $session = \App\Models\AiChatSession::create(['user_id' => $freeUser->id, 'title' => 'Free']);
+        $branch = $session->branches()->create();
+        $message = $session->messages()->create([
+            'branch_id' => $branch->id, 'role' => 'user', 'content' => 'Halo', 'status' => 'pending',
+        ]);
+        $freeRun = \App\Models\AiChatRun::create([
+            'session_id' => $session->id, 'branch_id' => $branch->id, 'user_message_id' => $message->id,
+            'status' => 'running', 'response_mode' => ResponseMode::Default->value, 'started_at' => now(),
+        ]);
+
+        $this->assertSame(ThinkingEffort::Low, app(AiRunDispatcher::class)->effortForRun($freeRun, $freeUser));
+        app(AiRunDispatcher::class)->dispatch($freeRun->id, app(AiRunDispatcher::class)->effortForRun($freeRun, $freeUser));
+        Queue::assertPushedOn('ai-fast', ProcessAiChatRun::class, fn (ProcessAiChatRun $job): bool => $job->runId === $freeRun->id);
+    }
+
     public function test_local_development_uses_durable_queue_when_no_ai_connection_is_configured(): void
     {
         Queue::fake();

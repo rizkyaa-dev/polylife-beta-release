@@ -8,13 +8,13 @@ use Illuminate\Support\Facades\Cache;
 
 final class AiReplyPreview
 {
-    public static function observer(AiChatRun $run, int $attempt): Closure
+    public static function observer(AiChatRun $run, int $attempt, bool|Closure $allowCodeFences = false): Closure
     {
         $key = self::key($run, $attempt);
         $published = null;
         $nextUpdateAt = 0.0;
 
-        return static function (?string $text) use ($key, &$published, &$nextUpdateAt): void {
+        return static function (?string $text) use ($key, $allowCodeFences, &$published, &$nextUpdateAt): void {
             if ($text === null) {
                 if ($published !== null) {
                     Cache::forget($key);
@@ -30,8 +30,12 @@ final class AiReplyPreview
                 return;
             }
 
-            // Leave code fences to the final response, after delegation validation.
-            $preview = mb_substr(explode('`', $text, 2)[0], 0, 16_000);
+            // Leave fenced code blocks to the final response when delegation validation applies.
+            $streamCodeFences = $allowCodeFences instanceof Closure ? (bool) $allowCodeFences() : $allowCodeFences;
+            $visible = $streamCodeFences
+                ? $text
+                : (preg_split('/(?:```|~~~)/', $text, 2)[0] ?? '');
+            $preview = mb_substr($visible, 0, 16_000);
             if (trim($preview) === '' || $preview === $published) {
                 return;
             }

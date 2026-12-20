@@ -21,13 +21,20 @@ final class EcoToolSelector
         private readonly EcoContextRelevance $relevance
     ) {}
 
-    public function declarations(string $prompt, array $history, bool $compact = false): array
+    public function declarations(string $prompt, array $history, bool $compact = false, bool $includeCoding = true): array
     {
         $recentHistory = $this->relevance->isFollowUp($prompt) ? $history : [];
         $domains = $this->workspace->matchingDomains($prompt, $recentHistory);
 
         if (! $compact) {
-            return [...$this->workspace->forDomains($domains), ...$this->baseDeclarations()];
+            $base = $includeCoding
+                ? $this->baseDeclarations()
+                : array_values(array_filter(
+                    $this->baseDeclarations(),
+                    fn (array $tool): bool => ($tool['name'] ?? null) !== AiCodingDelegation::TOOL_NAME
+                ));
+
+            return [...$this->workspace->forDomains($domains), ...$base];
         }
 
         $includeMutating = $this->hasMutationIntent($prompt, $recentHistory);
@@ -71,7 +78,7 @@ final class EcoToolSelector
     /** @return list<array<string, mixed>> */
     public function compactBaseDeclarations(): array
     {
-        // Order: discover, recall, science, coding (coding last so scienceAnswerOnly removal never shifts indices 0..2).
+        // Coding delegation is disabled in Eco mode; expose only discover, recall, and science.
         return [
             [
                 'name' => self::DISCOVER,
@@ -94,7 +101,6 @@ final class EcoToolSelector
                 ],
             ],
             $this->science->compactDeclaration(),
-            $this->coding->compactDeclaration(),
         ];
     }
 

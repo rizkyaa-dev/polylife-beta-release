@@ -57,7 +57,7 @@ class AiEcoMigrationTest extends TestCase
         $eco = app(AiAgentOrchestrator::class)->handle($user, 'Hi', responseMode: ResponseMode::Eco);
         $this->assertSame('completed', $eco['run']->status);
         $this->assertSame('eco', $eco['run']->response_mode);
-        $this->assertSame(4, $client->toolCounts[1]);
+        $this->assertSame(3, $client->toolCounts[1]);
         $this->assertDatabaseCount('ai_chat_runs', 2);
         $this->assertDatabaseCount('ai_chat_messages', 4);
     }

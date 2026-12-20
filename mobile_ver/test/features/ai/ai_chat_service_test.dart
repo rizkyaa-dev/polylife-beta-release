@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:mobile_ver/core/storage/local_storage.dart';
 import 'package:mobile_ver/features/ai/models/ai_assistant_preferences.dart';
 import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
+import 'package:mobile_ver/features/ai/services/science_executor.dart';
 import 'package:mobile_ver/features/auth/models/user_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,6 +27,86 @@ void main() {
 
   tearDown(() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(storage, null);
+  });
+
+  test(
+    'native ticket retries the receipt without rerunning the program',
+    () async {
+      const channel = MethodChannel('polylife/science');
+      var calls = 0;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls++;
+        return utf8.encode(
+          '{"values":{"total":19},"checks":[{"name":"sum","passed":true}],"trusted":true}',
+        );
+      });
+      addTearDown(
+        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final service = AiChatService();
+      final submissions = <String>[];
+      await http.runWithClient(
+        () async {
+          await expectLater(service.run(42), throwsA(isA<TimeoutException>()));
+          await service.run(42);
+        },
+        () => MockClient((req) async {
+          if (req.url.path.endsWith('/runs/42')) {
+            return http.Response(
+              '{"status":"running","science_execution":{"id":3}}',
+              202,
+            );
+          }
+          if (req.url.path.endsWith('/3/claim')) {
+            return http.Response(
+              jsonEncode({
+                'id': 3,
+                'auto_execute': true,
+                'execution_mode': 'client_script',
+                'token': 'fixture',
+                'attempt': 1,
+                'program': {
+                  'version': 'client-js-1',
+                  'source': 'function compute(){}',
+                  'inputs': {},
+                  'checks': ['sum'],
+                  'hash': 'a' * 64,
+                },
+              }),
+              200,
+            );
+          }
+          expect(req.url.path, '/api/v1/ai/science/3/submit');
+          submissions.add(req.body);
+          if (submissions.length == 1) throw TimeoutException('response lost');
+          return http.Response('{"status":"accepted"}', 202);
+        }),
+      );
+      expect(calls, 1);
+      expect(submissions.first, submissions.last);
+      expect(jsonDecode(submissions.last)['result']['values']['total'], 19);
+      expect(submissions.last, isNot(contains('trusted')));
+    },
+  );
+
+  test('rejects changed output names and nonfinite results', () {
+    for (final value in [19, double.infinity]) {
+      expect(
+        () => AndroidScienceExecutor.validateResult(
+          {
+            'values': {'total': value},
+            'checks': [],
+          },
+          [value == 19 ? 'wrong' : 'total'],
+        ),
+        throwsFormatException,
+      );
+    }
   });
 
   test('retries a timed-out submission with the same request ID', () async {

@@ -43,6 +43,26 @@ test('pengumuman feed renders creator profile avatar when visible to user', func
         ->assertOk()
         ->assertSee(route('pengumuman.creator-avatar', $admin, false), false)
         ->assertSee('Foto profil Admin Avatar', false);
+
+    $profile = $admin->profile()->updateOrCreate([], ['display_name' => 'Tim Kampus']);
+    $broadcast->update([
+        'body' => "*Agenda*\nHari ini\n\n<script>alert(1)</script>",
+        'image_path' => 'broadcasts/poster.webp',
+    ]);
+    $this->get(route('pengumuman.index'))
+        ->assertOk()
+        ->assertSee('Foto profil Tim Kampus');
+    $this->get(route('pengumuman.show', $broadcast))
+        ->assertOk()
+        ->assertSee('Foto profil Tim Kampus')
+        ->assertSee('object-contain')
+        ->assertSee('<strong>Agenda</strong><br>', false)
+        ->assertSee('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>', false);
+
+    $profile->update(['display_name' => '   ']);
+    $this->get(route('pengumuman.show', $broadcast))
+        ->assertOk()
+        ->assertSee('Foto profil Admin Avatar');
 });
 
 test('pengumuman creator avatar can only be viewed by users who can see creator broadcast', function () {

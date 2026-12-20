@@ -37,10 +37,23 @@ final class AiDataRetentionService
                 'signature' => str_repeat('0', 64),
             ]);
         $messageProposalsRedacted = $this->redactPersistedMessageProposals($cutoff);
+        $ecoMemoriesRedacted = 0;
         if (Schema::hasColumns('ai_chat_branches', ['eco_context_memory', 'eco_memory_refreshed_at'])) {
-            AiChatBranch::query()->whereNotNull('eco_context_memory')->where('eco_memory_refreshed_at', '<=', $cutoff)
+            $ecoMemoriesRedacted = \Illuminate\Support\Facades\DB::table('ai_chat_branches')
+                ->whereNotNull('eco_context_memory')
+                ->where(function ($query) use ($cutoff): void {
+                    $query->where('eco_memory_refreshed_at', '<=', $cutoff)
+                        ->orWhere(fn ($sub) => $sub->whereNull('eco_memory_refreshed_at')->where('updated_at', '<=', $cutoff));
+                })
                 ->update(['eco_context_memory' => null, 'eco_memory_refreshed_at' => null]);
         }
+        $branchDigestsRedacted = \Illuminate\Support\Facades\DB::table('ai_chat_branches')
+            ->whereNotNull('context_digest')
+            ->where('updated_at', '<=', $cutoff)
+            ->update([
+                'context_digest' => null,
+                'digest_through_message_id' => null,
+            ]);
 
         return [
             'expired_proposals' => $expiredProposals,
@@ -48,6 +61,8 @@ final class AiDataRetentionService
             'tool_payloads_redacted' => $toolPayloadsRedacted,
             'proposals_redacted' => $proposalsRedacted,
             'message_proposals_redacted' => $messageProposalsRedacted,
+            'branch_digests_redacted' => $branchDigestsRedacted,
+            'eco_memories_redacted' => $ecoMemoriesRedacted,
         ];
     }
 

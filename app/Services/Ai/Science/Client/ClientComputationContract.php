@@ -9,6 +9,16 @@ final class ClientComputationContract
 {
     public const VERSION = 'client-js-1';
 
+    // Mobile implements the script protocol only, never registered-kernel replay.
+    public static function supportsMobile(?string $version): bool
+    {
+        return $version === self::VERSION
+            && ! config('services.ai_science_kernel_enabled', true)
+            && config('services.ai_science_dynamic_enabled', false)
+            && config('services.ai_science_browser_enabled', false)
+            && config('services.ai_science_client_auto_execute', true);
+    }
+
     public function __construct(private readonly ClientProgramSyntaxValidator $syntaxValidator) {}
 
     public function validate(array $proposal, array $outputNames = [], ?float $deadlineAt = null): array
@@ -65,11 +75,12 @@ final class ClientComputationContract
     }
 
     /** Validate data shape, not scientific truth or proof that a client ran the program. */
-    public function receipt(array $plan, ?array $candidate, ?string $failure): array
+    public function receipt(array $plan, ?array $candidate, ?string $failure, bool $mobile = false): array
     {
         $base = $plan;
         unset($base['program'], $base['model_source']);
-        $base['execution'] = ['requested_runner' => 'browser', 'reported_runner' => 'quickjs-wasm',
+        $base['execution'] = ['requested_runner' => $mobile ? 'mobile' : 'browser',
+            'reported_runner' => $mobile ? 'quickjs-native' : 'quickjs-wasm',
             'authoritative_runner' => null, 'verification_method' => 'none',
             'program_hash' => $plan['program']['hash'], 'client_failure' => $failure];
         $base['model_verification'] = 'unverified';

@@ -43,6 +43,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   @override
   void dispose() {
+    if (widget.service == null) _service.closeScience();
     _partialReplyNotifier.dispose();
     _focus.dispose();
     _input.dispose();
@@ -155,7 +156,11 @@ class _AiChatScreenState extends State<AiChatScreen> {
           );
         }
         final partial = result['partial_reply'];
-        final preview = partial is String ? partial : null;
+        final preview = result['science_execution'] != null
+            ? 'Memproses hasil perhitungan lokal…'
+            : partial is String
+            ? partial
+            : null;
         if (preview != _partialReplyNotifier.value) {
           final follow = _nearEnd;
           _partialReplyNotifier.value = preview;

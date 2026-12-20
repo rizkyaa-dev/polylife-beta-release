@@ -416,6 +416,12 @@ class AiConversationBranchTest extends TestCase
         $this->assertSame('failed', $run->userMessage->status);
     }
 
+    public function test_ai_chat_controller_does_not_expose_dead_duplicate_status_methods(): void
+    {
+        $this->assertFalse(method_exists(\App\Http\Controllers\Ai\AiChatController::class, 'runStatus'));
+        $this->assertFalse(method_exists(\App\Http\Controllers\Ai\AiChatController::class, 'mobileRunStatus'));
+    }
+
     public function test_run_status_is_private_to_the_session_owner(): void
     {
         $owner = $this->activeUser();

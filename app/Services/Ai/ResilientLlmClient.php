@@ -51,9 +51,6 @@ final class ResilientLlmClient implements LlmClientInterface
                     $attemptOptions = $options->forAttempt(min($options->timeoutSeconds ?? 30, $remaining), $deadlineAt);
                     $response = $this->inference->chat($messages, $tools, $systemInstruction, $attemptOptions);
                     ($options->ensureActive ?? static fn () => null)();
-                    if ($this->monotonicTime() >= $deadlineAt) {
-                        throw AiProviderException::timeout();
-                    }
                     $this->recordSuccess();
                     if ($this->shouldSampleSuccess()) {
                         Log::info('ai.provider.completed', $this->metricContext($startedAt, $attempt + 1));
@@ -143,6 +140,7 @@ final class ResilientLlmClient implements LlmClientInterface
                 true,
                 now()->addSeconds(max(5, (int) config('services.ai_circuit_cooldown_seconds', 30)))
             );
+            Cache::forget($failureKey);
         }
     }
 

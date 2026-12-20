@@ -39,7 +39,7 @@ class PengumumanResource extends JsonResource
             'published_at' => optional($this->published_at)->toIso8601String(),
             'creator' => [
                 'id' => (int) ($this->creator?->id ?? 0),
-                'name' => (string) ($this->creator?->name ?? 'Admin'),
+                'name' => $this->resource->creatorName(),
             ],
             'targets' => $targets,
         ];

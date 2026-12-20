@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_ver/features/ai/models/ai_assistant_preferences.dart';
 import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
@@ -121,6 +122,36 @@ void main() {
       },
     );
   }
+
+  testWidgets('shows simple math as text and renders complex LaTeX', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AiChatReply(
+            text: r'''
+Energi kinetik = \(\frac{1}{2} \times 4\ \text{kg} \times (6\ \text{m/s})^2 = 72\ \text{J}\).
+
+\[
+\int_0^1 \frac{x^2}{1+x^2}\,dx
+\]
+
+Kode: `\(\frac{1}{2}\)`
+''',
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.text('Energi kinetik = ½ × 4 kg × (6 m/s)² = 72 J.'),
+      findsOneWidget,
+    );
+    expect(find.byType(Math), findsOneWidget);
+    expect(find.text(r'Kode: \(\frac{1}{2}\)'), findsOneWidget);
+    expect(find.text('Rumus tidak dapat ditampilkan.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('formats Markdown without changing code or incomplete text', (
     tester,

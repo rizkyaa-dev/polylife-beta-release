@@ -105,4 +105,40 @@ class AiDataRetentionTest extends TestCase
         $this->assertArrayNotHasKey('signature', $message->fresh()->tool_calls_json[0]);
         $this->assertSame('expired', $pending->fresh()->status);
     }
+
+    public function test_it_prunes_legacy_context_digest_and_null_timestamp_eco_memory(): void
+    {
+        config(['services.ai_sensitive_data_retention_days' => 30]);
+        $user = User::factory()->create();
+        $session = AiChatSession::create(['user_id' => $user->id, 'title' => 'Retensi Branch']);
+        $old = now()->subDays(31);
+
+        $oldBranch = $session->branches()->create([
+            'context_digest' => 'old digest',
+            'digest_through_message_id' => 1,
+            'eco_context_memory' => ['version' => 1, 'entries' => []],
+            'eco_memory_refreshed_at' => null,
+        ]);
+        DB::table('ai_chat_branches')->where('id', $oldBranch->id)->update([
+            'created_at' => $old,
+            'updated_at' => $old,
+        ]);
+
+        $freshBranch = $session->branches()->create([
+            'context_digest' => 'fresh digest',
+            'digest_through_message_id' => 2,
+            'eco_context_memory' => ['version' => 1, 'entries' => []],
+            'eco_memory_refreshed_at' => now(),
+        ]);
+
+        app(AiDataRetentionService::class)->prune();
+
+        $oldBranch->refresh();
+        $freshBranch->refresh();
+        $this->assertNull($oldBranch->context_digest);
+        $this->assertNull($oldBranch->digest_through_message_id);
+        $this->assertNull($oldBranch->eco_context_memory);
+        $this->assertSame('fresh digest', $freshBranch->context_digest);
+        $this->assertNotNull($freshBranch->eco_context_memory);
+    }
 }

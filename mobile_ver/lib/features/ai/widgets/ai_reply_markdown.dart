@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:mobile_ver/core/theme/app_theme_tokens.dart';
 
 /// Native formatting for the Markdown commonly used in PolyBot replies.
@@ -14,10 +15,12 @@ class AiReplyMarkdown extends StatelessWidget {
   static final _heading = RegExp(r'^ {0,3}#{1,6}[ \t]+(\S.*)$');
   static final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})[^`~]*$');
   static final _inline = RegExp(
-    r'\\([\\`*_{}\[\]()#+.!<>~|\-])'
+    r'\\(?![(\[])([\\`*_{}\[\]()#+.!<>~|\-])'
     r'|(?<!`)(`{1,2})([^`\n]+)\2(?!`)'
     r'|(?<!\*)(\*{1,3})([^\s*](?:[^*\n]*[^\s*])?)\4(?!\*)'
-    r'|(?<![\p{L}\p{N}_])(_{1,3})([^\s_](?:[^_\n]*[^\s_])?)\6(?![\p{L}\p{N}_])',
+    r'|(?<![\p{L}\p{N}_])(_{1,3})([^\s_](?:[^_\n]*[^\s_])?)\6(?![\p{L}\p{N}_])'
+    r'|\\\(([^\n]+?)\\\)|\\\[([\s\S]+?)\\\]'
+    r'|\$\$([\s\S]+?)\$\$',
     unicode: true,
   );
 
@@ -131,7 +134,7 @@ class AiReplyMarkdown extends StatelessWidget {
   }
 
   Text _richText(String text, TextStyle style) {
-    final spans = <TextSpan>[];
+    final spans = <InlineSpan>[];
     var offset = 0;
     for (final match in _inline.allMatches(text)) {
       if (match.start > offset) {
@@ -139,6 +142,7 @@ class AiReplyMarkdown extends StatelessWidget {
       }
       final escaped = match[1];
       final code = match[3];
+      final formula = match[8] ?? match[9] ?? match[10];
       if (escaped != null) {
         spans.add(TextSpan(text: escaped));
       } else if (code != null) {
@@ -148,6 +152,18 @@ class AiReplyMarkdown extends StatelessWidget {
             style: const TextStyle(fontFamily: 'monospace'),
           ),
         );
+      } else if (formula != null) {
+        final simple = _simpleFormula(formula);
+        if (simple != null) {
+          spans.add(TextSpan(text: simple));
+        } else {
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _formulaWidget(formula, style, display: match[8] == null),
+            ),
+          );
+        }
       } else {
         final marker = match[4] ?? match[6]!;
         spans.add(
@@ -166,5 +182,47 @@ class AiReplyMarkdown extends StatelessWidget {
       spans.add(TextSpan(text: text.substring(offset)));
     }
     return Text.rich(TextSpan(children: spans), style: style);
+  }
+
+  Widget _formulaWidget(
+    String formula,
+    TextStyle style, {
+    required bool display,
+  }) {
+    const fallback = 'Rumus tidak dapat ditampilkan.';
+    if (formula.length > 2048) return Text(fallback, style: style);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Math.tex(
+        formula.trim(),
+        textStyle: style,
+        mathStyle: display ? MathStyle.display : MathStyle.text,
+        onErrorFallback: (_) => Text(fallback, style: style),
+      ),
+    );
+  }
+
+  // Convert only familiar symbols whose meaning survives in plain text.
+  // Any remaining TeX syntax is handled by the renderer.
+  String? _simpleFormula(String formula) {
+    final plain = formula
+        .replaceAll(RegExp(r'\\(?:d?frac|tfrac)\s*\{1\}\s*\{2\}'), '½')
+        .replaceAllMapped(
+          RegExp(r'\\(?:text|mathrm)\{([a-zA-Z /]+)\}'),
+          (m) => m[1]!,
+        )
+        .replaceAll(RegExp(r'\\(?:cdot|times)\b'), ' × ')
+        .replaceAll(r'\ ', ' ')
+        .replaceAll(RegExp(r'\^(?:\{2\}|2)(?!\d)'), '²')
+        .replaceAll(RegExp(r'\^(?:\{3\}|3)(?!\d)'), '³')
+        .replaceAllMapped(
+          RegExp(r'([\p{L}])_\{?k\}?(?![\p{L}])', unicode: true),
+          (m) => '${m[1]}ₖ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return plain.isNotEmpty && !RegExp(r'[\\{}_^]').hasMatch(plain)
+        ? plain
+        : null;
   }
 }

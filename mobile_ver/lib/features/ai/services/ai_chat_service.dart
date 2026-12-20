@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/ai_assistant_preferences.dart';
 import '../models/ai_settings.dart';
+import 'science_executor.dart';
 
 class AiChatApiException implements Exception {
   const AiChatApiException(this.message, {required this.statusCode, this.code});
@@ -24,6 +25,22 @@ class AiChatApiException implements Exception {
 }
 
 class AiChatService {
+  AiChatService({ScienceExecutor? executor})
+    : _executor = executor ?? AndroidScienceExecutor();
+
+  final ScienceExecutor _executor;
+  late final String _clientId = _requestId();
+  int? _ticket;
+  Map<String, dynamic>? _submission;
+  bool _disposed = false;
+
+  void closeScience() {
+    _disposed = true;
+    if (_ticket != null && _submission == null) {
+      unawaited(_executor.cancel());
+    }
+  }
+
   Future<AiAssistantPreferences> assistantPreferences() async {
     final response = await _retryTimeout(
       () => ApiClient.get('/ai/assistant-settings'),
@@ -125,6 +142,7 @@ class AiChatService {
       'session_id': sessionId,
       'request_id': _requestId(),
       'stream_reply': true,
+      if (_executor.version != null) 'science_runtime': _executor.version,
     };
     try {
       final mode = await preferredResponseMode();
@@ -157,7 +175,72 @@ class AiChatService {
     final response = await _retryTimeout(
       () => ApiClient.get('/ai/runs/$runId'),
     );
-    return _decode(response.body, response.statusCode, acceptRunning: true);
+    final status = _decode(
+      response.body,
+      response.statusCode,
+      acceptRunning: true,
+    );
+    final execution = status['science_execution'];
+    if (!_disposed &&
+        _executor.version != null &&
+        execution is Map &&
+        execution['id'] is int) {
+      await _handleScience(execution['id'] as int);
+    } else {
+      _ticket = null;
+      _submission = null;
+    }
+    return status;
+  }
+
+  Future<void> _handleScience(int id) async {
+    // A retry reuses both the claim ID and the exact receipt, never the script.
+    final path = '/ai/science/$id';
+    if (_ticket != id) {
+      _ticket = id;
+      _submission = null;
+    }
+    if (_submission == null) {
+      final response = await ApiClient.post('$path/claim', {
+        'client_id': _clientId,
+      });
+      if (response.statusCode == 409) return;
+      final claim = _decode(response.body, response.statusCode);
+      if (claim['id'] != id || claim['execution_mode'] != 'client_script') {
+        return;
+      }
+      final receipt = <String, dynamic>{
+        'token': claim['token'],
+        'attempt': claim['attempt'],
+      };
+      if (_disposed || claim['auto_execute'] != true) {
+        receipt['failure'] = 'cancelled';
+      } else {
+        try {
+          final program = claim['program'];
+          if (program is! Map<String, dynamic>) throw const FormatException();
+          receipt['result'] = await _executor.execute(program);
+        } on FormatException {
+          receipt['failure'] = 'invalid_input';
+        } on MissingPluginException {
+          receipt['failure'] = 'unavailable';
+        } on PlatformException catch (e) {
+          receipt['failure'] =
+              const {
+                'cancelled',
+                'timeout',
+                'unavailable',
+                'version_mismatch',
+                'syntax_error',
+              }.contains(e.code)
+              ? e.code
+              : 'execution_failed';
+        }
+      }
+      _submission = receipt;
+    }
+    final response = await ApiClient.post('$path/submit', _submission!);
+    if (response.statusCode != 409) _decode(response.body, response.statusCode);
   }
 
   Future<T> _retryTimeout<T>(Future<T> Function() request) async {

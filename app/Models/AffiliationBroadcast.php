@@ -43,6 +43,13 @@ class AffiliationBroadcast extends Model
         'push_completed_at' => 'datetime',
     ];
 
+    public function creatorName(): string
+    {
+        $displayName = trim((string) $this->creator?->profile?->display_name);
+
+        return $displayName !== '' ? $displayName : ($this->creator?->name ?? 'Admin');
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
