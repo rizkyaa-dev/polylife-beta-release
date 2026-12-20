@@ -1,13 +1,63 @@
 @extends('layouts.app')
 
-@section('page_title', 'Catatan')
+@section('page_title')
+    <span class="inline-flex flex-wrap items-center gap-2">
+        <span data-ws-heading>Catatan Pribadi</span>
+        <span class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-slate-800 dark:text-slate-400">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+            </svg>
+            Terenkripsi
+        </span>
+    </span>
+@endsection
+
+@section('page_description')
+    <span data-ws-subtitle>Simpan ide, ringkasan, atau hal penting lainnya</span>
+@endsection
+
+@section('page_actions')
+    @php
+        $guestMode = $guestMode ?? false;
+    @endphp
+    <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5 w-full sm:w-auto md:flex-nowrap">
+        <button type="button"
+                data-action-manage
+                aria-pressed="false"
+                @disabled($guestMode)
+                class="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 sm:px-3.5 py-2 text-sm font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:border-gray-200 disabled:bg-gray-50 disabled:text-gray-400 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:border-indigo-400/50 dark:hover:bg-indigo-500/25 dark:disabled:border-slate-700 dark:disabled:bg-slate-900 dark:disabled:text-slate-500">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5m-13.5 5.25h10.5m-7.5 5.25h4.5" />
+            </svg>
+            <span data-manage-label>Kelola</span>
+        </button>
+
+        <button type="button"
+                data-action-trash
+                aria-pressed="false"
+                @disabled($guestMode)
+                class="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-3 sm:px-3.5 py-2 text-sm font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800/70 dark:disabled:bg-slate-900 dark:disabled:text-slate-500">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-gray-500 dark:text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673A2 2 0 0116.166 21H7.834a2 2 0 01-1.994-1.327L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0V4.5a2.25 2.25 0 00-2.25-2.25h-3a2.25 2.25 0 00-2.25 2.25v.563m7.5 0a48.667 48.667 0 00-7.5 0" />
+            </svg>
+            <span data-trash-label>Sampah ({{ $trashCount }})</span>
+        </button>
+
+        <button type="button"
+                data-action-new
+                @disabled($guestMode)
+                class="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
+                style="{{ $guestMode ? '' : 'background-color: #1261DE;' }}">
+            {{ $guestMode ? 'Mode baca' : '+ Catatan Baru' }}
+        </button>
+    </div>
+@endsection
 
 @section('content')
     @php
         $guestMode = $guestMode ?? false;
         $hasPagination = is_object($catatans) && method_exists($catatans, 'links');
     @endphp
-
     <div class="space-y-5"
          data-catatan-workspace
          data-guest-mode="{{ $guestMode ? '1' : '0' }}"
@@ -19,54 +69,6 @@
          data-bulk-force-delete-url="{{ $guestMode ? '' : route('catatan.bulk-force-delete') }}"
          data-trash-count="{{ (int) $trashCount }}"
          data-today="{{ now()->format('Y-m-d') }}">
-
-        {{-- Header halaman: tenang, lapang, dan konsisten untuk semua mode in-page --}}
-        <header class="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
-            <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                    <h2 data-ws-heading class="text-2xl font-semibold tracking-tight text-gray-900 dark:text-slate-100">Catatan Pribadi</h2>
-                    <span class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-slate-800 dark:text-slate-400">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
-                        </svg>
-                        Terenkripsi
-                    </span>
-                </div>
-                <p data-ws-subtitle class="mt-1 text-sm text-gray-500 dark:text-slate-400">Simpan ide, ringkasan, atau hal penting lainnya</p>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5 lg:shrink-0 lg:flex-nowrap">
-                <button type="button"
-                        data-action-manage
-                        aria-pressed="false"
-                        @disabled($guestMode)
-                        class="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 sm:px-3.5 py-2 text-sm font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:border-gray-200 disabled:bg-gray-50 disabled:text-gray-400 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:border-indigo-400/50 dark:hover:bg-indigo-500/25 dark:disabled:border-slate-700 dark:disabled:bg-slate-900 dark:disabled:text-slate-500">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5m-13.5 5.25h10.5m-7.5 5.25h4.5" />
-                    </svg>
-                    <span data-manage-label>Kelola</span>
-                </button>
-
-                <button type="button"
-                        data-action-trash
-                        aria-pressed="false"
-                        @disabled($guestMode)
-                        class="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-3 sm:px-3.5 py-2 text-sm font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800/70 dark:disabled:bg-slate-900 dark:disabled:text-slate-500">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-gray-500 dark:text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673A2 2 0 0116.166 21H7.834a2 2 0 01-1.994-1.327L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0V4.5a2.25 2.25 0 00-2.25-2.25h-3a2.25 2.25 0 00-2.25 2.25v.563m7.5 0a48.667 48.667 0 00-7.5 0" />
-                    </svg>
-                    <span data-trash-label>Sampah ({{ $trashCount }})</span>
-                </button>
-
-                <button type="button"
-                        data-action-new
-                        @disabled($guestMode)
-                        class="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
-                        style="{{ $guestMode ? '' : 'background-color: #1261DE;' }}">
-                    {{ $guestMode ? 'Mode baca' : '+ Catatan Baru' }}
-                </button>
-            </div>
-        </header>
 
         @if($guestMode)
             <div class="rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
@@ -261,11 +263,11 @@
         {{-- ======================== VIEW 2: SPLIT WORKSPACE IN-PAGE (BACA / TAMBAH / EDIT + RAIL) ======================== --}}
         <section data-catatan-reader
                  data-expand-direction="from-center"
-                 class="catatan-split hidden lg:grid-cols-[minmax(0,1fr)_310px] xl:grid-cols-[minmax(0,1fr)_330px] lg:items-start lg:gap-5">
+                 class="catatan-split hidden lg:items-start lg:gap-4 xl:gap-5">
 
             {{-- Panel Kiri: Baca atau Editor Dokumen (tanpa pop-up, langsung di halaman) --}}
             <div data-catatan-reader-panel
-                 class="catatan-split-panel flex min-h-[calc(100dvh-210px)] flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/95">
+                 class="catatan-split-panel flex min-h-[calc(100dvh-135px)] flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/95">
 
                 {{-- Sub-mode: BACA --}}
                 <div data-pane-read class="flex min-h-0 flex-1 flex-col">
@@ -308,8 +310,8 @@
                         </div>
                     </div>
 
-                    <article data-reader-body class="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8">
-                        <div class="max-w-[68ch]">
+                    <article data-reader-body class="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-7 lg:px-10">
+                        <div class="w-full">
                             <h2 id="catatan-reader-title"
                                 data-reader-title
                                 class="text-2xl font-bold leading-tight tracking-tight text-gray-900 break-words sm:text-3xl dark:text-white">
@@ -337,78 +339,88 @@
                     </article>
                 </div>
 
-                {{-- Sub-mode: TAMBAH / EDIT (Editor bersih bergaya dokumen) --}}
+                {{-- Sub-mode: TAMBAH / EDIT (tampilan disamakan 1:1 dengan mode Baca) --}}
                 @unless($guestMode)
                     <form data-pane-editor class="hidden min-h-0 flex-1 flex-col" novalidate>
                         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-4 py-3 sm:px-6 dark:border-slate-800">
-                            <div class="flex items-center gap-2">
+                            <div class="flex min-w-0 items-center gap-2">
                                 <button type="button"
                                         data-editor-back
                                         class="inline-flex h-8 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-600 transition hover:border-gray-300 hover:text-gray-900 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white">
-                                    &larr; <span class="hidden sm:inline">Kembali</span>
+                                    &larr; <span class="hidden sm:inline">Semua</span>
                                 </button>
-                                <span data-editor-mode-label class="text-xs font-semibold text-gray-500 dark:text-slate-400">Catatan Baru</span>
+                                <label class="relative inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-600 transition hover:bg-indigo-100 dark:border dark:border-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:border-indigo-400/40"
+                                       title="Ubah tanggal catatan">
+                                    <span data-editor-date-pill>-</span>
+                                    <input data-editor-tanggal
+                                           type="date"
+                                           required
+                                           aria-label="Tanggal catatan"
+                                           class="absolute inset-0 h-full w-full cursor-pointer opacity-0">
+                                </label>
                             </div>
 
-                            <div class="flex items-center gap-2">
-                                <button type="button"
-                                        data-editor-cancel
-                                        class="inline-flex h-8 items-center rounded-xl border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-600 transition hover:border-gray-300 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
-                                    Batal
-                                </button>
+                            <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
                                 <button type="submit"
                                         data-editor-save
-                                        class="inline-flex h-8 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
+                                        class="inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
                                         style="background-color: #1261DE;">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                                    </svg>
                                     <span data-editor-save-label>Simpan</span>
+                                </button>
+                                <button type="button"
+                                        data-editor-cancel
+                                        class="inline-flex h-8 items-center rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:border-rose-400/50 dark:hover:bg-rose-500/20">
+                                    Batal
                                 </button>
                             </div>
                         </div>
 
-                        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6 sm:px-8 sm:py-7">
-                            <div class="mx-auto flex w-full max-w-[72ch] flex-1 flex-col space-y-5">
-                                <div data-editor-alert class="hidden rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"></div>
+                        <div class="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-7 lg:px-10">
+                            <div class="w-full">
+                                <div data-editor-alert class="mb-4 hidden rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"></div>
 
-                                <div>
-                                    <label for="catatan-editor-judul" class="sr-only">Judul catatan</label>
-                                    <input id="catatan-editor-judul"
-                                           data-editor-judul
-                                           type="text"
-                                           maxlength="150"
-                                           required
-                                           placeholder="Judul catatan..."
-                                           class="catatan-doc-input catatan-doc-title w-full border-0 border-b border-transparent bg-transparent px-0 py-1 text-2xl font-bold tracking-tight text-gray-900 placeholder-gray-300 transition focus:border-indigo-400 focus:outline-none focus:ring-0 sm:text-3xl dark:text-white dark:placeholder-slate-600 dark:focus:border-indigo-500">
-                                    <p data-editor-err-judul class="mt-1 hidden text-xs text-rose-600 dark:text-rose-400"></p>
-                                </div>
+                                <label for="catatan-editor-judul" class="sr-only">Judul catatan</label>
+                                <input id="catatan-editor-judul"
+                                       data-editor-judul
+                                       type="text"
+                                       maxlength="150"
+                                       required
+                                       spellcheck="false"
+                                       placeholder="Judul catatan..."
+                                       class="catatan-doc-input catatan-doc-title m-0 block w-full border-0 bg-transparent p-0 text-2xl font-bold leading-tight tracking-tight text-gray-900 placeholder-gray-300 focus:outline-none focus:ring-0 sm:text-3xl dark:text-white dark:placeholder-slate-600">
+                                <p data-editor-err-judul class="mt-1 hidden text-xs text-rose-600 dark:text-rose-400"></p>
 
-                                <div class="flex flex-wrap items-center gap-x-5 gap-y-2.5 border-y border-gray-100 py-3 text-xs dark:border-slate-800">
-                                    <label class="inline-flex items-center gap-2 text-gray-500 dark:text-slate-400">
-                                        <span class="font-medium">Tanggal</span>
-                                        <input data-editor-tanggal
-                                               type="date"
-                                               required
-                                               class="rounded-lg border border-gray-200 bg-gray-50/70 px-2.5 py-1 text-xs font-medium text-gray-800 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100 dark:focus:border-indigo-400/70 dark:focus:ring-indigo-500/20">
-                                    </label>
-                                    <p data-editor-err-tanggal class="hidden text-xs text-rose-600 dark:text-rose-400"></p>
-
-                                    <label class="inline-flex cursor-pointer items-center gap-2 text-gray-600 dark:text-slate-300">
+                                <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 text-gray-500 dark:text-slate-400">
+                                    <button type="button"
+                                            data-editor-date-trigger
+                                            class="inline-flex items-center p-0 text-xs leading-4 text-gray-500 transition hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-200">
+                                        <span data-editor-meta-date>Tanggal catatan · -</span>
+                                    </button>
+                                    <span aria-hidden="true" class="opacity-50">&middot;</span>
+                                    <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs leading-4 text-gray-500 transition hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-200">
                                         <input data-editor-show-preview
                                                type="checkbox"
-                                               class="h-3.5 w-3.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900">
-                                        <span>Tampilkan preview di grid</span>
+                                               checked
+                                               class="h-3 w-3 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900">
+                                        <span>Tampilkan preview</span>
                                     </label>
+                                    <p data-editor-err-tanggal class="hidden w-full text-xs text-rose-600 dark:text-rose-400"></p>
                                 </div>
 
-                                <div class="flex flex-1 flex-col">
-                                    <label for="catatan-editor-isi" class="sr-only">Isi catatan</label>
-                                    <textarea id="catatan-editor-isi"
-                                              data-editor-isi
-                                              rows="12"
-                                              required
-                                              placeholder="Mulai menulis di sini..."
-                                              class="catatan-doc-input min-h-[320px] w-full flex-1 resize-y border-0 bg-transparent px-0 py-1 text-[15px] leading-7 text-gray-800 placeholder-gray-300 focus:outline-none focus:ring-0 dark:text-slate-200 dark:placeholder-slate-600"></textarea>
-                                    <p data-editor-err-isi class="mt-1 hidden text-xs text-rose-600 dark:text-rose-400"></p>
-                                </div>
+                                <div class="my-5 border-t border-gray-100 dark:border-slate-800"></div>
+
+                                <label for="catatan-editor-isi" class="sr-only">Isi catatan</label>
+                                <textarea id="catatan-editor-isi"
+                                          data-editor-isi
+                                          rows="12"
+                                          required
+                                          spellcheck="false"
+                                          placeholder="Mulai menulis di sini..."
+                                          class="catatan-doc-input m-0 block min-h-[420px] w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[15px] leading-7 text-gray-700 placeholder-gray-300 focus:outline-none focus:ring-0 dark:text-slate-200 dark:placeholder-slate-600"></textarea>
+                                <p data-editor-err-isi class="mt-1 hidden text-xs text-rose-600 dark:text-rose-400"></p>
                             </div>
                         </div>
                     </form>
@@ -418,7 +430,7 @@
             {{-- Panel Kanan: Rail Daftar Catatan Sticky (Gaya Kartu Rail /profile) --}}
             <aside id="catatan-reader-rail"
                    data-reader-rail
-                   class="catatan-split-rail hidden min-h-0 flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-130px)] dark:border-slate-800 dark:bg-slate-900">
+                   class="catatan-split-rail hidden min-h-0 flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm lg:sticky lg:top-5 lg:flex lg:max-h-[calc(100dvh-105px)] dark:border-slate-800 dark:bg-slate-900">
                 <div class="shrink-0 space-y-3 border-b border-gray-100 p-4 dark:border-slate-800">
                     <div class="flex items-center justify-between gap-2">
                         <div class="min-w-0">
@@ -592,6 +604,15 @@
             box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.18);
         }
 
+        /* Beri ruang kerja & header lebih lega khusus halaman catatan tanpa mengubah layout halaman lain */
+        [data-app-shell-content]:has([data-catatan-workspace]) .max-w-7xl {
+            max-width: min(1680px, 100%);
+        }
+        [data-app-shell-content]:has([data-catatan-workspace]) > main > div {
+            padding-top: 1.25rem;
+            padding-bottom: 1.25rem;
+        }
+
         /* In-page Split Workspace (tanpa modal / backdrop) */
         .catatan-split:not(.hidden) {
             display: grid;
@@ -600,33 +621,41 @@
         }
         @media (min-width: 1024px) {
             .catatan-split:not(.hidden) {
-                grid-template-columns: minmax(0, 1fr) 310px;
-                gap: 1.25rem;
+                grid-template-columns: minmax(0, 1fr) 268px;
+                gap: 1rem;
             }
         }
         @media (min-width: 1280px) {
             .catatan-split:not(.hidden) {
-                grid-template-columns: minmax(0, 1fr) 330px;
+                grid-template-columns: minmax(0, 1fr) 290px;
+                gap: 1.25rem;
+            }
+        }
+        @media (min-width: 1536px) {
+            .catatan-split:not(.hidden) {
+                grid-template-columns: minmax(0, 1fr) 310px;
             }
         }
 
-        /* Seamless document-style editor inputs (overrides app.css global dark input box) */
+        /* Seamless document-style editor inputs (identik dengan mode Baca; kalahkan selector global dark input app.css) */
         .catatan-doc-input,
-        html.dark .catatan-doc-input {
-            background-color: transparent;
-            border-color: transparent;
-            box-shadow: none;
-        }
+        html.dark input.catatan-doc-input:not([type='checkbox']),
+        html.dark textarea.catatan-doc-input,
         .catatan-doc-input:focus,
-        html.dark .catatan-doc-input:focus {
-            background-color: transparent;
-            box-shadow: none;
-            outline: none;
-            border-color: transparent;
+        html.dark input.catatan-doc-input:not([type='checkbox']):focus,
+        html.dark textarea.catatan-doc-input:focus {
+            background-color: transparent !important;
+            border-color: transparent !important;
+            box-shadow: none !important;
+            outline: none !important;
         }
-        .catatan-doc-title:focus,
-        html.dark .catatan-doc-title:focus {
-            border-bottom-color: rgb(99 102 241);
+        .catatan-doc-title {
+            line-height: 1.25;
+        }
+        @media (min-width: 640px) {
+            .catatan-doc-title {
+                line-height: 2.25rem;
+            }
         }
 
         /* Adaptive directional FLIP (compositor-only, on-demand will-change) */
@@ -660,7 +689,7 @@
             }
             .catatan-split.is-rail-open [data-reader-rail] {
                 display: flex;
-                min-height: calc(100dvh - 210px);
+                min-height: calc(100dvh - 135px);
             }
         }
 
@@ -715,14 +744,15 @@
                 const bulkForceDeleteUrl = root.dataset.bulkForceDeleteUrl || '';
                 const todayStr = root.dataset.today || new Date().toISOString().slice(0, 10);
 
-                // Header controls
-                const wsHeading = root.querySelector('[data-ws-heading]');
-                const wsSubtitle = root.querySelector('[data-ws-subtitle]');
-                const btnManage = root.querySelector('[data-action-manage]');
-                const manageLabel = root.querySelector('[data-manage-label]');
-                const btnTrash = root.querySelector('[data-action-trash]');
-                const trashLabel = root.querySelector('[data-trash-label]');
-                const btnNew = root.querySelector('[data-action-new]');
+                // Header controls (berada di #app-header melalui section page_title/page_description/page_actions)
+                const headerRoot = document.getElementById('app-header') || document;
+                const wsHeading = headerRoot.querySelector('[data-ws-heading]');
+                const wsSubtitle = headerRoot.querySelector('[data-ws-subtitle]');
+                const btnManage = headerRoot.querySelector('[data-action-manage]');
+                const manageLabel = headerRoot.querySelector('[data-manage-label]');
+                const btnTrash = headerRoot.querySelector('[data-action-trash]');
+                const trashLabel = headerRoot.querySelector('[data-trash-label]');
+                const btnNew = headerRoot.querySelector('[data-action-new]');
 
                 // Grid & Manage view
                 const gridView = root.querySelector('[data-ws-grid-view]');
@@ -771,7 +801,9 @@
                 // Editor elements
                 const editorBackBtn = root.querySelector('[data-editor-back]');
                 const editorCancelBtn = root.querySelector('[data-editor-cancel]');
-                const editorModeLabel = root.querySelector('[data-editor-mode-label]');
+                const editorDatePill = root.querySelector('[data-editor-date-pill]');
+                const editorDateTrigger = root.querySelector('[data-editor-date-trigger]');
+                const editorMetaDate = root.querySelector('[data-editor-meta-date]');
                 const editorSaveBtn = root.querySelector('[data-editor-save]');
                 const editorSaveLabel = root.querySelector('[data-editor-save-label]');
                 const editorAlert = root.querySelector('[data-editor-alert]');
@@ -1616,6 +1648,30 @@
                     showSplitInPage({ card, direction, afterEnter: startData });
                 };
 
+                const formatDateLabel = (dateStr) => {
+                    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '-';
+                    const [y, m, d] = dateStr.split('-').map(Number);
+                    const date = new Date(y, m - 1, d);
+                    if (Number.isNaN(date.getTime())) return dateStr;
+                    try {
+                        return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
+                    } catch {
+                        return dateStr;
+                    }
+                };
+
+                const syncEditorDateDisplay = (dateStr, labelOverride = '') => {
+                    const label = labelOverride || formatDateLabel(dateStr);
+                    if (editorDatePill) editorDatePill.textContent = label;
+                    if (editorMetaDate) editorMetaDate.textContent = `Tanggal catatan · ${label}`;
+                };
+
+                const resizeEditorTextarea = () => {
+                    if (!editorIsi) return;
+                    editorIsi.style.height = 'auto';
+                    editorIsi.style.height = `${Math.max(420, editorIsi.scrollHeight)}px`;
+                };
+
                 const openCreateEditor = () => {
                     if (guestMode) return;
                     if (!confirmLeaveDirtyEditor()) return;
@@ -1625,12 +1681,15 @@
                     state.editorDirty = false;
                     state.editorReturnToRead = false;
                     clearEditorErrors();
-                    if (editorModeLabel) editorModeLabel.textContent = 'Catatan Baru';
                     if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan';
                     if (editorJudul) editorJudul.value = '';
                     if (editorTanggal) editorTanggal.value = todayStr;
-                    if (editorShowPreview) editorShowPreview.checked = false;
-                    if (editorIsi) editorIsi.value = '';
+                    syncEditorDateDisplay(todayStr);
+                    if (editorShowPreview) editorShowPreview.checked = true;
+                    if (editorIsi) {
+                        editorIsi.value = '';
+                        resizeEditorTextarea();
+                    }
                     highlightActiveRailItem();
 
                     switchSubMode('create');
@@ -1638,6 +1697,7 @@
                         if (!state.railInitialized) {
                             fetchRailPage({ cursor: null, append: false });
                         }
+                        resizeEditorTextarea();
                         editorJudul?.focus({ preventScroll: true });
                     };
 
@@ -1659,12 +1719,16 @@
                     state.editorReturnToRead = returnToRead;
                     clearEditorErrors();
 
-                    if (editorModeLabel) editorModeLabel.textContent = 'Edit Catatan';
-                    if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan Perubahan';
+                    if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan';
                     if (editorJudul) editorJudul.value = item.judul || '';
-                    if (editorTanggal) editorTanggal.value = item.tanggal || todayStr;
+                    const initDate = item.tanggal || todayStr;
+                    if (editorTanggal) editorTanggal.value = initDate;
+                    syncEditorDateDisplay(initDate, item.tanggal_label || '');
                     if (editorShowPreview) editorShowPreview.checked = Boolean(item.show_preview);
-                    if (editorIsi) editorIsi.value = '';
+                    if (editorIsi) {
+                        editorIsi.value = '';
+                        resizeEditorTextarea();
+                    }
                     highlightActiveRailItem();
 
                     const direction = card ? detectExpandDirection(card) : 'from-center';
@@ -1679,9 +1743,14 @@
                             if (state.subMode !== 'edit' || Number(state.activeId) !== Number(item.id)) return;
                             state.activeItem = { ...item, ...noteData };
                             if (editorJudul) editorJudul.value = noteData.judul || '';
-                            if (editorTanggal) editorTanggal.value = noteData.tanggal || todayStr;
+                            const loadedDate = noteData.tanggal || todayStr;
+                            if (editorTanggal) editorTanggal.value = loadedDate;
+                            syncEditorDateDisplay(loadedDate, noteData.tanggal === item.tanggal ? (item.tanggal_label || '') : '');
                             if (editorShowPreview) editorShowPreview.checked = Boolean(noteData.show_preview);
-                            if (editorIsi) editorIsi.value = noteData.isi || '';
+                            if (editorIsi) {
+                                editorIsi.value = noteData.isi || '';
+                                resizeEditorTextarea();
+                            }
                             state.editorDirty = false;
                             editorIsi?.focus({ preventScroll: true });
                         } catch (error) {
@@ -1782,7 +1851,7 @@
                     } finally {
                         state.editorSaving = false;
                         if (editorSaveBtn) editorSaveBtn.disabled = false;
-                        if (editorSaveLabel) editorSaveLabel.textContent = isEdit ? 'Simpan Perubahan' : 'Simpan';
+                        if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan';
                     }
                 };
 
@@ -2273,6 +2342,21 @@
                 };
                 editorBackBtn?.addEventListener('click', handleEditorBack, sig);
                 editorCancelBtn?.addEventListener('click', handleEditorBack, sig);
+                editorDateTrigger?.addEventListener('click', () => {
+                    if (!editorTanggal) return;
+                    if (typeof editorTanggal.showPicker === 'function') {
+                        try {
+                            editorTanggal.showPicker();
+                            return;
+                        } catch {}
+                    }
+                    editorTanggal.focus();
+                    editorTanggal.click();
+                }, sig);
+                editorTanggal?.addEventListener('change', () => {
+                    syncEditorDateDisplay(editorTanggal.value || todayStr);
+                }, sig);
+                editorIsi?.addEventListener('input', resizeEditorTextarea, sig);
                 paneEditor?.addEventListener('submit', submitEditor, sig);
                 paneEditor?.addEventListener('input', () => { state.editorDirty = true; }, sig);
                 paneEditor?.addEventListener('change', () => { state.editorDirty = true; }, sig);
