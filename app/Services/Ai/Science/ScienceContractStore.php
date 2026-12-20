@@ -26,6 +26,26 @@ final class ScienceContractStore
             ->take(4)->keyBy('id');
     }
 
+    /** True when the branch already has a completed science execution receipt, including client-side scripts. */
+    public function hasCompletedEvidence(Collection $lineage): bool
+    {
+        $ids = $lineage->filter(fn ($message) => $message->role === 'assistant' && $message->status === 'completed')->pluck('id');
+        if ($ids->isEmpty()) {
+            return false;
+        }
+
+        return AiChatRunStep::query()->where('tool_name', AiScienceDelegation::TOOL_NAME)->where('status', 'completed')
+            ->whereHas('run', fn ($query) => $query->whereIn('assistant_message_id', $ids))
+            ->latest('id')->limit(8)->get()
+            ->contains(function (AiChatRunStep $step): bool {
+                $payload = $step->private_payload;
+
+                return is_array($payload)
+                    && in_array($payload['status'] ?? null, ['ready', 'client_computed'], true)
+                    && is_array($payload['result'] ?? null);
+            });
+    }
+
     public function resolve(int $id, Collection $available): array
     {
         $step = $available->get($id);

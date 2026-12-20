@@ -10,9 +10,11 @@ use App\Models\AiChatRun;
 use App\Models\AiChatSession;
 use App\Models\AiScienceExecution;
 use App\Models\User;
+use App\Models\UserAiAssistant;
 use App\Services\Ai\DTOs\LlmMessage;
 use App\Services\Ai\DTOs\LlmTokenUsage;
 use App\Services\Ai\Enums\ResponseMode;
+use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Exceptions\AiProviderException;
 use App\Services\Ai\Exceptions\AiRunCancelledException;
 use App\Services\Ai\Orchestration\AiRunRuntime;
@@ -59,10 +61,11 @@ class AiAgentOrchestrator
     }
 
     /** @return array{session: AiChatSession, branch: AiChatBranch, user_message: AiChatMessage, run: AiChatRun} */
-    public function enqueue(User $user, string $userPrompt, ?int $sessionId = null, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, bool $streamReply = false): array
+    public function enqueue(User $user, string $userPrompt, ?int $sessionId = null, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, bool $streamReply = false, ?ThinkingEffort $thinkingEffort = null): array
     {
         $turn = $this->branchService->beginTurn($user, $userPrompt, $sessionId, requestId: $requestId, scienceClient: $scienceClient, responseMode: $responseMode, streamReply: $streamReply);
         if ($turn['is_new'] ?? true) {
+            $this->persistThinkingEffort($user, $thinkingEffort);
             $this->dispatchTurn($turn['run'], $user);
         }
 
@@ -79,15 +82,29 @@ class AiAgentOrchestrator
     }
 
     /** @return array{session: AiChatSession, branch: AiChatBranch, user_message: AiChatMessage, run: AiChatRun} */
-    public function enqueueEdit(User $user, int $messageId, string $userPrompt, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default): array
+    public function enqueueEdit(User $user, int $messageId, string $userPrompt, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, ?ThinkingEffort $thinkingEffort = null): array
     {
         $message = $this->ownedMessage($user, $messageId);
         $turn = $this->branchService->beginTurn($user, $userPrompt, $message->session_id, $message->id, $requestId, $scienceClient, $responseMode);
         if ($turn['is_new'] ?? true) {
+            $this->persistThinkingEffort($user, $thinkingEffort);
             $this->dispatchTurn($turn['run'], $user);
         }
 
         return $turn;
+    }
+
+    private function persistThinkingEffort(User $user, ?ThinkingEffort $thinkingEffort): void
+    {
+        if ($thinkingEffort === null) {
+            return;
+        }
+
+        UserAiAssistant::query()->updateOrCreate(
+            ['user_id' => $user->id],
+            ['thinking_effort' => $thinkingEffort->value]
+        );
+        $user->unsetRelation('aiAssistant');
     }
 
     /** @return array<string, mixed>|null */

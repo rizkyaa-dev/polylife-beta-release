@@ -25,6 +25,7 @@
 @endphp
 <main class="ai-workspace {{ $hasMessages ? 'has-messages' : '' }}" data-ai-workspace
     data-ai-response-mode="{{ $defaultMode }}"
+    data-ai-thinking-effort="{{ $effectiveThinkingEffort->value }}"
     data-allowed-modes="{{ implode(',', $allowedModes) }}"
     data-max-thinking-effort="{{ $maxAllowedEffort->value }}"
     data-subscription-url="{{ route('ai-subscription.index') }}"
@@ -52,25 +53,38 @@
     @endif
     <div class="ai-chat-stage">
         @include('ai.partials.welcome')
-        <section class="ai-messages" data-ai-messages aria-label="Isi percakapan" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" @unless ($hasMessages) hidden @endunless>
-            <div class="ai-messages-inner" data-ai-message-list>
-                @if ($hasEarlierMessages)
-                    <button type="button" class="ai-load-earlier" data-ai-load-earlier>Muat percakapan sebelumnya</button>
-                @endif
-                @foreach ($currentSession?->messages ?? [] as $message)
-                    @if (in_array($message->role, ['user', 'assistant']))
-                        @include('ai.partials.message', ['message' => $message])
+        <div class="ai-messages-wrap">
+            <nav class="ai-turn-nav" data-ai-turn-nav aria-label="Navigasi percakapan" hidden>
+                <div class="ai-turn-nav-track" data-ai-turn-track></div>
+                <div class="ai-turn-tooltip" data-ai-turn-tooltip role="tooltip" hidden>
+                    <p class="ai-turn-tooltip-title" data-ai-turn-tooltip-title></p>
+                    <p class="ai-turn-tooltip-excerpt" data-ai-turn-tooltip-excerpt hidden></p>
+                    <div class="ai-turn-tooltip-meta">
+                        <span data-ai-turn-tooltip-index></span>
+                        <span data-ai-turn-tooltip-time></span>
+                    </div>
+                </div>
+            </nav>
+            <section class="ai-messages" data-ai-messages aria-label="Isi percakapan" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" @unless ($hasMessages) hidden @endunless>
+                <div class="ai-messages-inner" data-ai-message-list>
+                    @if ($hasEarlierMessages)
+                        <button type="button" class="ai-load-earlier" data-ai-load-earlier>Muat percakapan sebelumnya</button>
                     @endif
-                @endforeach
-                @if ($activeRun?->userMessage)
-                    @include('ai.partials.message', ['message' => $activeRun->userMessage])
-                    <article class="ai-message ai-message-assistant ai-thinking-indicator" data-ai-thinking-indicator aria-label="Asisten sedang memproses permintaan" aria-live="polite">
-                        <div class="ai-message-mark"><x-ai.icon name="spark" /></div>
-                        <div class="ai-message-body"><span data-ai-thinking-copy>Memproses permintaan</span><span class="ai-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>
-                    </article>
-                @endif
-            </div>
-        </section>
+                    @foreach ($currentSession?->messages ?? [] as $message)
+                        @if (in_array($message->role, ['user', 'assistant']))
+                            @include('ai.partials.message', ['message' => $message])
+                        @endif
+                    @endforeach
+                    @if ($activeRun?->userMessage)
+                        @include('ai.partials.message', ['message' => $activeRun->userMessage])
+                        <article class="ai-message ai-message-assistant ai-thinking-indicator" data-ai-thinking-indicator aria-label="Asisten sedang memproses permintaan" aria-live="polite">
+                            <div class="ai-message-mark"><x-ai.icon name="spark" /></div>
+                            <div class="ai-message-body"><span data-ai-thinking-copy>Memproses permintaan</span><span class="ai-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>
+                        </article>
+                    @endif
+                </div>
+            </section>
+        </div>
         <div class="ai-compose-area">
             <div class="ai-request-error" data-ai-error hidden role="alert"><span data-ai-error-text></span><a class="ai-upgrade-link" data-ai-upgrade-link href="{{ route('ai-subscription.index') }}" hidden>Lihat Paket AI</a><button type="button" data-ai-retry>Coba lagi</button></div>
             @include('ai.partials.composer')

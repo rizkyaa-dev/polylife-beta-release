@@ -83,6 +83,103 @@ class AiSubscriptionEntitlementTest extends TestCase
             ->assertJsonPath('thinking_effort', 'low');
     }
 
+    public function test_thinking_effort_allows_rapid_toggle_without_duplicate_write_429_and_syncs_with_chat_prompt(): void
+    {
+        $this->bindFakeLlm();
+        $plusPlan = AiPlan::query()->where('code', 'plus')->firstOrFail();
+        $user = User::factory()->create(['email_verified_at' => now(), 'account_status' => 'active']);
+        UserAiSubscription::query()->create([
+            'user_id' => $user->id,
+            'plan_id' => $plusPlan->id,
+            'status' => 'active',
+            'source' => 'midtrans',
+            'starts_at' => now(),
+            'ends_at' => now()->addDays(30),
+            'five_hour_token_limit_snapshot' => 250000,
+            'weekly_token_limit_snapshot' => 1250000,
+            'monthly_token_limit_snapshot' => 5000000,
+        ]);
+
+        // Rapid toggle back to the same payload within 3s must not trigger duplicate-write 429.
+        $this->actingAs($user)->patchJson(route('ai.settings.thinking.update'), ['thinking_effort' => 'high'])
+            ->assertOk()->assertJsonPath('thinking_effort', 'high');
+        $this->actingAs($user)->patchJson(route('ai.settings.thinking.update'), ['thinking_effort' => 'low'])
+            ->assertOk()->assertJsonPath('thinking_effort', 'low');
+        $this->actingAs($user)->patchJson(route('ai.settings.thinking.update'), ['thinking_effort' => 'high'])
+            ->assertOk()->assertJsonPath('thinking_effort', 'high');
+
+        // FormData + _method=PATCH (sendBeacon format) must persist cleanly.
+        $this->actingAs($user)->post(route('ai.settings.thinking.update'), [
+            '_method' => 'PATCH',
+            'thinking_effort' => 'low',
+        ])->assertOk()->assertJsonPath('thinking_effort', 'low');
+
+        // Bundled thinking_effort on ai.chat must reject disallowed tier before creating a run.
+        $this->actingAs($user)->postJson(route('ai.chat'), [
+            'message' => 'Tolong tolak max',
+            'response_mode' => 'eco',
+            'thinking_effort' => 'max',
+            'request_id' => (string) Str::uuid(),
+        ])->assertStatus(403)
+            ->assertJsonPath('code', 'thinking_effort_not_allowed');
+
+        $this->assertDatabaseHas('user_ai_assistants', [
+            'user_id' => $user->id,
+            'thinking_effort' => 'low',
+        ]);
+        $this->assertDatabaseCount('ai_chat_sessions', 0);
+
+        // Bundled allowed thinking_effort on ai.chat must persist and be accepted.
+        $this->actingAs($user)->postJson(route('ai.chat'), [
+            'message' => 'Kirim dengan high',
+            'response_mode' => 'eco',
+            'thinking_effort' => 'high',
+            'request_id' => (string) Str::uuid(),
+        ])->assertStatus(202);
+
+        $this->assertDatabaseHas('user_ai_assistants', [
+            'user_id' => $user->id,
+            'thinking_effort' => 'high',
+        ]);
+
+        // Bundled thinking_effort on editMessage must also reject disallowed tier and persist allowed tier.
+        $session = \App\Models\AiChatSession::query()->create(['user_id' => $user->id, 'title' => 'Edit test']);
+        $branch = $session->branches()->create();
+        $session->update(['active_branch_id' => $branch->id]);
+        $userMessage = $session->messages()->create([
+            'branch_id' => $branch->id,
+            'role' => 'user',
+            'content' => 'Pesan awal',
+            'status' => 'completed',
+        ]);
+        $branch->update(['head_message_id' => $userMessage->id]);
+
+        $this->actingAs($user)->patchJson(route('ai.messages.edit', ['message' => $userMessage->id]), [
+            'message' => 'Edit dengan max',
+            'response_mode' => 'eco',
+            'thinking_effort' => 'max',
+            'request_id' => (string) Str::uuid(),
+        ])->assertStatus(403)
+            ->assertJsonPath('code', 'thinking_effort_not_allowed');
+
+        $this->assertDatabaseHas('user_ai_assistants', [
+            'user_id' => $user->id,
+            'thinking_effort' => 'high',
+        ]);
+
+        $this->actingAs($user)->patchJson(route('ai.messages.edit', ['message' => $userMessage->id]), [
+            'message' => 'Edit dengan off',
+            'response_mode' => 'eco',
+            'thinking_effort' => 'off',
+            'request_id' => (string) Str::uuid(),
+        ])->assertStatus(202);
+
+        $this->assertDatabaseHas('user_ai_assistants', [
+            'user_id' => $user->id,
+            'thinking_effort' => 'off',
+        ]);
+    }
+
     public function test_idempotent_retry_does_not_double_count_and_zero_token_failure_refunds_chat(): void
     {
         $user = User::factory()->create(['email_verified_at' => now()]);

@@ -149,7 +149,7 @@ PROMPT;
     {
         return [
             'name' => self::TOOL_NAME,
-            'description' => 'Run scientific calculations, simulations, or calculation scripts for numerical results.',
+            'description' => 'Run scientific calculations, simulations, or calculation scripts for numerical results. Do not call for capability questions, concept explanations, commentary, banter, or already-computed results unless the user explicitly asks to calculate or recompute.',
             'parameters' => $this->parameterSchema(compact: true),
         ];
     }
@@ -159,10 +159,10 @@ PROMPT;
     {
         $routing = config('services.ai_science_kernel_enabled', true)
             ? ($compact
-                ? 'Scientific modeling, nontrivial numerical calculations, and calculation scripts ("tulis dan jalankan skrip") use delegate_science_problem alone. Concepts alone need no tool.'
+                ? 'Scientific modeling, nontrivial numerical calculations, and calculation scripts ("tulis dan jalankan skrip") use delegate_science_problem alone. Concepts, capability questions, commentary, and already-computed results need no tool unless the user explicitly asks to compute or recompute.'
                 : 'Scientific modeling/nontrivial numerical calculations require delegate_science_problem. Concepts alone need no tool.')
             : ($compact
-                ? 'All requested numerical answers require delegate_science_problem through sandboxed local device computation. The server kernel is disabled by policy; do not substitute manual/server calculations.'
+                ? 'All requested numerical answers require delegate_science_problem through sandboxed local device computation. The server kernel is disabled by policy; do not substitute manual/server calculations. Do not call for concepts, capability questions, clarification, commentary, or already-computed results unless the user explicitly asks to compute or recompute.'
                 : 'All requested numerical answers, including arithmetic, require delegate_science_problem through sandboxed local device computation. The server kernel is disabled by policy; do not substitute manual/server calculations. Concepts and clarification need no computation.');
 
         $execution = config('services.ai_science_client_auto_execute', true)

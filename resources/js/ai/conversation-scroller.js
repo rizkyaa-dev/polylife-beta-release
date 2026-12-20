@@ -20,17 +20,39 @@ export function createConversationScroller(viewport, content) {
         lastScrollTop = viewport.scrollTop;
         following = viewport.scrollHeight - viewport.clientHeight - lastScrollTop <= bottomThreshold;
     };
+    const pauseFollowing = () => {
+        following = false;
+        if (frame !== null) {
+            globalThis.cancelAnimationFrame(frame);
+            frame = null;
+        }
+        lastScrollTop = viewport.scrollTop;
+    };
+    const isDetailsSummary = target => Boolean(target?.closest?.('details > summary'));
+    const onDetailsInteraction = event => {
+        if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+        if (isDetailsSummary(event.target)) pauseFollowing();
+    };
+    const onDetailsToggle = event => {
+        if (event.target?.tagName === 'DETAILS') pauseFollowing();
+    };
     const observer = typeof globalThis.ResizeObserver === 'function'
         ? new globalThis.ResizeObserver(refresh) : null;
     observer?.observe(viewport);
     observer?.observe(content);
     viewport.addEventListener('scroll', onScroll, { passive: true });
+    content?.addEventListener?.('click', onDetailsInteraction, true);
+    content?.addEventListener?.('keydown', onDetailsInteraction, true);
+    content?.addEventListener?.('toggle', onDetailsToggle, true);
 
     const dispose = () => {
         if (disposed) return;
         disposed = true;
         observer?.disconnect();
         viewport.removeEventListener('scroll', onScroll);
+        content?.removeEventListener?.('click', onDetailsInteraction, true);
+        content?.removeEventListener?.('keydown', onDetailsInteraction, true);
+        content?.removeEventListener?.('toggle', onDetailsToggle, true);
         globalThis.removeEventListener?.('pagehide', onPageHide);
         if (frame !== null) globalThis.cancelAnimationFrame(frame);
         frame = null;

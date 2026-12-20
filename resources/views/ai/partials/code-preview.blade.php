@@ -5,6 +5,7 @@
     </header>
     <iframe
         data-code-preview-frame
+        data-code-preview-shell-url="{{ route('ai.code-preview') }}"
         title="Hasil eksekusi kode"
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"></iframe>

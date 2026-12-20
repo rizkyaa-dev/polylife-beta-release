@@ -609,4 +609,58 @@ class AiEcoModeTest extends TestCase
         $this->assertSame(ThinkingEffort::Low, $client->requests[0]['options']->thinkingEffort);
         $this->assertSame(8192, $client->requests[0]['options']->maxOutputTokens);
     }
+
+    public function test_eco_follow_up_keeps_compact_client_script_receipt_and_loads_science_evidence_policy(): void
+    {
+        $user = $this->user();
+        [$session, $branch, $messages] = $this->conversation($user, [
+            ['user' => 'Hitung energi kinetik 1 gram pada mendekati c.', 'assistant' => 'Sudah dihitung oleh skrip lokal.'],
+        ]);
+        $run = AiChatRun::create([
+            'session_id' => $session->id,
+            'branch_id' => $branch->id,
+            'user_id' => $user->id,
+            'user_message_id' => $messages[0]->id,
+            'assistant_message_id' => $messages[1]->id,
+            'request_id' => (string) Str::uuid(),
+            'status' => 'completed',
+            'started_at' => now(),
+            'completed_at' => now(),
+        ]);
+        \App\Models\AiChatRunStep::create([
+            'run_id' => $run->id,
+            'sequence' => 1,
+            'kind' => 'tool_call',
+            'tool_name' => AiScienceDelegation::TOOL_NAME,
+            'status' => 'completed',
+            'label' => 'Komputasi lokal selesai',
+            'private_payload' => [
+                'status' => 'client_computed',
+                'task_label' => 'Menghitung energi relativistik',
+                'execution_mode' => 'client_script',
+                'model' => str_repeat('Model detail relativitas khusus. ', 140),
+                'execution' => ['reported_runner' => 'quickjs-wasm', 'client_failure' => null],
+                'result' => [
+                    'status' => 'client_computed',
+                    'values' => ['rest_energy_J' => 8.9875e13],
+                    'verification' => ['status' => 'client_reported_only'],
+                ],
+            ],
+        ]);
+
+        $client = $this->client([new LlmResponse('Bisa, skrip lokal sebelumnya sudah berjalan.')]);
+        $result = app(AiAgentOrchestrator::class)->handle($user, 'kamu bisa jalanin skrip?', $session->id, responseMode: ResponseMode::Eco);
+
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertStringContainsString('[SCIENCE ANSWER PRESENTATION]', $client->requests[0]['systemInstruction']);
+        $evidence = collect($client->requests[0]['messages'])
+            ->first(fn ($message) => str_starts_with($message->content ?? '', '<conversation_evidence>'));
+        $this->assertNotNull($evidence);
+        $decoded = json_decode(preg_replace('/^<conversation_evidence>|<\/conversation_evidence>$/', '', $evidence->content), true);
+        $this->assertCount(1, $decoded['tool_facts']);
+        $this->assertSame('client_computed', $decoded['tool_facts'][0]['result']['status']);
+        $this->assertSame('quickjs-wasm', $decoded['tool_facts'][0]['result']['reported_runner']);
+        $this->assertTrue($decoded['tool_facts'][0]['result']['truncated']);
+        $this->assertEquals(['rest_energy_J' => 8.9875e13], $decoded['tool_facts'][0]['result']['values']);
+    }
 }

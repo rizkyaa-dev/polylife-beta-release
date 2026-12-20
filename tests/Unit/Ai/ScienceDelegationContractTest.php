@@ -129,4 +129,27 @@ class ScienceDelegationContractTest extends TestCase
         $request = $delegation->request(['problem' => 'Hitung energi kinetik.'], 'hitung saja!');
         $this->assertArrayNotHasKey('output_names', $request);
     }
+
+    public function test_compact_science_declaration_and_instruction_forbid_unsolicited_recomputation(): void
+    {
+        $delegation = new AiScienceDelegation;
+        $compactDesc = strtolower($delegation->compactDeclaration()['description']);
+        $this->assertStringContainsString('capability questions', $compactDesc);
+        $this->assertStringContainsString('already-computed', $compactDesc);
+
+        $originalKernel = config('services.ai_science_kernel_enabled');
+        try {
+            config(['services.ai_science_kernel_enabled' => false]);
+            $localCompact = strtolower($delegation->compactEcoInstruction());
+            $this->assertStringContainsString('do not call for concepts, capability questions', $localCompact);
+            $this->assertStringContainsString('already-computed results', $localCompact);
+
+            config(['services.ai_science_kernel_enabled' => true]);
+            $kernelCompact = strtolower($delegation->compactEcoInstruction());
+            $this->assertStringContainsString('capability questions', $kernelCompact);
+            $this->assertStringContainsString('already-computed results', $kernelCompact);
+        } finally {
+            config(['services.ai_science_kernel_enabled' => $originalKernel]);
+        }
+    }
 }

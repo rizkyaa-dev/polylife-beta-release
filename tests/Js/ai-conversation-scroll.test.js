@@ -131,6 +131,41 @@ test('prepending history preserves the current reading position instead of follo
     scroll.dispose();
 });
 
+test('expanding a process details disclosure pauses auto-follow so content opens downward in place', t => {
+    const ui = layoutHarness(t);
+    const contentListeners = new Map();
+    const content = {
+        addEventListener: (name, handler, capture) => contentListeners.set(`${name}:${Boolean(capture)}`, handler),
+        removeEventListener: (name, handler, capture) => {
+            if (contentListeners.get(`${name}:${Boolean(capture)}`) === handler) contentListeners.delete(`${name}:${Boolean(capture)}`);
+        },
+    };
+    const scroll = createConversationScroller(ui.viewport, content);
+    scroll.scrollToLatest();
+    ui.flush();
+    assert.equal(ui.viewport.scrollTop, 800);
+
+    // Click on <summary> cancels following before ResizeObserver fires from height growth.
+    contentListeners.get('click:true')?.({ target: { closest: selector => selector === 'details > summary' ? {} : null } });
+    ui.viewport.scrollHeight += 320;
+    ui.resize();
+    ui.flush();
+    assert.equal(ui.viewport.scrollTop, 800);
+
+    // Programmatic toggle also pauses following when user returned to the bottom.
+    scroll.scrollToLatest();
+    ui.flush();
+    assert.equal(ui.viewport.scrollTop, 1120);
+    contentListeners.get('toggle:true')?.({ target: { tagName: 'DETAILS' } });
+    ui.viewport.scrollHeight += 180;
+    ui.resize();
+    ui.flush();
+    assert.equal(ui.viewport.scrollTop, 1120);
+
+    scroll.dispose();
+    assert.equal(contentListeners.size, 0);
+});
+
 test('disposing releases observers and any pending animation frame', t => {
     const ui = layoutHarness(t);
     const scroll = createConversationScroller(ui.viewport, {});

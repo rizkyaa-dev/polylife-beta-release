@@ -12,7 +12,7 @@ class SecurityHeaders
     {
         $response = $next($request);
 
-        if (config('security.headers.csp.enabled', true)) {
+        if (config('security.headers.csp.enabled', true) && ! $request->routeIs('ai.code-preview')) {
             $response->headers->set('Content-Security-Policy', $this->contentSecurityPolicy($request));
         }
 
@@ -20,7 +20,9 @@ class SecurityHeaders
             $response->headers->set('Strict-Transport-Security', $this->hstsHeader());
         }
 
-        $response->headers->set('Referrer-Policy', (string) config('security.headers.referrer_policy', 'strict-origin-when-cross-origin'));
+        if (! $response->headers->has('Referrer-Policy')) {
+            $response->headers->set('Referrer-Policy', (string) config('security.headers.referrer_policy', 'strict-origin-when-cross-origin'));
+        }
         $response->headers->set('X-Frame-Options', (string) config('security.headers.frame_options', 'SAMEORIGIN'));
         $response->headers->set('X-Content-Type-Options', (string) config('security.headers.x_content_type_options', 'nosniff'));
         $response->headers->set('Permissions-Policy', (string) config('security.headers.permissions_policy', ''));

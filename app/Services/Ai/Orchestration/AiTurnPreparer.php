@@ -95,16 +95,14 @@ final class AiTurnPreparer
         $sourceArtifacts = $this->resolveSourceArtifacts($lineage);
 
         $ecoScienceEvidenceLoaded = false;
-        if ($availableScience->isNotEmpty()) {
-            if ($codingDelegationEnabled) {
-                $systemInstruction .= "\nScientific contract step IDs available on this branch: ".implode(', ', $availableScience->keys()->all()).'. Use science_step_id when implementing a calculator from one of these results.';
-            }
-            if ($ecoPolicy !== null) {
-                $systemInstruction .= $this->scienceDelegation->ecoEvidenceInstruction(
-                    includeAnswerPolicy: ! $codingDelegationEnabled
-                );
-                $ecoScienceEvidenceLoaded = true;
-            }
+        if ($availableScience->isNotEmpty() && $codingDelegationEnabled) {
+            $systemInstruction .= "\nScientific contract step IDs available on this branch: ".implode(', ', $availableScience->keys()->all()).'. Use science_step_id when implementing a calculator from one of these results.';
+        }
+        if ($ecoPolicy !== null && ($availableScience->isNotEmpty() || $this->scienceContracts->hasCompletedEvidence($lineage))) {
+            $systemInstruction .= $this->scienceDelegation->ecoEvidenceInstruction(
+                includeAnswerPolicy: ! $codingDelegationEnabled
+            );
+            $ecoScienceEvidenceLoaded = true;
         }
 
         if ($sourceArtifacts->isNotEmpty()) {

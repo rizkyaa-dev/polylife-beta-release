@@ -1,7 +1,7 @@
-export async function sendJson(url, method, payload = null) {
+export async function sendJson(url, method, payload = null, { signal = null } = {}) {
     const response = await fetch(url, {
         method,
-        signal: AbortSignal.timeout(30_000),
+        signal: signal ?? AbortSignal.timeout(30_000),
         headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',

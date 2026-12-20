@@ -14,6 +14,7 @@
 <article class="ai-message ai-message-{{ $message->role }}"
     @if ($message->id ?? null) data-message-id="{{ $message->id }}" @endif
     @if ($message->branch_id ?? null) data-branch-id="{{ $message->branch_id }}" @endif
+    @if ($message->created_at ?? null) data-message-time="{{ $message->created_at instanceof \DateTimeInterface ? $message->created_at->toIso8601String() : $message->created_at }}" @endif
     aria-label="{{ $isUser ? 'Pesan kamu' : 'Jawaban asisten' }}">
     @unless ($isUser)
         <div class="ai-message-mark {{ $hasProcess ? 'ai-message-mark-process' : '' }}"><x-ai.icon name="spark" /></div>

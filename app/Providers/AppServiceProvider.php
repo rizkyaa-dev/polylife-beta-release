@@ -191,6 +191,10 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(max(1, (int) config('services.ai_rate_limit_per_minute', 8)))
                 ->by($this->writeLimiterKey($request, 'ai-chat'));
         });
+
+        RateLimiter::for('ai-thinking-sync', function (Request $request) {
+            return Limit::perMinute(60)->by($this->writeLimiterKey($request, 'ai-thinking-sync'));
+        });
     }
 
     private function writeLimiterKey(Request $request, string $prefix): string

@@ -10,6 +10,7 @@ use App\Services\Ai\AiAgentOrchestrator;
 use App\Services\Ai\AiMessageLimits;
 use App\Services\Ai\AiRunStateManager;
 use App\Services\Ai\Enums\ResponseMode;
+use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\Exceptions\AiConversationBusyException;
 use App\Services\Ai\Exceptions\AiEcoUnavailableException;
@@ -56,6 +57,7 @@ class AiChatController extends Controller
             'science_runtime' => $mobile ? ['sometimes', 'string', 'max:40'] : ['prohibited'],
             'stream_reply' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
+            'thinking_effort' => ['sometimes', 'nullable', Rule::enum(ThinkingEffort::class)],
             'session_id' => [
                 'nullable',
                 'integer',
@@ -68,6 +70,12 @@ class AiChatController extends Controller
                 ? ResponseMode::from($validated['response_mode'])
                 : null;
             $responseMode = $this->entitlementGuard->resolveRequestedMode($request->user(), $explicitMode);
+            $thinkingEffort = array_key_exists('thinking_effort', $validated) && $validated['thinking_effort'] !== null
+                ? ThinkingEffort::from($validated['thinking_effort'])
+                : null;
+            if ($thinkingEffort !== null) {
+                $this->entitlementGuard->assertThinkingEffortAllowed($request->user(), $thinkingEffort);
+            }
 
             $result = $this->orchestrator->enqueue(
                 $request->user(),
@@ -78,7 +86,8 @@ class AiChatController extends Controller
                     ? ClientComputationContract::supportsMobile($validated['science_runtime'] ?? null)
                     : (bool) ($validated['science_client'] ?? false),
                 $responseMode,
-                streamReply: (bool) ($validated['stream_reply'] ?? false)
+                streamReply: (bool) ($validated['stream_reply'] ?? false),
+                thinkingEffort: $thinkingEffort
             );
 
             return response()->json($this->acceptedResponse($result), 202);
@@ -133,6 +142,7 @@ class AiChatController extends Controller
             'request_id' => ['nullable', 'uuid'],
             'science_client' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
+            'thinking_effort' => ['sometimes', 'nullable', Rule::enum(ThinkingEffort::class)],
         ]);
 
         try {
@@ -140,6 +150,12 @@ class AiChatController extends Controller
                 ? ResponseMode::from($validated['response_mode'])
                 : null;
             $responseMode = $this->entitlementGuard->resolveRequestedMode($request->user(), $explicitMode);
+            $thinkingEffort = array_key_exists('thinking_effort', $validated) && $validated['thinking_effort'] !== null
+                ? ThinkingEffort::from($validated['thinking_effort'])
+                : null;
+            if ($thinkingEffort !== null) {
+                $this->entitlementGuard->assertThinkingEffortAllowed($request->user(), $thinkingEffort);
+            }
 
             return response()->json($this->acceptedResponse(
                 $this->orchestrator->enqueueEdit(
@@ -148,7 +164,8 @@ class AiChatController extends Controller
                     $validated['message'],
                     $validated['request_id'] ?? null,
                     (bool) ($validated['science_client'] ?? false),
-                    $responseMode
+                    $responseMode,
+                    thinkingEffort: $thinkingEffort
                 )
             ), 202);
         } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {

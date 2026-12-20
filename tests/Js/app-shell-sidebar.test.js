@@ -425,7 +425,7 @@ test('thinking popover hides non-error save text visually and glows purple while
     );
     assert.match(
         workspaceJs,
-        /finally\s*\{\s*pendingEffort\s*=\s*null;\s*saving\s*=\s*false;\s*syncActiveGlow\(\);/
+        /finally\s*\{\s*saving\s*=\s*false;\s*syncActiveGlow\(\);/
     );
     assert.match(
         workspaceJs,

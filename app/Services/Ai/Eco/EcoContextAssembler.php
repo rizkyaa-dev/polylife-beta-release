@@ -117,19 +117,6 @@ final class EcoContextAssembler
                 }
             }
         }
-        $entries = collect($entries)->reject(fn ($entry) => $selected->has($entry['message_id']))
-            ->map(fn ($entry) => ['entry' => $entry, 'score' => $this->relevance->score($entry['quote'], $terms)])
-            ->filter(fn (array $item) => $item['score'] > 0)
-            ->sortByDesc('score')
-            ->pluck('entry');
-        foreach ($entries as $entry) {
-            $candidate = $data;
-            unset($entry['source_hash']);
-            $candidate['quotes'][] = $entry;
-            if ($this->fits($candidate, $budget)) {
-                $data = $candidate;
-            }
-        }
         $assistantIds = $selected->where('role', 'assistant')->pluck('id');
         if ($assistantIds->isNotEmpty()) {
             $steps = AiChatRunStep::query()->where('kind', 'tool_call')->where('status', 'completed')->whereNotNull('private_payload')
@@ -145,15 +132,66 @@ final class EcoContextAssembler
                     );
                     $result = $this->science->toolResult($result, $alreadyIncluded);
                 }
+                $recordedAt = $step->created_at?->toIso8601String();
                 $candidate = $data;
-                $candidate['tool_facts'][] = ['tool' => $step->tool_name, 'recorded_at' => $step->created_at?->toIso8601String(), 'result' => $result];
+                $candidate['tool_facts'][] = ['tool' => $step->tool_name, 'recorded_at' => $recordedAt, 'result' => $result];
                 if ($this->fits($candidate, $budget)) {
                     $data = $candidate;
+                } elseif ($step->tool_name === AiScienceDelegation::TOOL_NAME && is_array($result)) {
+                    $fallback = $data;
+                    $fallback['tool_facts'][] = [
+                        'tool' => $step->tool_name,
+                        'recorded_at' => $recordedAt,
+                        'result' => $this->compactScienceFact($result),
+                    ];
+                    if ($this->fits($fallback, $budget)) {
+                        $data = $fallback;
+                    }
                 }
+            }
+        }
+        $entries = collect($entries)->reject(fn ($entry) => $selected->has($entry['message_id']))
+            ->map(fn ($entry) => ['entry' => $entry, 'score' => $this->relevance->score($entry['quote'], $terms)])
+            ->filter(fn (array $item) => $item['score'] > 0)
+            ->sortByDesc('score')
+            ->pluck('entry');
+        foreach ($entries as $entry) {
+            $candidate = $data;
+            unset($entry['source_hash']);
+            $candidate['quotes'][] = $entry;
+            if ($this->fits($candidate, $budget)) {
+                $data = $candidate;
             }
         }
 
         return $data['quotes'] === [] && $data['constraints'] === [] && $data['tool_facts'] === [] ? [] : $data;
+    }
+
+    /** @return array<string, mixed> */
+    private function compactScienceFact(array $result): array
+    {
+        $compact = array_filter([
+            'status' => $result['status'] ?? null,
+            'task_label' => $result['task_label'] ?? null,
+            'execution_mode' => $result['execution_mode'] ?? null,
+            'reported_runner' => $result['execution']['reported_runner'] ?? null,
+            'client_failure' => $result['execution']['client_failure'] ?? null,
+            'coverage' => $result['coverage'] ?? null,
+            'verification' => $result['result']['verification']['status'] ?? null,
+            'truncated' => true,
+        ], static fn (mixed $value): bool => $value !== null);
+
+        $values = $result['result']['values'] ?? null;
+        if (is_array($values)) {
+            $encoded = json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (mb_strlen($encoded) <= 700) {
+                $compact['values'] = $values;
+            } else {
+                $compact['values_omitted'] = true;
+            }
+        }
+
+        return $compact;
     }
 
     private function fits(array $value, int $budget): bool

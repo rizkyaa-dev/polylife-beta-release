@@ -220,9 +220,44 @@ class AiWorkspaceViewTest extends TestCase
             ->assertSee('data-code-download', false)
             ->assertSee('data-code-run', false)
             ->assertSee('data-code-preview', false)
+            ->assertSee('data-code-preview-shell-url="'.route('ai.code-preview').'"', false)
             ->assertSee('sandbox="allow-scripts"', false)
             ->assertDontSee('allow-same-origin', false)
             ->assertDontSee('<h1>Aman</h1>', false);
+    }
+
+    public function test_code_preview_shell_uses_isolated_cdn_csp_without_weakening_parent_workspace(): void
+    {
+        $user = User::factory()->create(['email_verified_at' => now(), 'account_status' => 'active']);
+
+        $parentResponse = $this->actingAs($user)->get(route('ai.workspace'))->assertOk();
+        $parentCsp = (string) $parentResponse->headers->get('Content-Security-Policy');
+        $this->assertStringNotContainsString('https://unpkg.com', $parentCsp);
+        $this->assertStringNotContainsString('https://cdn.jsdelivr.net', $parentCsp);
+
+        $shellResponse = $this->get(route('ai.code-preview'))
+            ->assertOk()
+            ->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertSee('polylife:preview-ready', false)
+            ->assertSee('polylife:preview-render', false);
+
+        $previewCsp = (string) $shellResponse->headers->get('Content-Security-Policy');
+        $this->assertStringContainsString("default-src 'none'", $previewCsp);
+        $this->assertStringContainsString("connect-src 'none'", $previewCsp);
+        $this->assertStringContainsString('img-src data: blob:', $previewCsp);
+        $this->assertStringContainsString("frame-src 'none'", $previewCsp);
+        $this->assertStringContainsString("object-src 'none'", $previewCsp);
+        $this->assertStringContainsString("form-action 'none'", $previewCsp);
+        $this->assertStringContainsString("base-uri 'none'", $previewCsp);
+        $this->assertStringContainsString("frame-ancestors 'self'", $previewCsp);
+        $this->assertStringContainsString('https://unpkg.com', $previewCsp);
+        $this->assertStringContainsString('https://cdn.jsdelivr.net', $previewCsp);
+        $this->assertStringContainsString('https://cdnjs.cloudflare.com', $previewCsp);
+        $this->assertStringContainsString('https://esm.sh', $previewCsp);
+        $this->assertStringNotContainsString("'unsafe-eval'", $previewCsp);
+        $this->assertStringNotContainsString('polyfill.io', $previewCsp);
+        $this->assertStringNotContainsString('raw.githubusercontent.com', $previewCsp);
     }
 
     public function test_workspace_resumes_an_active_run_with_inline_thinking_state(): void

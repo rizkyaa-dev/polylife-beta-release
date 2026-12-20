@@ -2,7 +2,9 @@ import { tokenDisplay } from './token-usage.js';
 import { initTokenCost } from './token-cost.js';
 import { initModeControl } from './mode-control.js';
 import { animateEffortSlider } from './effort-slider.js';
+import { createThinkingSync } from './thinking-sync.js';
 import { createConversationScroller } from './conversation-scroller.js';
+import { createTurnNavigator } from './turn-navigator.js';
 import { postJson, sendJson } from './transport';
 import { initHistory } from './history';
 import { initProposals, createProposal } from './proposals';
@@ -43,14 +45,22 @@ function initWorkspace(root) {
     const messages = root.querySelector('[data-ai-messages]');
     const list = root.querySelector('[data-ai-message-list]');
     const scroller = createConversationScroller(messages, list);
-    void renderMessageMath(list).then(scroller.refresh);
+    const turnNavigator = createTurnNavigator({
+        nav: root.querySelector('[data-ai-turn-nav]'),
+        viewport: messages,
+        list,
+    });
+    void renderMessageMath(list).then(() => {
+        scroller.refresh();
+        turnNavigator.refresh();
+    });
     const error = root.querySelector('[data-ai-error]');
     const errorText = error.querySelector('[data-ai-error-text]');
     const upgradeLink = error.querySelector('[data-ai-upgrade-link]');
     const sendIcon = send.querySelector('[data-ai-send-icon]');
     const stopIcon = send.querySelector('[data-ai-stop-icon]');
     const history = initHistory(root.dataset.workspaceUrl);
-    initThinkingControl(root);
+    const thinking = initThinkingControl(root);
     initSettingsEffortSlider(root);
     initModeControl(root);
     triggerComposerIntroGlow(form);
@@ -206,7 +216,10 @@ function initWorkspace(root) {
             for (const { owner, turn } of cancelled) {
                 const editError = owner.querySelector('[data-ai-edit-error]');
                 if (editError) editError.hidden = true;
-                if (!busy) turn.message?.remove();
+                if (!busy) {
+                    turn.message?.remove();
+                    turnNavigator.refresh();
+                }
             }
             root.dispatchEvent(new CustomEvent('ai:run-cancelled', { detail: { runId: cancellingRunId } }));
             if (!busy) {
@@ -249,10 +262,17 @@ function initWorkspace(root) {
         if (metadata.id) setMessageIdentity(message, metadata.id);
         if (metadata.branchId) message.dataset.branchId = metadata.branchId;
         if (metadata.preview) message.dataset.aiReplyPreview = '';
+        else message.dataset.messageTime = metadata.createdAt ?? new Date().toISOString();
         if (role === 'assistant' && metadata.run) appendProcess(message, metadata.run);
         proposals.forEach(proposal => message.querySelector('[data-message-proposals]').append(createProposal(root, proposal)));
         list.append(message);
-        if (role === 'assistant' && !metadata.preview) void renderMessageMath(message).then(scroller.refresh);
+        if (role === 'assistant' && !metadata.preview) {
+            void renderMessageMath(message).then(() => {
+                scroller.refresh();
+                turnNavigator.refresh();
+            });
+        }
+        if (!metadata.preview) turnNavigator.refresh();
         scroller.refresh();
         return message;
     };
@@ -303,7 +323,7 @@ function initWorkspace(root) {
             showError('Pengiriman sebelumnya belum diketahui hasilnya. Pulihkan percakapan dengan memuat ulang sebelum mengirim pesan berbeda. Draft tetap tersedia.');
             return;
         }
-        retryRequest ??= new PendingAiTurn(createRequestId(), prompt, sessionId, null, root.dataset.aiResponseMode);
+        retryRequest ??= new PendingAiTurn(createRequestId(), prompt, sessionId, null, root.dataset.aiResponseMode, thinking.getValue());
         pendingTurns.set(form, retryRequest);
         busy = true;
         hideError();
@@ -320,8 +340,10 @@ function initWorkspace(root) {
         resize();
         scrollToLatest();
         try {
+            thinking.markSubmitted();
             const data = await retryRequest.reconcile(payload => postJson(root.dataset.chatUrl,
                 { ...payload, stream_reply: true, science_client: typeof Worker === 'function' && Boolean(globalThis.crypto?.randomUUID) }));
+            thinking.confirmSubmitted(retryRequest.thinkingEffort);
             sessionId = data.session_id;
             root.dataset.sessionId = sessionId;
             history.update(sessionId, prompt.slice(0, 60));
@@ -348,9 +370,15 @@ function initWorkspace(root) {
         } catch (exception) {
             clearReplyPreview();
             removeThinking();
+            if (exception?.code === 'thinking_effort_not_allowed') {
+                thinking.rejectEntitlement(exception.message);
+            } else {
+                thinking.restorePending();
+            }
             if (isDefinitiveFailure(exception, Boolean(retryRequest?.accepted || retryRequest?.uncertain))) {
                 pendingTurns.delete(form);
                 userMessage.remove();
+                turnNavigator.refresh();
             }
             input.value = prompt;
             if (exception.name !== 'AbortError') {
@@ -372,9 +400,10 @@ function initWorkspace(root) {
         refresh: resize,
         onRunStatus,
         pendingTurns,
+        thinking,
         getSessionId: () => sessionId,
     });
-    initEarlierMessages(root, list, scroller);
+    initEarlierMessages(root, list, scroller, () => turnNavigator.refresh());
 
     const dialog = root.querySelector('[data-ai-settings]');
     let opener;
@@ -448,6 +477,7 @@ function initWorkspace(root) {
             if (isDefinitiveFailure(exception, true)) {
                 pendingTurns.delete(form);
                 pendingMessage?.remove();
+                turnNavigator.refresh();
             }
             input.value = pendingPrompt;
             if (exception.name !== 'AbortError') {
@@ -583,7 +613,7 @@ function initMessageInteractions(root, state) {
             error.hidden = false;
             return;
         }
-        turn ??= new PendingAiTurn(createRequestId(), prompt, null, null, root.dataset.aiResponseMode);
+        turn ??= new PendingAiTurn(createRequestId(), prompt, null, null, root.dataset.aiResponseMode, state.thinking?.getValue() ?? null);
         pendingTurns.set(form, turn);
 
         state.setBusy(true);
@@ -591,12 +621,15 @@ function initMessageInteractions(root, state) {
         form.querySelectorAll('button, textarea').forEach(control => { control.disabled = true; });
         error.hidden = true;
         try {
+            state.thinking?.markSubmitted();
             const url = root.dataset.editUrlTemplate.replace('__MESSAGE__', message.dataset.messageId);
             const accepted = await turn.reconcile(payload => sendJson(url, 'PATCH', {
                 message: payload.message, request_id: payload.request_id,
                 ...(payload.response_mode ? { response_mode: payload.response_mode } : {}),
+                ...(payload.thinking_effort ? { thinking_effort: payload.thinking_effort } : {}),
                 science_client: typeof Worker === 'function' && Boolean(globalThis.crypto?.randomUUID),
             }));
+            state.thinking?.confirmSubmitted(turn.thinkingEffort);
             state.refresh();
             const data = await waitForRun(root, accepted.run_id, state.onRunStatus);
             const workspaceUrl = new URL(root.dataset.workspaceUrl);
@@ -604,6 +637,11 @@ function initMessageInteractions(root, state) {
             window.location.assign(workspaceUrl);
             pendingTurns.delete(form);
         } catch (exception) {
+            if (exception?.code === 'thinking_effort_not_allowed') {
+                state.thinking?.rejectEntitlement(exception.message);
+            } else {
+                state.thinking?.restorePending();
+            }
             if (isDefinitiveFailure(exception, Boolean(turn.accepted || turn.uncertain))) pendingTurns.delete(form);
             if (exception.name !== 'AbortError') {
                 error.textContent = `${exception.message} Draft edit tetap tersedia.`;
@@ -649,7 +687,7 @@ async function activateBranch(root, branchId, button) {
     }
 }
 
-function initEarlierMessages(root, list, scroller) {
+function initEarlierMessages(root, list, scroller, onLoaded = () => {}) {
     list.addEventListener('click', async event => {
         const button = event.target.closest('[data-ai-load-earlier]');
         if (!button) return;
@@ -674,6 +712,7 @@ function initEarlierMessages(root, list, scroller) {
                     button.remove();
                 }
             });
+            onLoaded();
         } catch (exception) {
             button.disabled = false;
             button.textContent = 'Coba muat lagi';
@@ -764,8 +803,15 @@ function triggerComposerIntroGlow(form) {
 }
 
 function initThinkingControl(root) {
+    const noop = {
+        getValue: () => root.dataset.aiThinkingEffort || null,
+        markSubmitted: () => {},
+        confirmSubmitted: () => {},
+        restorePending: () => {},
+        rejectEntitlement: () => {},
+    };
     const control = root.querySelector('[data-ai-thinking]');
-    if (!control) return;
+    if (!control) return noop;
 
     const summary = control.querySelector('summary');
     const popover = control.querySelector('.ai-thinking-popover');
@@ -774,10 +820,10 @@ function initThinkingControl(root) {
     const options = [...control.querySelectorAll('[data-ai-thinking-option]')];
     const slider = control.querySelector('[data-ai-effort-slider]');
     const preview = control.querySelector('[data-ai-effort-preview]');
-    let currentValue = control.dataset.currentEffort;
+    const scope = root.dataset.modePreferenceScope;
+    const allowedValues = options.map(option => option.value);
     let saving = false;
     let dragging = false;
-    let pendingEffort = null;
     let paintedIndex = null;
 
     const optionLabel = value => {
@@ -814,12 +860,76 @@ function initThinkingControl(root) {
         slider.setAttribute('aria-valuetext', text);
         preview.textContent = text;
     };
+
+    const syncSelection = value => {
+        root.dataset.aiThinkingEffort = value;
+        root.querySelectorAll('input[name="thinking_effort"]').forEach(input => {
+            input.checked = input.value === value;
+        });
+        paintSlider(options.findIndex(option => option.value === value));
+        applyDisplayLabel(value);
+    };
+
+    const setStatus = (text, isError = false) => {
+        if (!status) return;
+        if (isError) status.dataset.error = 'true';
+        else status.removeAttribute('data-error');
+        status.textContent = text;
+    };
+
+    const sync = createThinkingSync({
+        storageKey: scope ? `polylife.ai.thinking.${scope}` : null,
+        initialValue: control.dataset.currentEffort,
+        maxAllowedValues: allowedValues,
+        syncUrl: root.dataset.thinkingUrl || '',
+        getCsrfToken: () => document.querySelector('meta[name="csrf-token"]')?.content ?? '',
+        sendPatch: async (url, value, signal) => {
+            saving = true;
+            syncActiveGlow();
+            control.setAttribute('aria-busy', 'true');
+            try {
+                return await sendJson(url, 'PATCH', { thinking_effort: value }, { signal });
+            } finally {
+                saving = false;
+                syncActiveGlow();
+                control.setAttribute('aria-busy', 'false');
+            }
+        },
+        sendBeacon: (url, value, csrfToken) => {
+            if (!globalThis.navigator?.sendBeacon || !csrfToken) return false;
+            const payload = new FormData();
+            payload.append('_token', csrfToken);
+            payload.append('_method', 'PATCH');
+            payload.append('thinking_effort', value);
+            return globalThis.navigator.sendBeacon(url, payload);
+        },
+        onStatus: text => setStatus(text, false),
+        onSaved: data => {
+            if (data?.thinking_effort) control.dataset.currentEffort = data.thinking_effort;
+            setStatus('Pilihan tersimpan.', false);
+        },
+        onRevert: (fallbackValue, message) => {
+            control.dataset.currentEffort = fallbackValue;
+            syncSelection(fallbackValue);
+            setStatus(message || 'Pilihan penalaran tidak tersedia untuk paketmu.', true);
+        },
+        onError: message => setStatus(message, true),
+    });
+
+    syncSelection(sync.getValue());
+
     slider?.addEventListener('pointerdown', () => {
         dragging = true;
         syncActiveGlow();
     });
     slider?.addEventListener('input', () => {
-        paintSlider(Number(slider.value));
+        const index = Number(slider.value);
+        paintSlider(index);
+        if (options[index]) {
+            const value = options[index].value;
+            root.dataset.aiThinkingEffort = value;
+            applyDisplayLabel(value);
+        }
         syncActiveGlow();
     });
     slider?.addEventListener('blur', endDrag);
@@ -837,66 +947,22 @@ function initThinkingControl(root) {
         endDrag();
     });
 
-    const syncSelection = value => {
-        root.querySelectorAll('input[name="thinking_effort"]').forEach(input => {
-            input.checked = input.value === value;
-        });
-        paintSlider(options.findIndex(option => option.value === value));
-    };
-    syncSelection(currentValue);
-
-    const flushPendingEffort = async initialValue => {
-        let nextValue = initialValue;
-        saving = true;
-        syncActiveGlow();
-        control.setAttribute('aria-busy', 'true');
-        status.removeAttribute('data-error');
-        status.textContent = 'Menyimpan pilihan…';
-
-        try {
-            while (nextValue !== null && nextValue !== currentValue) {
-                const targetValue = nextValue;
-                pendingEffort = null;
-                try {
-                    const data = await sendJson(root.dataset.thinkingUrl, 'PATCH', {
-                        thinking_effort: targetValue,
-                    });
-                    currentValue = data.thinking_effort;
-                    control.dataset.currentEffort = currentValue;
-                    if (pendingEffort === null) {
-                        label.textContent = data.label;
-                        summary.setAttribute('aria-label', `Atur tingkat thinking, saat ini ${data.label}`);
-                        syncSelection(currentValue);
-                        status.textContent = 'Pilihan tersimpan.';
-                    }
-                } catch (exception) {
-                    if (pendingEffort === null) {
-                        syncSelection(currentValue);
-                        applyDisplayLabel(currentValue);
-                        status.dataset.error = 'true';
-                        status.textContent = exception.message;
-                    }
-                }
-                nextValue = pendingEffort;
-            }
-        } finally {
-            pendingEffort = null;
-            saving = false;
-            syncActiveGlow();
-            control.setAttribute('aria-busy', 'false');
-        }
-    };
-
     options.forEach(option => option.addEventListener('change', () => {
         if (!option.checked) return;
-        applyDisplayLabel(option.value);
-        if (saving) {
-            pendingEffort = option.value;
-            return;
-        }
-        if (option.value === currentValue) return;
-        void flushPendingEffort(option.value);
+        syncSelection(option.value);
+        sync.select(option.value);
     }));
+
+    const flushOnLeave = () => {
+        sync.flushBeacon();
+    };
+    globalThis.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushOnLeave();
+    });
+    root.querySelector('[data-ai-settings] form')?.addEventListener('submit', () => {
+        sync.clearLocal();
+    });
 
     document.addEventListener('click', event => {
         if (control.open && !control.contains(event.target)) control.removeAttribute('open');
@@ -908,6 +974,17 @@ function initThinkingControl(root) {
             summary.focus();
         }
     });
+
+    return {
+        getValue: () => sync.getValue(),
+        markSubmitted: () => sync.markSubmitted(),
+        confirmSubmitted: sentValue => {
+            sync.confirmSubmitted(sentValue);
+            control.dataset.currentEffort = sync.getLastSyncedValue();
+        },
+        restorePending: () => sync.restorePending(),
+        rejectEntitlement: message => sync.rejectEntitlement(message),
+    };
 }
 
 function initTokenCounter(root, input) {
