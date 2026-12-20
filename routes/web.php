@@ -103,6 +103,9 @@ Route::prefix('workspace')->middleware(['auth', 'active-account', 'workspace-acc
     Route::resource('tugas', TugasController::class)
         ->middlewareFor(['store', 'update', 'destroy'], $userWriteMiddleware);
     Route::get('catatan/manage', [CatatanController::class, 'manage'])->name('catatan.manage');
+    Route::get('catatan/rail', [CatatanController::class, 'rail'])
+        ->middleware('throttle:120,1')
+        ->name('catatan.rail');
     Route::get('catatan/sampah', [CatatanController::class, 'trash'])->name('catatan.sampah');
     Route::post('catatan/bulk-trash', [CatatanController::class, 'bulkTrash'])->middleware($userWriteMiddleware)->name('catatan.bulk-trash');
     Route::post('catatan/bulk-restore', [CatatanController::class, 'bulkRestore'])->middleware($userWriteMiddleware)->name('catatan.bulk-restore');

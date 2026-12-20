@@ -432,3 +432,46 @@ test('thinking popover hides non-error save text visually and glows purple while
         /triggerComposerIntroGlow\(form\);/
     );
 });
+
+test('catatan index uses in-page workspace (read, create, edit, manage, trash) without modal popup overlay', () => {
+    const catatanIndex = readFileSync(new URL('../../resources/views/catatan/index.blade.php', import.meta.url), 'utf8');
+
+    // No modal overlay / backdrop popup
+    assert.doesNotMatch(catatanIndex, /role="dialog"/);
+    assert.doesNotMatch(catatanIndex, /aria-modal="true"/);
+    assert.doesNotMatch(catatanIndex, /data-reader-backdrop/);
+    assert.doesNotMatch(catatanIndex, /fixed inset-0 z-50/);
+    assert.doesNotMatch(catatanIndex, /backdrop-blur/);
+
+    // Responsive header & uniform stretched cards
+    assert.match(catatanIndex, /grid-cols-2\s+gap-2\s+sm:flex/);
+    assert.match(catatanIndex, /col-span-2\s+sm:col-span-1/);
+    assert.match(catatanIndex, /dark:text-indigo-200\s+dark:hover:border-indigo-400\/50/);
+    assert.match(catatanIndex, /data-catatan-grid[^>]*grid-cols-1[^>]*sm:grid-cols-2[^>]*xl:grid-cols-3\s+items-stretch/);
+    assert.doesNotMatch(catatanIndex, /xl:grid-cols-3\s+items-start/);
+    assert.match(catatanIndex, /\[data-catatan-grid\]\s*\{[^}]*grid-auto-flow:\s*row dense;/s);
+    assert.match(catatanIndex, /\[data-catatan-card\]\s*\{[^}]*height:\s*100%;[^}]*min-width:\s*0;/s);
+    assert.match(catatanIndex, /\[data-catatan-card\]\s+\.catatan-title\s*\{[^}]*line-height:\s*1\.375;[^}]*min-height:\s*2\.75em;/s);
+    assert.match(catatanIndex, /\[data-catatan-card\]\s+\.catatan-preview\s*\{[^}]*line-height:\s*1\.5rem;[^}]*min-height:\s*4\.5rem;/s);
+
+    // Unified in-page workspace views & soft-nav lifecycle hooks
+    assert.match(catatanIndex, /data-catatan-workspace/);
+    assert.match(catatanIndex, /data-manage-bar/);
+    assert.match(catatanIndex, /data-ws-trash-view/);
+    assert.match(catatanIndex, /data-pane-read/);
+    assert.match(catatanIndex, /data-pane-editor/);
+    assert.match(catatanIndex, /data-catatan-reader/);
+    assert.match(catatanIndex, /data-rail-url="\{\{\s*\$guestMode \? '' : route\('catatan\.rail'\)\s*\}\}"/);
+    assert.match(catatanIndex, /data-rail-search-form/);
+    assert.match(catatanIndex, /IntersectionObserver/);
+    assert.match(catatanIndex, /from-left/);
+    assert.match(catatanIndex, /from-right/);
+    assert.match(catatanIndex, /from-center/);
+    assert.match(catatanIndex, /MAX_CONTENT_CACHE\s*=\s*40/);
+    assert.match(catatanIndex, /MAX_RAIL_ITEMS\s*=\s*300/);
+    assert.match(catatanIndex, /cursor_tanggal/);
+    assert.doesNotMatch(catatanIndex, /void panel\.offsetWidth/);
+    assert.match(catatanIndex, /event\.key === 'Escape'/);
+    assert.match(catatanIndex, /polylife:before-swap/);
+    assert.match(catatanIndex, /polylife:page-init/);
+});

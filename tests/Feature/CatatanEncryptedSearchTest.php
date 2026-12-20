@@ -75,3 +75,175 @@ test('catatan permanent delete removes database row and search tokens', function
     expect(DB::table('catatans')->where('id', $catatan->id)->exists())->toBeFalse()
         ->and(DB::table('catatan_search_tokens')->where('catatan_id', $catatan->id)->exists())->toBeFalse();
 });
+
+test('catatan rail endpoint uses keyset cursor pagination without encrypted content and enforces user scope', function () {
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+
+    foreach (range(1, 18) as $i) {
+        Catatan::query()->create([
+            'user_id' => $owner->id,
+            'judul' => $i === 12 ? 'Agenda Khusus Epsilon' : sprintf('Catatan #%02d', $i),
+            'isi' => $i === 3 ? 'Rahasia kuantum relativistik unik.' : 'Isi standar catatan.',
+            'preview_isi' => '',
+            'tanggal' => sprintf('2026-05-%02d', $i),
+            'status_sampah' => false,
+        ]);
+    }
+
+    Catatan::query()->create([
+        'user_id' => $owner->id,
+        'judul' => 'Catatan Sampah Tersembunyi',
+        'isi' => 'Rahasia kuantum relativistik sampah.',
+        'preview_isi' => '',
+        'tanggal' => '2026-05-20',
+        'status_sampah' => true,
+    ]);
+
+    Catatan::query()->create([
+        'user_id' => $other->id,
+        'judul' => 'Catatan Milik Orang Lain',
+        'isi' => 'Rahasia kuantum relativistik asing.',
+        'preview_isi' => '',
+        'tanggal' => '2026-05-21',
+        'status_sampah' => false,
+    ]);
+
+    $page1 = $this->actingAs($owner)
+        ->getJson(route('catatan.rail'))
+        ->assertOk()
+        ->assertJsonCount(15, 'data')
+        ->assertJsonPath('meta.per_page', 15)
+        ->assertJsonPath('meta.has_more', true);
+
+    $firstItem = $page1->json('data.0');
+    $nextCursor = $page1->json('meta.next_cursor');
+    expect($firstItem)->toHaveKeys(['id', 'judul', 'tanggal', 'tanggal_label', 'show_url', 'edit_url', 'destroy_url'])
+        ->and($firstItem)->not->toHaveKey('isi')
+        ->and($firstItem['judul'])->toBe('Catatan #18')
+        ->and($nextCursor)->toBeArray()
+        ->and($nextCursor['tanggal'])->toBe('2026-05-04');
+
+    $this->actingAs($owner)
+        ->getJson(route('catatan.rail', [
+            'cursor_tanggal' => $nextCursor['tanggal'],
+            'cursor_id' => $nextCursor['id'],
+        ]))
+        ->assertOk()
+        ->assertJsonCount(3, 'data')
+        ->assertJsonPath('data.0.judul', 'Catatan #03')
+        ->assertJsonPath('meta.has_more', false)
+        ->assertJsonPath('meta.next_cursor', null);
+
+    $this->actingAs($owner)
+        ->getJson(route('catatan.rail', ['q' => 'kuantum relativistik']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.judul', 'Catatan #03')
+        ->assertJsonPath('meta.has_more', false);
+
+    $this->actingAs($owner)
+        ->getJson(route('catatan.rail', ['q' => 'Epsilon']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.judul', 'Agenda Khusus Epsilon');
+
+    // Malformed cursor falls back safely to first page
+    $this->actingAs($owner)
+        ->getJson(route('catatan.rail', ['cursor_tanggal' => 'bad-date', 'cursor_id' => -5]))
+        ->assertOk()
+        ->assertJsonCount(15, 'data')
+        ->assertJsonPath('data.0.judul', 'Catatan #18');
+});
+
+test('catatan supports in-page JSON create, update, bulk trash, restore, force delete, and filtered rail scopes', function () {
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+
+    $createRes = $this->actingAs($owner)
+        ->postJson(route('catatan.store'), [
+            'judul' => 'Alpha In-Page',
+            'tanggal' => '2026-06-01',
+            'isi' => 'Isi awal catatan in-page yang terenkripsi.',
+            'show_preview' => true,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('data.judul', 'Alpha In-Page')
+        ->assertJsonPath('data.show_preview', true)
+        ->assertJsonPath('trash_count', 0);
+
+    $id = (int) $createRes->json('data.id');
+    $catatan = Catatan::query()->findOrFail($id);
+
+    $this->actingAs($owner)
+        ->putJson(route('catatan.update', $catatan), [
+            'judul' => 'Beta Updated',
+            'tanggal' => '2026-06-02',
+            'isi' => 'Isi catatan setelah diperbarui secara in-page.',
+            'show_preview' => true,
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.judul', 'Beta Updated')
+        ->assertJsonPath('data.isi', 'Isi catatan setelah diperbarui secara in-page.');
+
+    // Another user cannot mutate via JSON
+    $this->actingAs($other)
+        ->putJson(route('catatan.update', $catatan), [
+            'judul' => 'Hacked',
+            'tanggal' => '2026-06-02',
+            'isi' => 'Tidak boleh.',
+        ])
+        ->assertForbidden();
+
+    // Filtered grid preview never leaks raw isi
+    $filtered = $this->actingAs($owner)
+        ->getJson(route('catatan.rail', [
+            'with_preview' => 1,
+            'sort' => 'title_asc',
+            'date_from' => '2026-06-01',
+            'date_to' => '2026-06-05',
+        ]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.judul', 'Beta Updated');
+
+    expect($filtered->json('data.0'))->toHaveKey('preview_isi')
+        ->and($filtered->json('data.0'))->not->toHaveKey('isi');
+
+    // Trash via bulkTrash JSON
+    $this->actingAs($owner)
+        ->postJson(route('catatan.bulk-trash'), [
+            'catatan_ids' => [$id],
+        ])
+        ->assertOk()
+        ->assertJsonPath('affected', 1)
+        ->assertJsonPath('trash_count', 1);
+
+    // Trash scope lists it
+    $this->actingAs($owner)
+        ->getJson(route('catatan.rail', ['scope' => 'trash', 'with_preview' => 1]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $id)
+        ->assertJsonPath('data.0.status_sampah', true);
+
+    // Restore via JSON
+    $this->actingAs($owner)
+        ->patchJson(route('catatan.restore', $catatan))
+        ->assertOk()
+        ->assertJsonPath('trash_count', 0)
+        ->assertJsonPath('data.status_sampah', false);
+
+    // Soft delete then permanent delete via JSON
+    $this->actingAs($owner)
+        ->deleteJson(route('catatan.destroy', $catatan))
+        ->assertOk()
+        ->assertJsonPath('trash_count', 1);
+
+    $this->actingAs($owner)
+        ->deleteJson(route('catatan.force-delete', $catatan))
+        ->assertOk()
+        ->assertJsonPath('trash_count', 0);
+
+    expect(Catatan::query()->whereKey($id)->exists())->toBeFalse();
+});
