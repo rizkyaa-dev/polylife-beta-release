@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -37,6 +38,16 @@ class SyncService {
   static Future<void> Function(int userId, Map<String, dynamic> reminder)?
   onTodoReminderChanged;
   static Future<void> Function(int userId)? onRemindersSynced;
+  static final StreamController<int> _conflictEvents =
+      StreamController<int>.broadcast();
+
+  static Stream<int> get conflictEvents => _conflictEvents.stream;
+
+  static void notifyConflictsChanged(int userId) {
+    if (userId > 0 && !_conflictEvents.isClosed) {
+      _conflictEvents.add(userId);
+    }
+  }
 
   static String? lastPullError(int userId) => _lastPullErrors[userId];
 
@@ -167,6 +178,10 @@ class SyncService {
     for (final alarm in alarms) {
       await onTodoReminderChanged?.call(userId, alarm);
     }
+    if (entityType == 'reminder') {
+      await onRemindersSynced?.call(userId);
+    }
+    notifyConflictsChanged(userId);
   });
 
   Future<void> resolveConflictKeepLocal(
@@ -201,8 +216,297 @@ class SyncService {
         whereArgs: [...target.args, SyncStatus.conflict.wireName],
       );
     });
-    if (changed > 0) await _pushPending(userId);
+    if (changed > 0) {
+      try {
+        await _pushPending(userId);
+      } finally {
+        notifyConflictsChanged(userId);
+      }
+    }
   });
+
+  Future<List<SyncConflictItem>> listConflicts(int userId) async {
+    if (userId <= 0) return const [];
+    final db = await _database;
+    final outboxRows = await db.query(
+      'sync_outbox',
+      where: 'user_id = ? AND status = ?',
+      whereArgs: [userId, SyncStatus.conflict.wireName],
+      orderBy: 'updated_at DESC',
+    );
+    if (outboxRows.isEmpty) return const [];
+
+    final items = <SyncConflictItem>[];
+    for (final op in outboxRows) {
+      final entityType = op['entity_type']?.toString() ?? '';
+      final localUuid = op['entity_local_uuid']?.toString() ?? '';
+      final table = _tableForEntity(entityType);
+      if (table == null || localUuid.isEmpty) continue;
+
+      final localRows = await db.query(
+        table,
+        where: 'user_id = ? AND local_uuid = ?',
+        whereArgs: [userId, localUuid],
+        limit: 1,
+      );
+      final local = localRows.firstOrNull;
+      final summary = _summarizeLocalConflict(entityType, local);
+      items.add(
+        SyncConflictItem(
+          operationId: op['operation_id']?.toString() ?? '',
+          entityType: entityType,
+          entityLocalUuid: localUuid,
+          entityServerId: (op['entity_server_id'] as num?)?.toInt(),
+          action: op['action']?.toString() ?? 'update',
+          baseServerVersion: (op['base_server_version'] as num?)?.toInt(),
+          serverVersion: math.max(
+            _toInt(local?['server_version']),
+            _toInt(op['base_server_version']),
+          ),
+          title: summary.title,
+          subtitle: summary.subtitle,
+          localDetail: summary.detail,
+          errorMessage: op['error_message']?.toString(),
+          updatedAt: op['updated_at']?.toString() ?? '',
+          localHiddenPreview: summary.hiddenPreview,
+        ),
+      );
+    }
+    return items;
+  }
+
+  Future<String?> latestOutboxStatus(
+    int userId,
+    String entityType,
+    String localUuid,
+  ) async {
+    if (userId <= 0 || localUuid.isEmpty) return null;
+    final db = await _database;
+    final rows = await db.query(
+      'sync_outbox',
+      columns: ['status'],
+      where: SyncTarget.outboxWhere,
+      whereArgs: [userId, entityType, localUuid],
+      orderBy: 'updated_at DESC',
+      limit: 1,
+    );
+    return rows.firstOrNull?['status']?.toString();
+  }
+
+  Future<SyncConflictServerSummary> fetchConflictServerSummary(
+    int userId,
+    String entityType,
+    String localUuid, {
+    bool hidePreview = false,
+  }) async {
+    final target = SyncTarget(userId, entityType, localUuid);
+    final response = await _client.get(target.lookupPath);
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      await _notifyAuthRequired(
+        userId,
+        response.statusCode,
+        'Sesi berakhir. Silakan login kembali.',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw const FormatException('Data server belum dapat dimuat.');
+    }
+    final data = _decodeMap(response.body)['data'];
+    final record = data is Map ? data['record'] : null;
+    if (record is! Map) {
+      throw const FormatException('Data server tidak lengkap.');
+    }
+    final map = Map<String, dynamic>.from(record);
+    final deleted =
+        map['purged'] == true ||
+        (map['deleted_at']?.toString() ?? '').isNotEmpty;
+    final serverVersion = _toInt(map['server_version']);
+    final updatedAt = map['updated_at']?.toString() ?? '';
+
+    if (deleted) {
+      return SyncConflictServerSummary(
+        title: map['purged'] == true
+            ? 'Dihapus permanen di server'
+            : 'Dihapus di server',
+        detail: 'Versi terbaru sudah tidak tersedia di daftar aktif.',
+        serverVersion: serverVersion,
+        deleted: true,
+        updatedAt: updatedAt,
+      );
+    }
+
+    switch (entityType) {
+      case 'catatan':
+        final showPreview = !hidePreview && _toBool(map['show_preview']);
+        final judul = map['judul']?.toString().trim() ?? '';
+        final inTrash = _toBool(map['status_sampah']);
+        final tanggal = map['tanggal']?.toString() ?? '';
+        final parts = <String>[
+          if (tanggal.isNotEmpty) tanggal,
+          if (inTrash) 'Di sampah' else 'Aktif',
+          if (!showPreview) 'Pratinjau disembunyikan',
+        ];
+        return SyncConflictServerSummary(
+          title: judul.isEmpty ? 'Catatan tanpa judul' : judul,
+          detail: parts.join(' · '),
+          serverVersion: serverVersion,
+          deleted: false,
+          hiddenPreview: !showPreview,
+          updatedAt: updatedAt,
+        );
+      case 'keuangan':
+        final deskripsi = map['deskripsi']?.toString().trim() ?? '';
+        final kategori = map['kategori']?.toString().trim() ?? '';
+        final jenis = map['jenis']?.toString() ?? '';
+        final nominal = _toDouble(map['nominal']).toStringAsFixed(0);
+        final tanggal = map['tanggal']?.toString() ?? '';
+        return SyncConflictServerSummary(
+          title: deskripsi.isNotEmpty
+              ? deskripsi
+              : (kategori.isNotEmpty ? kategori : 'Transaksi'),
+          detail: '$jenis · Rp $nominal${tanggal.isNotEmpty ? ' · $tanggal' : ''}',
+          serverVersion: serverVersion,
+          deleted: false,
+          updatedAt: updatedAt,
+        );
+      case 'todolist':
+        final done = _toBool(map['status']);
+        final reminderAt = map['reminder_at']?.toString() ?? '';
+        return SyncConflictServerSummary(
+          title: (map['nama_item']?.toString().trim().isNotEmpty == true)
+              ? map['nama_item'].toString().trim()
+              : 'To-Do',
+          detail: '${done ? 'Selesai' : 'Aktif'}${reminderAt.isNotEmpty ? ' · $reminderAt' : ''}',
+          serverVersion: serverVersion,
+          deleted: false,
+          updatedAt: updatedAt,
+        );
+      case 'jadwal':
+        final startAt = map['start_at']?.toString() ?? '';
+        final location = map['location']?.toString().trim() ?? '';
+        return SyncConflictServerSummary(
+          title: (map['title']?.toString().trim().isNotEmpty == true)
+              ? map['title'].toString().trim()
+              : 'Jadwal',
+          detail: [
+            if (startAt.isNotEmpty) startAt,
+            if (location.isNotEmpty) location,
+          ].join(' · '),
+          serverVersion: serverVersion,
+          deleted: false,
+          updatedAt: updatedAt,
+        );
+      case 'reminder':
+        final active = _toBool(map['active']);
+        final scheduled = map['scheduled_label']?.toString().isNotEmpty == true
+            ? map['scheduled_label'].toString()
+            : (map['scheduled_at']?.toString() ?? '');
+        return SyncConflictServerSummary(
+          title: (map['title']?.toString().trim().isNotEmpty == true)
+              ? map['title'].toString().trim()
+              : 'Pengingat',
+          detail: '${active ? 'Aktif' : 'Nonaktif'}${scheduled.isNotEmpty ? ' · $scheduled' : ''}',
+          serverVersion: serverVersion,
+          deleted: false,
+          updatedAt: updatedAt,
+        );
+      default:
+        return SyncConflictServerSummary(
+          title: 'Versi server',
+          detail: updatedAt,
+          serverVersion: serverVersion,
+          deleted: false,
+          updatedAt: updatedAt,
+        );
+    }
+  }
+
+  ({String title, String subtitle, String detail, bool hiddenPreview})
+  _summarizeLocalConflict(String entityType, Map<String, Object?>? local) {
+    if (local == null) {
+      return (
+        title: 'Item lokal',
+        subtitle: 'Data lokal tidak ditemukan',
+        detail: '',
+        hiddenPreview: false,
+      );
+    }
+    switch (entityType) {
+      case 'catatan':
+        final judul = local['judul']?.toString().trim() ?? '';
+        final tanggal = local['tanggal']?.toString() ?? '';
+        final inTrash = local['status_sampah'] == 1;
+        final showPreview = local['show_preview'] == 1;
+        final parts = <String>[
+          if (tanggal.isNotEmpty) tanggal,
+          if (inTrash) 'Di sampah' else 'Aktif',
+          if (!showPreview) 'Pratinjau disembunyikan',
+        ];
+        return (
+          title: judul.isEmpty ? 'Catatan tanpa judul' : judul,
+          subtitle: tanggal.isNotEmpty ? tanggal : 'Catatan',
+          detail: parts.join(' · '),
+          hiddenPreview: !showPreview,
+        );
+      case 'keuangan':
+        final deskripsi = local['deskripsi']?.toString().trim() ?? '';
+        final kategori = local['kategori']?.toString().trim() ?? '';
+        final jenis = local['jenis']?.toString() ?? '';
+        final nominal = _toDouble(local['nominal']).toStringAsFixed(0);
+        final tanggal = local['tanggal']?.toString() ?? '';
+        return (
+          title: deskripsi.isNotEmpty
+              ? deskripsi
+              : (kategori.isNotEmpty ? kategori : 'Transaksi'),
+          subtitle: '$jenis · Rp $nominal',
+          detail: '$jenis · Rp $nominal${tanggal.isNotEmpty ? ' · $tanggal' : ''}',
+          hiddenPreview: false,
+        );
+      case 'todolist':
+        final title = local['title']?.toString().trim() ?? '';
+        final done = local['completed'] == 1;
+        final dueAt = local['due_at']?.toString() ?? '';
+        return (
+          title: title.isNotEmpty ? title : 'To-Do',
+          subtitle: done ? 'Selesai' : 'Aktif',
+          detail: '${done ? 'Selesai' : 'Aktif'}${dueAt.isNotEmpty ? ' · $dueAt' : ''}',
+          hiddenPreview: false,
+        );
+      case 'jadwal':
+        final title = local['title']?.toString().trim() ?? '';
+        final startAt = local['start_at']?.toString() ?? '';
+        final location = local['location']?.toString().trim() ?? '';
+        return (
+          title: title.isNotEmpty ? title : 'Jadwal',
+          subtitle: startAt.isNotEmpty ? startAt : 'Jadwal',
+          detail: [
+            if (startAt.isNotEmpty) startAt,
+            if (location.isNotEmpty) location,
+          ].join(' · '),
+          hiddenPreview: false,
+        );
+      case 'reminder':
+        final title = local['title']?.toString().trim() ?? '';
+        final active = local['active'] == 1;
+        final label = local['scheduled_label']?.toString() ?? '';
+        final scheduled = label.isNotEmpty
+            ? label
+            : (local['scheduled_at']?.toString() ?? '');
+        return (
+          title: title.isNotEmpty ? title : 'Pengingat',
+          subtitle: scheduled.isNotEmpty ? scheduled : 'Pengingat',
+          detail: '${active ? 'Aktif' : 'Nonaktif'}${scheduled.isNotEmpty ? ' · $scheduled' : ''}',
+          hiddenPreview: false,
+        );
+      default:
+        return (
+          title: 'Item lokal',
+          subtitle: entityType,
+          detail: '',
+          hiddenPreview: false,
+        );
+    }
+  }
 
   Future<void> _serialize(int userId, Future<void> Function() action) {
     if (userId <= 0) return Future<void>.value();
@@ -398,6 +702,7 @@ class SyncService {
           : null;
       final receipts = SyncReceipts(rawOps);
 
+      var sawConflict = false;
       await (await _database).transaction((txn) async {
         for (final op in operations) {
           final operationId = op.operationId;
@@ -431,6 +736,7 @@ class SyncService {
               result: result,
             );
           } else if (status == 'conflict') {
+            sawConflict = true;
             await _handleConflictOperationResult(
               txn,
               userId: userId,
@@ -475,6 +781,9 @@ class SyncService {
           }
         }
       });
+      if (sawConflict) {
+        notifyConflictsChanged(userId);
+      }
       return _BatchOutcome.progressed;
     } catch (_) {
       await _markRowsFailedWithBackoff(
