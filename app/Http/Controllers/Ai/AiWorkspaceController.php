@@ -98,9 +98,9 @@ class AiWorkspaceController extends Controller
         $latestRunTokens = $latestRun ? AiTokenUsageSummary::run($latestRun)
             : ['prompt' => 0, 'completion' => 0, 'total' => 0, 'status' => 'unknown'];
 
-        $welcomePrompt = $currentSession === null
-            ? $this->welcomeGreeting->promptFor($user)
-            : AiWelcomeGreetingService::DEFAULT_PROMPT;
+        $welcome = $currentSession === null
+            ? $this->welcomeGreeting->resolveFor($user)
+            : ['key' => AiWelcomeGreetingService::DEFAULT_KEY, 'text' => AiWelcomeGreetingService::DEFAULT_PROMPT];
 
         return view('ai.workspace', [
             'assistant' => $assistant,
@@ -117,7 +117,8 @@ class AiWorkspaceController extends Controller
                 ? $this->scienceCacheScope->forUser((int) $user->id) : null,
             'hasEarlierMessages' => isset($lineage) && $lineage->count() > 100,
             'aiEntitlement' => $this->entitlementResolver->summaryFor($user),
-            'welcomePrompt' => $welcomePrompt,
+            'welcomePrompt' => $welcome['text'],
+            'welcomePromptKey' => $welcome['key'],
         ]);
     }
 

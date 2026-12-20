@@ -61,10 +61,13 @@ class AiAgentOrchestrator
     }
 
     /** @return array{session: AiChatSession, branch: AiChatBranch, user_message: AiChatMessage, run: AiChatRun} */
-    public function enqueue(User $user, string $userPrompt, ?int $sessionId = null, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, bool $streamReply = false, ?ThinkingEffort $thinkingEffort = null): array
+    public function enqueue(User $user, string $userPrompt, ?int $sessionId = null, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, bool $streamReply = false, ?ThinkingEffort $thinkingEffort = null, ?string $welcomePromptKey = null): array
     {
         $turn = $this->branchService->beginTurn($user, $userPrompt, $sessionId, requestId: $requestId, scienceClient: $scienceClient, responseMode: $responseMode, streamReply: $streamReply);
         if ($turn['is_new'] ?? true) {
+            if ($sessionId === null && ($turn['parent_id'] ?? null) === null && AiWelcomeGreetingService::isValidKey($welcomePromptKey) && $welcomePromptKey !== AiWelcomeGreetingService::DEFAULT_KEY) {
+                $turn['run']->update(['welcome_prompt_key' => $welcomePromptKey]);
+            }
             $this->persistThinkingEffort($user, $thinkingEffort);
             $this->dispatchTurn($turn['run'], $user);
         }

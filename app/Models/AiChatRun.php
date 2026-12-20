@@ -15,6 +15,7 @@ class AiChatRun extends Model
         'request_id',
         'science_client',
         'stream_reply',
+        'welcome_prompt_key',
         'science_execution_id',
         'claim_token',
         'request_fingerprint',

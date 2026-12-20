@@ -38,6 +38,13 @@ Anggaran tool untuk respons ini sudah habis dan tidak ada tool lagi yang tersedi
 PROMPT;
     }
 
+    public function welcomePromptSection(?string $welcomePromptKey): string
+    {
+        $section = AiWelcomeGreetingService::systemInstructionFor($welcomePromptKey);
+
+        return $section !== null ? "\n\n".$section : '';
+    }
+
     public function buildEco(User $user, UserAiAssistant $assistant, string $delegationInstructions, bool $compact = false): string
     {
         // Stable rules precede changing identity/time data to preserve cacheable prefixes.

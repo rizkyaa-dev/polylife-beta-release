@@ -16,7 +16,7 @@ export function terminalRunError(message, cancelled = false) {
 
 /** A turn keeps its original identity until acceptance and completion are reconciled. */
 export class PendingAiTurn {
-    constructor(id, prompt, sessionId, accepted = null, responseMode = 'default', thinkingEffort = null) {
+    constructor(id, prompt, sessionId, accepted = null, responseMode = 'default', thinkingEffort = null, welcomePromptKey = null) {
         this.id = id;
         this.prompt = prompt;
         this.sessionId = sessionId;
@@ -25,6 +25,7 @@ export class PendingAiTurn {
         this.message = null;
         this.responseMode = responseMode === 'eco' ? 'eco' : 'default';
         this.thinkingEffort = thinkingEffort || null;
+        this.welcomePromptKey = sessionId == null && welcomePromptKey ? welcomePromptKey : null;
     }
 
     payload() {
@@ -32,6 +33,7 @@ export class PendingAiTurn {
             message: this.prompt, session_id: this.sessionId, request_id: this.id,
             ...(this.responseMode === 'eco' ? { response_mode: 'eco' } : {}),
             ...(this.thinkingEffort ? { thinking_effort: this.thinkingEffort } : {}),
+            ...(this.sessionId == null && this.welcomePromptKey ? { welcome_prompt_key: this.welcomePromptKey } : {}),
         };
     }
 

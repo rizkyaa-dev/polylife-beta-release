@@ -76,6 +76,9 @@ final class AiTurnPreparer
             $codingDelegationEnabled,
             $isCompactEco
         );
+        if ($turn['parent_id'] === null && is_string($run->welcome_prompt_key)) {
+            $systemInstruction .= $this->instructionBuilder->welcomePromptSection($run->welcome_prompt_key);
+        }
 
         $minimumOutputTokens = $codingDelegationEnabled
             ? 0

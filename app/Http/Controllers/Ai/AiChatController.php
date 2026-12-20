@@ -8,6 +8,7 @@ use App\Services\Ai\ActionProposalExecutor;
 use App\Services\Ai\AiActionReceiptPresenter;
 use App\Services\Ai\AiAgentOrchestrator;
 use App\Services\Ai\AiMessageLimits;
+use App\Services\Ai\AiWelcomeGreetingService;
 use App\Services\Ai\AiRunStateManager;
 use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Enums\ThinkingEffort;
@@ -58,6 +59,9 @@ class AiChatController extends Controller
             'stream_reply' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
             'thinking_effort' => ['sometimes', 'nullable', Rule::enum(ThinkingEffort::class)],
+            'welcome_prompt_key' => $mobile
+                ? ['prohibited']
+                : ['sometimes', 'nullable', 'string', Rule::in(AiWelcomeGreetingService::allowedKeys())],
             'session_id' => [
                 'nullable',
                 'integer',
@@ -77,6 +81,10 @@ class AiChatController extends Controller
                 $this->entitlementGuard->assertThinkingEffortAllowed($request->user(), $thinkingEffort);
             }
 
+            $welcomePromptKey = ($validated['session_id'] ?? null) === null
+                ? ($validated['welcome_prompt_key'] ?? null)
+                : null;
+
             $result = $this->orchestrator->enqueue(
                 $request->user(),
                 $validated['message'],
@@ -87,7 +95,8 @@ class AiChatController extends Controller
                     : (bool) ($validated['science_client'] ?? false),
                 $responseMode,
                 streamReply: (bool) ($validated['stream_reply'] ?? false),
-                thinkingEffort: $thinkingEffort
+                thinkingEffort: $thinkingEffort,
+                welcomePromptKey: $welcomePromptKey
             );
 
             return response()->json($this->acceptedResponse($result), 202);

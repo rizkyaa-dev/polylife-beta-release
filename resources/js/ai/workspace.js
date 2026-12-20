@@ -323,7 +323,15 @@ function initWorkspace(root) {
             showError('Pengiriman sebelumnya belum diketahui hasilnya. Pulihkan percakapan dengan memuat ulang sebelum mengirim pesan berbeda. Draft tetap tersedia.');
             return;
         }
-        retryRequest ??= new PendingAiTurn(createRequestId(), prompt, sessionId, null, root.dataset.aiResponseMode, thinking.getValue());
+        retryRequest ??= new PendingAiTurn(
+            createRequestId(),
+            prompt,
+            sessionId,
+            null,
+            root.dataset.aiResponseMode,
+            thinking.getValue(),
+            sessionId === null ? (root.dataset.aiWelcomeKey || null) : null
+        );
         pendingTurns.set(form, retryRequest);
         busy = true;
         hideError();
@@ -346,6 +354,7 @@ function initWorkspace(root) {
             thinking.confirmSubmitted(retryRequest.thinkingEffort);
             sessionId = data.session_id;
             root.dataset.sessionId = sessionId;
+            delete root.dataset.aiWelcomeKey;
             history.update(sessionId, prompt.slice(0, 60));
             const acceptedUrl = new URL(root.dataset.workspaceUrl);
             acceptedUrl.searchParams.set('session', sessionId);
