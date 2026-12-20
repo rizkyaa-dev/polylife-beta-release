@@ -999,7 +999,10 @@ class AiAgentTest extends TestCase
         $this->assertSame([], $client->tools[1]);
         $this->assertCount(1, $client->requests[0]);
         $this->assertCount(1, $client->requests[1]);
-        $this->assertSame('Buatkan HTML standalone untuk coffee shop.', $client->requests[0][0]->content);
+        $this->assertMatchesRegularExpression(
+            '/^Buatkan HTML standalone untuk coffee shop\.\n\n\[Waktu saat ini: \d{2}:\d{2} [^\]]+\]$/',
+            $client->requests[0][0]->content
+        );
         $this->assertStringContainsString('delegated_coding_request', $client->requests[1][0]->content);
         $this->assertStringContainsString('DELEGASI CODING WAJIB', $client->systemInstructions[0]);
         $this->assertStringContainsString('coding agent khusus', $client->systemInstructions[1]);

@@ -43,7 +43,7 @@ final class ClientComputationAgentTest extends TestCase
         $request = ['problem' => 'Add one', 'original_problem' => 'Add 1 to 2; output value'];
         $plan = $agent->planLocal($request, new LlmRequestOptions(ThinkingEffort::Low, 30));
         $this->assertSame('ready', $plan['status']);
-        $this->assertSame('kernel_disabled', $plan['routing_reason']);
+        $this->assertSame('server_tiers_disabled', $plan['routing_reason']);
         $this->assertSame(2, $plan['planning_attempts']);
         $this->assertCount(2, $client->envelopes);
         $this->assertSame($request, $client->envelopes[1]['request']);
