@@ -181,7 +181,7 @@ new class extends Component
                     </div>
                 @endif
             </div>
-            <div class="flex-1 space-y-3">
+            <div class="min-w-0 flex-1 space-y-3">
                 <div>
                     <p class="text-sm font-semibold text-gray-900 dark:text-slate-100">Foto profil</p>
                     <p class="text-xs text-gray-500 dark:text-slate-400">PNG, JPG, atau WebP. Dipotong dan dikompres sebelum diunggah.</p>
@@ -212,7 +212,7 @@ new class extends Component
             </div>
         </div>
 
-        <div class="grid gap-4 md:grid-cols-2">
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
                 <x-input-label for="display_name" value="Nama tampilan" />
                 <x-text-input wire:model="display_name" id="display_name" type="text" class="mt-1 block w-full" maxlength="100" autocomplete="nickname" />
@@ -304,7 +304,7 @@ new class extends Component
 
             <div class="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
                 <label class="flex cursor-pointer items-center justify-between gap-4">
-                    <div class="flex-1">
+                    <div class="min-w-0 flex-1">
                         <p class="text-sm font-semibold text-gray-900 dark:text-slate-100">Hari Libur Nasional Otomatis</p>
                         <p class="text-xs text-gray-500 dark:text-slate-400">Otomatis tandai tanggal merah resmi pemerintah sebagai hari libur di kalender.</p>
                     </div>

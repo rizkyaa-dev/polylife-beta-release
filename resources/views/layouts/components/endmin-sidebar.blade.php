@@ -56,13 +56,15 @@
 
 <aside id="app-sidebar"
     class="bg-white/95 text-slate-600 w-64 h-screen fixed inset-y-0 left-0 z-30 px-5 py-6 flex flex-col border-r border-slate-100/70 shadow-[0_10px_40px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:bg-slate-950/80 dark:text-slate-200 dark:border-slate-900/80">
-    <div class="flex items-center gap-3 mb-8 h-12 sidebar-brand-wrapper transition-all duration-300">
+    <div class="flex shrink-0 items-center gap-3 mb-8 h-12 sidebar-brand-wrapper transition-all duration-300">
         <div class="sidebar-brand-icon hidden h-10 w-10 rounded-2xl bg-indigo-500/90 text-white font-semibold grid place-items-center">PL</div>
         <div class="flex flex-col">
             <span class="text-2xl font-extrabold sidebar-brand-text text-slate-900 dark:text-white">PolyLife</span>
             <span class="text-xs tracking-[0.35em] uppercase text-slate-400 dark:text-slate-500 sidebar-brand-text">Super Admin</span>
         </div>
     </div>
+
+    <button type="button" class="ai-mobile-sidebar-close ai-icon-button" data-mobile-sidebar-close aria-label="Tutup menu"><x-ai.icon name="close" /></button>
 
     <nav class="space-y-1 flex-1 pb-6">
         @foreach ($navigation as $item)
@@ -84,7 +86,7 @@
         @endforeach
     </nav>
 
-    <div class="sidebar-footer mt-auto border-t border-slate-100/60 dark:border-slate-900/60 pt-5 flex flex-col gap-4">
+    <div class="sidebar-footer shrink-0 mt-auto border-t border-slate-100/60 dark:border-slate-900/60 pt-5 flex flex-col gap-4">
         <div class="flex items-center gap-3 min-w-0 sidebar-user">
             <div class="sidebar-user-avatar h-10 w-10 rounded-2xl bg-indigo-500 text-white font-semibold grid place-items-center dark:bg-indigo-400/30 dark:text-indigo-100">
                 {{ $userInitial }}

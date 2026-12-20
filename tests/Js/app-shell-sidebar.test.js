@@ -223,3 +223,104 @@ test('workspace shell exposes persistent-sidebar soft-navigation markers and scr
     assert.match(dashboardJs, /polylife:before-swap/);
     assert.match(dashboardJs, /polylife:page-init/);
 });
+
+test('mobile sidebar nav scroll and padding rules exclude workspace-mode-switch', () => {
+    const bareNavSelectors = appShellCss.match(/#app-sidebar\s+nav(?!:not\(\.workspace-mode-switch\))\b/g) ?? [];
+    assert.deepEqual(bareNavSelectors, []);
+    assert.equal((appShellCss.match(/#app-sidebar\s+nav:not\(\.workspace-mode-switch\)/g) ?? []).length, 2);
+});
+
+test('collapsed desktop sidebar handles shared footer controls, account block, and centered mode switch', () => {
+    const workspaceModeSwitchCss = readFileSync(new URL('../../resources/css/workspace-mode-switch.css', import.meta.url), 'utf8');
+    const aiResponsiveCss = readFileSync(new URL('../../resources/css/ai/responsive.css', import.meta.url), 'utf8');
+
+    assert.match(
+        appShellCss,
+        /\.sidebar-collapsed\s+#app-sidebar\s+\.sidebar-footer\s*>\s*\.w-full\s*\{[^}]*display:\s*none;/
+    );
+    assert.match(
+        appShellCss,
+        /\.sidebar-collapsed\s+#app-sidebar\s+\.sidebar-footer-controls\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*center;/s
+    );
+    assert.doesNotMatch(
+        appShellCss,
+        /\.sidebar-collapsed\s+#app-sidebar\s+\.sidebar-footer-controls\s+button\b/
+    );
+    assert.match(
+        appShellCss,
+        /\.sidebar-collapsed\s+#app-sidebar\s+\.sidebar-footer-controls\s+:is\(a,\s*button\)/
+    );
+    assert.doesNotMatch(
+        aiResponsiveCss,
+        /\.sidebar-collapsed\s+#app-sidebar\s+\.sidebar-footer\s*>\s*\.w-full\b/
+    );
+    assert.doesNotMatch(
+        aiResponsiveCss,
+        /\.sidebar-collapsed\s+#app-sidebar\.sidebar-mode-ai\s+\.sidebar-footer-controls\s+button\b/
+    );
+    assert.match(
+        workspaceModeSwitchCss,
+        /\.sidebar-collapsed\s+\.workspace-mode-switch\s*\{[^}]*justify-content:\s*center;/s
+    );
+});
+
+test('mobile sidebar backdrop stays aligned with the 1024px/1025px shell breakpoint', () => {
+    assert.doesNotMatch(layout, /data-mobile-sidebar-backdrop[^>]*lg:hidden|lg:hidden[^>]*data-mobile-sidebar-backdrop/);
+    assert.match(
+        appShellCss,
+        /@media\s*\(min-width:\s*1025px\)\s*\{[\s\S]*?\.sidebar-backdrop\s*\{[^}]*display:\s*none\s*!important;/
+    );
+});
+
+test('responsive sidebars and overlays prevent clipping across mobile, short-height, and narrow desktop widths', () => {
+    const aiResponsiveCss = readFileSync(new URL('../../resources/css/ai/responsive.css', import.meta.url), 'utf8');
+    const aiConversationCss = readFileSync(new URL('../../resources/css/ai/conversation.css', import.meta.url), 'utf8');
+    const adminSidebar = readFileSync(new URL('../../resources/views/layouts/components/admin-sidebar.blade.php', import.meta.url), 'utf8');
+    const endminSidebar = readFileSync(new URL('../../resources/views/layouts/components/endmin-sidebar.blade.php', import.meta.url), 'utf8');
+    const affiliationsView = readFileSync(new URL('../../resources/views/endmin/affiliations/index.blade.php', import.meta.url), 'utf8');
+
+    assert.match(
+        workspaceSidebarCss,
+        /@media\s*\(max-width:\s*1024px\)\s*\{[\s\S]*?\.ai-mobile-sidebar-close\s*\{[^}]*env\(safe-area-inset-top\)/
+    );
+    assert.match(
+        aiResponsiveCss,
+        /@media\s*\(max-width:\s*1024px\)\s+and\s+\(max-height:\s*680px\)\s*\{[\s\S]*?#app-sidebar\.sidebar-mode-ai\s+\.sidebar-brand-wrapper\s*\{[^}]*margin-bottom:\s*\.?35rem/
+    );
+    assert.match(
+        aiResponsiveCss,
+        /@media\s*\(max-height:\s*650px\)\s*\{[\s\S]*?\.ai-token-popover:has\(\[data-ai-token-cost-latest\]\)/
+    );
+    assert.match(
+        aiResponsiveCss,
+        /@media\s*\(min-width:\s*1280px\)\s*\{[\s\S]*?\.ai-workspace\.has-code-preview\s*\{[^}]*padding-right:\s*min\(58vw,\s*62rem\)/
+    );
+    assert.match(
+        aiConversationCss,
+        /\.ai-message-edit-form\s*\{[^}]*max-width:\s*100%;/s
+    );
+    assert.match(
+        affiliationsView,
+        /@media\s*\(max-width:\s*1120px\)\s*\{\s*\.affiliation-review-actions\s*\{[^}]*grid-template-columns:\s*1fr;/s
+    );
+    for (const [name, source] of [['admin-sidebar', adminSidebar], ['endmin-sidebar', endminSidebar]]) {
+        assert.match(source, /shrink-0[^>]*sidebar-brand-wrapper|sidebar-brand-wrapper[^>]*shrink-0/, `${name} brand wrapper needs shrink-0`);
+        assert.match(source, /sidebar-footer[^>]*shrink-0/, `${name} footer needs shrink-0`);
+        assert.match(source, /data-mobile-sidebar-close/, `${name} needs a mobile close button`);
+    }
+});
+
+test('sticky rail grids use grid-cols-1 and min-w-0 aside so horizontal tab navs cannot blow out mobile layouts', () => {
+    const profileView = readFileSync(new URL('../../resources/views/profile.blade.php', import.meta.url), 'utf8');
+    const aiSubscriptionView = readFileSync(new URL('../../resources/views/ai-subscription/index.blade.php', import.meta.url), 'utf8');
+    const endminAiSubscriptionsView = readFileSync(new URL('../../resources/views/endmin/ai-subscriptions/index.blade.php', import.meta.url), 'utf8');
+
+    for (const [name, source] of [
+        ['profile', profileView],
+        ['ai-subscription', aiSubscriptionView],
+        ['endmin/ai-subscriptions', endminAiSubscriptionsView],
+    ]) {
+        assert.match(source, /class="grid grid-cols-1 gap-6 lg:grid-cols-\[minmax\(0,1fr\)_\d+px\]/, `${name} rail grid needs grid-cols-1`);
+        assert.match(source, /<aside class="min-w-0 lg:sticky lg:top-6 lg:order-2">/, `${name} aside rail needs min-w-0`);
+    }
+});

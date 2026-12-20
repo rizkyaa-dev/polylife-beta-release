@@ -2,7 +2,7 @@
 
 @section('workspace_canvas')
 <header id="app-header" class="app-header border-b border-slate-100/80 bg-white/90 backdrop-blur-xl dark:border-slate-900/70 dark:bg-slate-950/70">
-    <div class="w-full px-6 py-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+    <div class="w-full px-4 py-4 sm:px-6 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
         <div class="min-w-0 space-y-1">
             <div class="flex items-center gap-3 text-2xl font-semibold leading-snug text-slate-900 dark:text-white">
                 <button type="button"
@@ -23,7 +23,7 @@
 </header>
 
 <main class="flex-1">
-    <div class="w-full px-6 py-6">
+    <div class="w-full px-4 py-5 sm:px-6 sm:py-6">
         <div class="page-stack">
             @if (session('success'))
                 <div class="page-alert">
@@ -68,7 +68,7 @@
 @endphp
 
 <div data-profile-page
-     class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_276px] xl:grid-cols-[minmax(0,1fr)_288px] lg:items-start"
+     class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_276px] xl:grid-cols-[minmax(0,1fr)_288px] lg:items-start"
      x-data="{
         validTabs: ['profil', 'afiliasi', 'langganan', 'keamanan'],
         tab: 'profil',
@@ -88,7 +88,7 @@
      }">
 
     {{-- Kolom Kanan (Desktop): Rail Pengaturan Terpadu (Ringkasan Akun + Navigasi) --}}
-    <aside class="lg:sticky lg:top-6 lg:order-2">
+    <aside class="min-w-0 lg:sticky lg:top-6 lg:order-2">
         <div class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <section class="p-5">
                 <div class="flex items-center gap-3.5">
@@ -129,7 +129,7 @@
                 </div>
             </section>
 
-            <nav class="flex gap-1.5 overflow-x-auto border-t border-gray-100 p-2.5 lg:flex-col dark:border-slate-800"
+            <nav class="flex max-w-full gap-1.5 overflow-x-auto border-t border-gray-100 p-2.5 lg:flex-col dark:border-slate-800"
                  role="tablist"
                  aria-label="Bagian pengaturan profil">
             @foreach ([
@@ -180,21 +180,21 @@
     <div class="min-w-0 lg:order-1">
         {{-- Tab 1: Profil --}}
         <div x-show="tab === 'profil'" role="tabpanel">
-            <div class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900">
                 <livewire:profile.update-profile-details-form />
             </div>
         </div>
 
         {{-- Tab 2: Afiliasi --}}
         <div x-show="tab === 'afiliasi'" x-cloak role="tabpanel">
-            <div class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900">
                 <livewire:profile.update-affiliation-request-form />
             </div>
         </div>
 
         {{-- Tab 3: Langganan AI --}}
         <div x-show="tab === 'langganan'" x-cloak role="tabpanel">
-            <section class="space-y-5 rounded-2xl border border-gray-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <section class="space-y-5 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900">
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <p class="text-xs font-semibold uppercase tracking-wide text-indigo-500 dark:text-indigo-300">Langganan AI</p>
@@ -233,7 +233,7 @@
                                     @foreach ($activeBuckets as $bucket)
                                         @php $pct = min(100, (int) round(($bucket['used'] / max(1, $bucket['limit'])) * 100)); @endphp
                                         <div>
-                                            <div class="flex items-center justify-between text-xs">
+                                            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
                                                 <span class="font-semibold text-gray-700 dark:text-slate-200">{{ $bucket['label'] }}</span>
                                                 <span class="tabular-nums text-gray-600 dark:text-slate-300">{{ number_format($bucket['used'], 0, ',', '.') }} / {{ number_format($bucket['limit'], 0, ',', '.') }}</span>
                                             </div>
@@ -269,12 +269,12 @@
 
         {{-- Tab 4: Keamanan --}}
         <div x-show="tab === 'keamanan'" x-cloak role="tabpanel">
-            <div class="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] xl:items-start">
-                <div class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] xl:items-start">
+                <div class="min-w-0 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900">
                     <livewire:profile.update-password-form />
                 </div>
 
-                <div class="rounded-2xl border border-rose-100 bg-white p-6 shadow-sm dark:border-rose-500/30 dark:bg-slate-900">
+                <div class="min-w-0 rounded-2xl border border-rose-100 bg-white p-5 shadow-sm sm:p-6 dark:border-rose-500/30 dark:bg-slate-900">
                     <livewire:profile.delete-user-form />
                 </div>
             </div>

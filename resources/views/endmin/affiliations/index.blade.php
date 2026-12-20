@@ -24,7 +24,7 @@
                 grid-template-columns: minmax(0, 1fr) 3.5rem;
             }
 
-            @media (max-width: 900px) {
+            @media (max-width: 1120px) {
                 .affiliation-review-actions {
                     grid-template-columns: 1fr;
                 }

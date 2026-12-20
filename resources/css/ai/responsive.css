@@ -153,9 +153,6 @@
     .sidebar-collapsed .ai-history-content {
         display: none;
     }
-    .sidebar-collapsed #app-sidebar .sidebar-footer > .w-full {
-        display: none;
-    }
     .sidebar-collapsed .ai-sidebar-action {
         padding: .75rem;
         justify-content: center;
@@ -164,19 +161,17 @@
         margin-top: 0;
     }
     .sidebar-collapsed #app-sidebar.sidebar-mode-ai .sidebar-footer-controls {
-        flex-direction: column;
-        align-items: center;
         gap: .5rem;
         width: 100%;
     }
-    .sidebar-collapsed #app-sidebar.sidebar-mode-ai .sidebar-footer-controls button {
+    .sidebar-collapsed #app-sidebar.sidebar-mode-ai .sidebar-footer-controls :is(a, button) {
         background: var(--ai-control);
         color: var(--ai-muted);
         border-color: var(--ai-line);
         box-shadow: none;
         transform: none;
     }
-    .sidebar-collapsed #app-sidebar.sidebar-mode-ai .sidebar-footer-controls button:hover {
+    .sidebar-collapsed #app-sidebar.sidebar-mode-ai .sidebar-footer-controls :is(a, button):hover {
         color: var(--ai-text);
         background: var(--ai-soft);
         box-shadow: none;
@@ -185,6 +180,9 @@
     .sidebar-collapsed #app-sidebar.sidebar-mode-ai [data-theme-toggle] {
         display: inline-flex;
     }
+}
+
+@media (min-width: 1280px) {
     .ai-workspace.has-code-preview {
         padding-right: min(58vw, 62rem);
     }
@@ -223,6 +221,15 @@
     }
 }
 
+@media (max-width: 1024px) and (max-height: 680px) {
+    #app-sidebar.sidebar-mode-ai .sidebar-brand-wrapper {
+        margin-bottom: .35rem;
+    }
+    #app-sidebar.sidebar-mode-ai .ai-mobile-sidebar-close {
+        top: calc(.75rem + env(safe-area-inset-top));
+    }
+}
+
 @media (max-height: 650px) {
     .ai-chat-stage {
         justify-content: flex-start;
@@ -231,7 +238,9 @@
         padding-block: .5rem 1.25rem;
     }
     /* A fixed panel stays inside short viewports instead of clipping above the composer. */
-    .ai-token-popover, .ai-thinking-popover {
+    .ai-token-popover,
+    .ai-token-popover:has([data-ai-token-cost-latest]),
+    .ai-thinking-popover {
         position: fixed;
         inset: 1rem 1rem auto;
         width: auto;

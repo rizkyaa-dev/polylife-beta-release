@@ -84,10 +84,10 @@
 
             <div data-endmin-ai-subscriptions
                  data-initial-tab="{{ $initialTab }}"
-                 class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_276px] xl:grid-cols-[minmax(0,1fr)_288px] lg:items-start">
+                 class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_276px] xl:grid-cols-[minmax(0,1fr)_288px] lg:items-start">
 
                 {{-- Kolom Kanan (Desktop): Rail Ringkasan KPI + Navigasi Tab --}}
-                <aside class="lg:sticky lg:top-6 lg:order-2">
+                <aside class="min-w-0 lg:sticky lg:top-6 lg:order-2">
                     <div class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
                         <section class="p-5">
                             <div class="flex items-center gap-3.5">

@@ -85,10 +85,10 @@
             @endif
             <div data-subscription-alert hidden class="ai-sub-alert" role="alert"></div>
 
-            <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_296px] lg:items-start">
+            <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_296px] lg:items-start">
 
                 {{-- Kolom Kanan (Desktop): Rail Ringkasan & Navigasi Tab --}}
-                <aside class="lg:sticky lg:top-6 lg:order-2">
+                <aside class="min-w-0 lg:sticky lg:top-6 lg:order-2">
                     <div class="ai-sub-rail-card">
                         <section class="ai-sub-rail-header">
                             <div class="flex items-center gap-3.5">

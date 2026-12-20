@@ -85,7 +85,7 @@
       data-guest-mode="{{ $guestMode ? '1' : '0' }}" data-ai-mode="{{ ! $guestMode && request()->routeIs('ai.*', 'ai-subscription.*') ? '1' : '0' }}">
     <div id="app-shell" class="min-h-screen flex">
         @include($sidebarView ?? 'layouts.components.sidebar')
-        <div class="sidebar-backdrop hidden lg:hidden" data-mobile-sidebar-backdrop></div>
+        <div class="sidebar-backdrop hidden" data-mobile-sidebar-backdrop></div>
 
         <div data-app-shell-content class="flex-1 min-w-0 flex flex-col w-full bg-gradient-to-br from-slate-50 via-white to-indigo-50/60 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
             @hasSection('workspace_canvas')

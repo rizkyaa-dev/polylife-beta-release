@@ -249,7 +249,8 @@ body.sidebar-open {
     }
 
     .sidebar-collapsed #app-sidebar [data-theme-toggle],
-    .sidebar-collapsed #app-sidebar .sidebar-user {
+    .sidebar-collapsed #app-sidebar .sidebar-user,
+    .sidebar-collapsed #app-sidebar .sidebar-footer > .w-full {
         display: none;
     }
 
@@ -273,10 +274,12 @@ body.sidebar-open {
     }
 
     .sidebar-collapsed #app-sidebar .sidebar-footer-controls {
+        flex-direction: column;
+        align-items: center;
         gap: 0.6rem;
     }
 
-    .sidebar-collapsed #app-sidebar .sidebar-footer-controls button {
+    .sidebar-collapsed #app-sidebar .sidebar-footer-controls :is(a, button) {
         height: 2.75rem;
         width: 2.75rem;
         border-color: transparent;
@@ -286,7 +289,7 @@ body.sidebar-open {
         transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
     }
 
-    .sidebar-collapsed #app-sidebar .sidebar-footer-controls button:hover {
+    .sidebar-collapsed #app-sidebar .sidebar-footer-controls :is(a, button):hover {
         transform: translateY(-1px);
         box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
         background: rgba(255, 255, 255, 0.95);
@@ -300,13 +303,13 @@ body.sidebar-open {
         transform: translateY(2px);
     }
 
-    .dark .sidebar-collapsed #app-sidebar .sidebar-footer-controls button {
+    .dark .sidebar-collapsed #app-sidebar .sidebar-footer-controls :is(a, button) {
         background: rgba(15, 23, 42, 0.72);
         border-color: rgba(255, 255, 255, 0.05);
         box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
     }
 
-    .dark .sidebar-collapsed #app-sidebar .sidebar-footer-controls button:hover {
+    .dark .sidebar-collapsed #app-sidebar .sidebar-footer-controls :is(a, button):hover {
         background: rgba(15, 23, 42, 0.85);
         box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
     }
@@ -390,7 +393,7 @@ body.sidebar-open {
         display: inline-flex;
     }
 
-    #app-sidebar nav {
+    #app-sidebar nav:not(.workspace-mode-switch) {
         flex: 1 1 auto;
         overflow-y: auto;
         padding-bottom: 1.1rem;
@@ -414,7 +417,7 @@ body.sidebar-open {
         margin-bottom: 0.35rem;
     }
 
-    #app-sidebar nav {
+    #app-sidebar nav:not(.workspace-mode-switch) {
         padding-bottom: 0.85rem;
     }
 
@@ -425,6 +428,10 @@ body.sidebar-open {
 
 @media (min-width: 1025px) {
     .mobile-nav-trigger {
+        display: none !important;
+    }
+
+    .sidebar-backdrop {
         display: none !important;
     }
 }

@@ -484,6 +484,7 @@
 
 .ai-message-edit-form {
     width: min(32rem, calc(100vw - 3rem));
+    max-width: 100%;
 }
 
 .ai-message-edit-form textarea {
