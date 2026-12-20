@@ -8,6 +8,7 @@ use App\Models\AiChatSession;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\AiConversationBranchService;
 use App\Services\Ai\AiTokenUsageSummary;
+use App\Services\Ai\AiWelcomeGreetingService;
 use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Science\ScienceCacheScope;
 use Illuminate\Http\JsonResponse;
@@ -22,10 +23,12 @@ class AiWorkspaceController extends Controller
         private readonly AiConversationBranchService $branchService,
         private readonly ScienceCacheScope $scienceCacheScope,
         private ?\App\Services\Ai\Subscription\AiEntitlementResolver $entitlementResolver = null,
-        private ?\App\Services\Ai\Subscription\AiEntitlementGuard $entitlementGuard = null
+        private ?\App\Services\Ai\Subscription\AiEntitlementGuard $entitlementGuard = null,
+        private ?AiWelcomeGreetingService $welcomeGreeting = null
     ) {
         $this->entitlementResolver ??= app(\App\Services\Ai\Subscription\AiEntitlementResolver::class);
         $this->entitlementGuard ??= app(\App\Services\Ai\Subscription\AiEntitlementGuard::class);
+        $this->welcomeGreeting ??= app(AiWelcomeGreetingService::class);
     }
 
     public function index(Request $request): View
@@ -95,6 +98,10 @@ class AiWorkspaceController extends Controller
         $latestRunTokens = $latestRun ? AiTokenUsageSummary::run($latestRun)
             : ['prompt' => 0, 'completion' => 0, 'total' => 0, 'status' => 'unknown'];
 
+        $welcomePrompt = $currentSession === null
+            ? $this->welcomeGreeting->promptFor($user)
+            : AiWelcomeGreetingService::DEFAULT_PROMPT;
+
         return view('ai.workspace', [
             'assistant' => $assistant,
             'currentSession' => $currentSession,
@@ -110,6 +117,7 @@ class AiWorkspaceController extends Controller
                 ? $this->scienceCacheScope->forUser((int) $user->id) : null,
             'hasEarlierMessages' => isset($lineage) && $lineage->count() > 100,
             'aiEntitlement' => $this->entitlementResolver->summaryFor($user),
+            'welcomePrompt' => $welcomePrompt,
         ]);
     }
 
