@@ -198,4 +198,76 @@ MARKDOWN);
         $this->assertIsString($html);
         $this->assertLessThan(1.0, $elapsed);
     }
+
+    public function test_document_render_preserves_personal_note_identifiers_and_table_decimals(): void
+    {
+        $markdown = <<<'MD'
+NIM: 23051204088
+Rek BCA: 1234567890
+Kode pos: 60111
+NIK: 3578123456780001
+HP: +6281234567890
+Port: 54321
+OTP: 849201
+
+| Item | Versi | Koordinat |
+|---|---|---|
+| App | 1.25 | -7.2575 |
+MD;
+        $html = app(AiMarkdownRenderer::class)->renderDocument($markdown);
+
+        $this->assertStringContainsString('NIM: 23051204088', $html);
+        $this->assertStringContainsString('Rek BCA: 1234567890', $html);
+        $this->assertStringContainsString('Kode pos: 60111', $html);
+        $this->assertStringContainsString('NIK: 3578123456780001', $html);
+        $this->assertStringContainsString('HP: +6281234567890', $html);
+        $this->assertStringContainsString('Port: 54321', $html);
+        $this->assertStringContainsString('OTP: 849201', $html);
+        $this->assertStringContainsString('<td>1.25</td>', $html);
+        $this->assertStringContainsString('<td>-7.2575</td>', $html);
+    }
+
+    public function test_math_parser_handles_digit_leading_inequalities_multiline_blocks_and_shell_vars(): void
+    {
+        $markdown = <<<'MD'
+Cek $0 < x < 1$ dan $1 + 1 = 2$ dan $a > b$.
+
+Jalankan $USER=$HOME atau $a+$b atau harga $10+$20 atau $10 and $20.
+
+Rumus:
+
+$$
+\frac{a + b}{c}
++ x < y
+- z
+$$
+MD;
+        $html = app(AiMarkdownRenderer::class)->renderDocument($markdown);
+
+        $this->assertStringContainsString('data-ai-math="inline">0 &lt; x &lt; 1</span>', $html);
+        $this->assertStringContainsString('data-ai-math="inline">1 + 1 = 2</span>', $html);
+        $this->assertStringContainsString('data-ai-math="inline">a &gt; b</span>', $html);
+        $this->assertStringContainsString('$USER=$HOME', $html);
+        $this->assertStringContainsString('$a+$b', $html);
+        $this->assertStringContainsString('$10+$20', $html);
+        $this->assertStringContainsString('$10 and $20', $html);
+        $this->assertStringContainsString('data-ai-math="display"', $html);
+        $this->assertStringContainsString('\frac{a + b}{c}', $html);
+        $this->assertStringContainsString('+ x &lt; y', $html);
+        $this->assertStringNotContainsString('<ul>', $html);
+    }
+
+    public function test_document_render_adds_safe_target_blank_even_with_target_in_title_and_protocol_relative_links(): void
+    {
+        $markdown = <<<'MD'
+[Dengan title](https://example.com "go target=1")
+[Protocol relative](//evil.example/path)
+[Internal](/workspace/dashboard)
+MD;
+        $html = app(AiMarkdownRenderer::class)->renderDocument($markdown);
+
+        $this->assertMatchesRegularExpression('/<a href="https:\/\/example\.com" title="go target=1" target="_blank" rel="noopener noreferrer">/', $html);
+        $this->assertMatchesRegularExpression('/<a href="\/\/evil\.example\/path" target="_blank" rel="noopener noreferrer">/', $html);
+        $this->assertStringContainsString('<a href="/workspace/dashboard">Internal</a>', $html);
+    }
 }

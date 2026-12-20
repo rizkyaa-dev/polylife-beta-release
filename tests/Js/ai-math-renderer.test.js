@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { renderExpression } from '../../resources/js/ai/math-expression.js';
 import { cancelMessageMath, renderMessageMath } from '../../resources/js/ai/math-renderer.js';
+import { createMathBridge } from '../../resources/js/ai/math-bridge.js';
 
 registerHooks({
     load(url, context, nextLoad) {
@@ -147,4 +148,60 @@ test('cancelMessageMath and AbortSignal stop remaining queued expressions', asyn
         globalThis.requestAnimationFrame = prevRaf;
         globalThis.scheduler = prevScheduler;
     }
+});
+
+test('renderMessageMath skips detached elements even while container stays connected', async () => {
+    const elements = Array.from({ length: 8 }, (_, idx) => ({
+        textContent: `z_${idx}`,
+        innerHTML: '',
+        isConnected: true,
+        dataset: { aiMath: 'inline' },
+        classList: { add() {} },
+    }));
+    const container = { isConnected: true, querySelectorAll: () => elements };
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevScheduler = globalThis.scheduler;
+    globalThis.scheduler = undefined;
+    let yields = 0;
+    globalThis.requestAnimationFrame = (cb) => {
+        yields += 1;
+        if (yields === 1) {
+            for (const el of elements) el.isConnected = false;
+        }
+        return setTimeout(cb, 0);
+    };
+
+    try {
+        await renderMessageMath(container, { budgetMs: 0 });
+    } finally {
+        globalThis.requestAnimationFrame = prevRaf;
+        globalThis.scheduler = prevScheduler;
+    }
+
+    const rendered = elements.filter((el) => el.dataset.mathRendered === 'true').length;
+    assert.equal(rendered, 1);
+});
+
+test('createMathBridge honors cancel called before lazy module resolves', async () => {
+    let resolveLoad;
+    let called = false;
+    const bridge = createMathBridge(() => new Promise((resolve) => {
+        resolveLoad = () => resolve({
+            renderMessageMath: async () => { called = true; },
+            cancelMessageMath: () => {},
+        });
+    }));
+
+    const container = {
+        isConnected: true,
+        querySelector: () => ({ dataset: { aiMath: 'inline' } }),
+    };
+
+    const pending = bridge.render(container);
+    bridge.cancel(container);
+    resolveLoad();
+    await pending;
+
+    assert.equal(called, false);
 });

@@ -431,8 +431,12 @@
                                 <div class="my-5 border-t border-gray-100 dark:border-slate-800"></div>
 
                                 <div data-editor-preview
+                                     tabindex="0"
+                                     role="textbox"
+                                     aria-multiline="true"
+                                     aria-label="Isi catatan"
                                      title="Klik untuk mengedit teks mentah"
-                                     class="catatan-rendered hidden min-h-[420px] cursor-text break-words text-[15px] leading-7 text-gray-700 dark:text-slate-200"></div>
+                                     class="catatan-rendered hidden min-h-[420px] cursor-text break-words text-[15px] leading-7 text-gray-700 focus:outline-none dark:text-slate-200"></div>
                                 <label for="catatan-editor-isi" class="sr-only">Isi catatan</label>
                                 <textarea id="catatan-editor-isi"
                                           data-editor-isi
@@ -685,11 +689,8 @@
         .catatan-rendered :is(ul, ol, pre, blockquote, .catatan-table-scroll) {
             margin-top: 0.85rem;
         }
-        .catatan-rendered :is(ul, ol) {
-            padding-left: 1.4rem;
-        }
-        .catatan-rendered ul { list-style: disc; }
-        .catatan-rendered ol { list-style: decimal; }
+        .catatan-rendered ul { padding-left: 1.4rem; list-style: disc; }
+        .catatan-rendered ol { padding-left: 2.25rem; list-style: decimal; }
         .catatan-rendered li + li { margin-top: 0.35rem; }
         .catatan-rendered li::marker { color: #64748b; }
         html.dark .catatan-rendered li::marker { color: #94a3b8; }
@@ -1079,12 +1080,15 @@
                     lastDirection: 'from-center',
                     lastTriggerId: null,
                     editorDirty: false,
+                    editorLoading: false,
                     editorSaving: false,
                     editorReturnToRead: false,
                     editorEditingRaw: false,
                     editorRenderedSource: null,
-                    editorRenderedHtml: '',
+                    editorRenderedHtml: null,
                     previewAbort: null,
+                    pasteTimer: null,
+                    skipNextBlurRender: false,
                     selectedIds: new Set(),
                     trashSelectedIds: new Set(),
                     // Filter state for manage mode
@@ -1580,6 +1584,13 @@
                     window.polylifeCancelMath(container);
                 };
 
+                const abortEditorPreview = () => {
+                    window.clearTimeout(state.pasteTimer);
+                    state.pasteTimer = null;
+                    state.previewAbort?.abort();
+                    state.previewAbort = null;
+                };
+
                 const LONG_DOC_BLOCK_THRESHOLD = 60;
                 const syncLongDocHint = (container) => {
                     if (!container) return;
@@ -1594,11 +1605,29 @@
                     window.polylifeRenderMath(container);
                 };
 
+                const applyRenderedOrPlain = (container, rawText, renderedHtml) => {
+                    if (!container) return;
+                    const html = String(renderedHtml ?? '');
+                    if (html.trim() !== '') {
+                        container.classList.remove('whitespace-pre-wrap');
+                        container.innerHTML = html;
+                        syncLongDocHint(container);
+                    } else {
+                        container.classList.remove('catatan-rendered-long');
+                        container.classList.add('whitespace-pre-wrap');
+                        container.textContent = rawText;
+                    }
+                };
+
                 const syncReaderRawMode = () => {
                     const showRaw = Boolean(readerShowRaw?.checked);
-                    if (showRaw) cancelMathRender(readerContent);
                     readerRaw?.classList.toggle('hidden', !showRaw);
                     readerContent?.classList.toggle('hidden', showRaw);
+                    if (showRaw) {
+                        cancelMathRender(readerContent);
+                    } else {
+                        triggerMathRender(readerContent);
+                    }
                 };
 
                 const applyReaderBody = (rawText, renderedHtml = '') => {
@@ -1611,13 +1640,10 @@
                     if (readerContent) {
                         if (isEmpty) {
                             readerContent.classList.remove('catatan-rendered-long');
+                            readerContent.classList.add('whitespace-pre-wrap');
                             readerContent.textContent = '(Tanpa isi)';
-                        } else if (renderedHtml) {
-                            readerContent.innerHTML = renderedHtml;
-                            triggerMathRender(readerContent);
                         } else {
-                            readerContent.classList.remove('catatan-rendered-long');
-                            readerContent.textContent = text;
+                            applyRenderedOrPlain(readerContent, text, renderedHtml);
                         }
                     }
                     syncReaderRawMode();
@@ -1626,7 +1652,7 @@
                 const syncEditorRawMode = async ({ focusTextarea = false } = {}) => {
                     const showTextarea = Boolean(editorShowRaw?.checked) || state.editorEditingRaw;
                     if (showTextarea) {
-                        state.previewAbort?.abort();
+                        abortEditorPreview();
                         cancelMathRender(editorPreview);
                         editorPreview?.classList.add('hidden');
                         editorIsi?.classList.remove('hidden');
@@ -1641,31 +1667,33 @@
                     if (!editorPreview) return;
 
                     if (raw.trim() === '') {
+                        abortEditorPreview();
                         cancelMathRender(editorPreview);
-                        editorPreview.classList.remove('catatan-rendered-long');
+                        editorPreview.classList.remove('catatan-rendered-long', 'whitespace-pre-wrap');
                         editorPreview.innerHTML = '<span class="text-gray-300 dark:text-slate-600">Mulai menulis di sini...</span>';
                         return;
                     }
 
-                    if (state.editorRenderedSource === raw && state.editorRenderedHtml !== '') {
+                    if (state.editorRenderedSource === raw && state.editorRenderedHtml !== null) {
+                        abortEditorPreview();
                         cancelMathRender(editorPreview);
-                        editorPreview.innerHTML = state.editorRenderedHtml;
+                        applyRenderedOrPlain(editorPreview, raw, state.editorRenderedHtml);
                         triggerMathRender(editorPreview);
                         return;
                     }
 
                     if (!isSafeUrl(previewUrl)) {
+                        abortEditorPreview();
                         cancelMathRender(editorPreview);
-                        editorPreview.classList.remove('catatan-rendered-long');
-                        editorPreview.textContent = raw;
+                        applyRenderedOrPlain(editorPreview, raw, '');
                         return;
                     }
 
-                    state.previewAbort?.abort();
+                    abortEditorPreview();
                     cancelMathRender(editorPreview);
                     const controller = new AbortController();
                     state.previewAbort = controller;
-                    editorPreview.classList.remove('catatan-rendered-long');
+                    editorPreview.classList.remove('catatan-rendered-long', 'whitespace-pre-wrap');
                     editorPreview.innerHTML = '<span class="text-xs text-gray-400 dark:text-slate-500">Merender preview...</span>';
 
                     try {
@@ -1680,19 +1708,32 @@
                         });
                         if (!response.ok) throw new Error('preview_failed');
                         const result = await response.json();
-                        if (controller.signal.aborted || editorShowRaw?.checked || state.editorEditingRaw) return;
+                        if (
+                            controller.signal.aborted
+                            || state.previewAbort !== controller
+                            || (state.subMode !== 'create' && state.subMode !== 'edit')
+                            || editorShowRaw?.checked
+                            || state.editorEditingRaw
+                            || (editorIsi?.value || '') !== raw
+                        ) return;
                         const html = String(result?.html ?? '');
                         state.editorRenderedSource = raw;
                         state.editorRenderedHtml = html;
                         cancelMathRender(editorPreview);
-                        editorPreview.innerHTML = html || '';
+                        applyRenderedOrPlain(editorPreview, raw, html);
                         triggerMathRender(editorPreview);
                     } catch (error) {
                         if (error?.name === 'AbortError') return;
-                        if (editorPreview && !editorShowRaw?.checked && !state.editorEditingRaw) {
+                        if (
+                            editorPreview
+                            && state.previewAbort === controller
+                            && (state.subMode === 'create' || state.subMode === 'edit')
+                            && !editorShowRaw?.checked
+                            && !state.editorEditingRaw
+                            && (editorIsi?.value || '') === raw
+                        ) {
                             cancelMathRender(editorPreview);
-                            editorPreview.classList.remove('catatan-rendered-long');
-                            editorPreview.textContent = raw;
+                            applyRenderedOrPlain(editorPreview, raw, '');
                         }
                     }
                 };
@@ -1761,6 +1802,7 @@
                         return;
                     }
 
+                    cancelMathRender(readerContent);
                     if (readerContent) readerContent.textContent = '';
                     if (readerRaw) readerRaw.textContent = '';
                     readerError?.classList.add('hidden');
@@ -1869,7 +1911,7 @@
 
                     const finish = () => {
                         clearSplitAnimationClasses();
-                        state.previewAbort?.abort();
+                        abortEditorPreview();
                         cancelMathRender(readerContent);
                         cancelMathRender(editorPreview);
                         splitView.classList.add('hidden');
@@ -1913,6 +1955,8 @@
                 const openNoteInSplit = (card, itemOverride = null) => {
                     const item = itemOverride || cardToItem(card);
                     const direction = card ? detectExpandDirection(card) : 'from-center';
+                    abortEditorPreview();
+                    cancelMathRender(editorPreview);
                     state.activeId = Number(item.id);
                     state.activeItem = item;
                     state.editorDirty = false;
@@ -1965,8 +2009,10 @@
                     if (guestMode) return;
                     if (!confirmLeaveDirtyEditor()) return;
 
+                    abortEditorPreview();
                     state.activeId = null;
                     state.activeItem = null;
+                    state.editorLoading = false;
                     state.editorDirty = false;
                     state.editorReturnToRead = false;
                     state.editorEditingRaw = false;
@@ -2007,13 +2053,15 @@
                     if (guestMode || !item) return;
                     if (!confirmLeaveDirtyEditor()) return;
 
+                    abortEditorPreview();
                     state.activeId = Number(item.id);
                     state.activeItem = item;
+                    state.editorLoading = true;
                     state.editorDirty = false;
                     state.editorReturnToRead = returnToRead;
                     state.editorEditingRaw = false;
                     state.editorRenderedSource = null;
-                    state.editorRenderedHtml = '';
+                    state.editorRenderedHtml = null;
                     clearEditorErrors();
 
                     if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan';
@@ -2029,7 +2077,7 @@
                     }
                     if (editorPreview) {
                         cancelMathRender(editorPreview);
-                        editorPreview.classList.remove('catatan-rendered-long');
+                        editorPreview.classList.remove('catatan-rendered-long', 'whitespace-pre-wrap');
                         editorPreview.innerHTML = '<span class="text-xs text-gray-400 dark:text-slate-500">Memuat isi catatan...</span>';
                     }
                     editorIsi?.classList.add('hidden');
@@ -2058,10 +2106,12 @@
                             }
                             state.editorRenderedSource = noteData.isi || '';
                             state.editorRenderedHtml = noteData.rendered_html || '';
+                            state.editorLoading = false;
                             state.editorDirty = false;
                             syncEditorRawMode();
                         } catch (error) {
                             if (error?.name === 'AbortError') return;
+                            state.editorLoading = false;
                             if (editorAlert) {
                                 editorAlert.textContent = 'Gagal memuat isi catatan untuk diedit.';
                                 editorAlert.classList.remove('hidden');
@@ -2080,6 +2130,8 @@
                 const submitEditor = async (event) => {
                     event.preventDefault();
                     if (guestMode || state.editorSaving) return;
+                    abortEditorPreview();
+                    cancelMathRender(editorPreview);
                     clearEditorErrors();
 
                     const isEdit = state.subMode === 'edit' && state.activeItem && isSafeUrl(state.activeItem.show_url);
@@ -2223,6 +2275,9 @@
                     if (guestMode) return;
                     if (state.view === 'split' && !confirmLeaveDirtyEditor()) return;
                     if (state.view !== 'grid') {
+                        abortEditorPreview();
+                        cancelMathRender(readerContent);
+                        cancelMathRender(editorPreview);
                         state.editorDirty = false;
                         splitView.classList.add('hidden');
                         trashView?.classList.add('hidden');
@@ -2459,6 +2514,9 @@
                 const openTrashView = () => {
                     if (guestMode || !trashView) return;
                     if (!confirmLeaveDirtyEditor()) return;
+                    abortEditorPreview();
+                    cancelMathRender(readerContent);
+                    cancelMathRender(editorPreview);
                     state.editorDirty = false;
                     state.view = 'trash';
                     gridView.classList.add('hidden');
@@ -2648,6 +2706,8 @@
 
                 const handleEditorBack = () => {
                     if (!confirmLeaveDirtyEditor()) return;
+                    abortEditorPreview();
+                    cancelMathRender(editorPreview);
                     state.editorDirty = false;
                     if (state.editorReturnToRead && state.activeItem) {
                         switchSubMode('read');
@@ -2673,29 +2733,57 @@
                 editorTanggal?.addEventListener('change', () => {
                     syncEditorDateDisplay(editorTanggal.value || todayStr);
                 }, sig);
+                const EDITOR_CONTROL_SELECTOR = '[data-editor-save], [data-editor-cancel], [data-editor-back], [data-editor-show-raw], [data-editor-show-preview], [data-editor-date-trigger], label';
+                paneEditor?.addEventListener('pointerdown', (event) => {
+                    if (event.target.closest(EDITOR_CONTROL_SELECTOR)) {
+                        state.skipNextBlurRender = true;
+                        window.setTimeout(() => { state.skipNextBlurRender = false; }, 0);
+                    }
+                }, sig);
                 readerShowRaw?.addEventListener('change', syncReaderRawMode, sig);
                 editorShowRaw?.addEventListener('change', () => {
                     state.editorEditingRaw = false;
                     syncEditorRawMode({ focusTextarea: Boolean(editorShowRaw.checked) });
                 }, sig);
                 editorPreview?.addEventListener('click', (event) => {
-                    if (event.target.closest('a')) return;
+                    if (state.editorLoading || event.target.closest('a')) return;
+                    const sel = window.getSelection?.();
+                    if (sel && !sel.isCollapsed && sel.toString().trim() !== '') return;
+                    if (!editorIsi) return;
+                    state.editorEditingRaw = true;
+                    syncEditorRawMode({ focusTextarea: true });
+                }, sig);
+                editorPreview?.addEventListener('focus', (event) => {
+                    if (state.editorLoading || event.target !== editorPreview || state.editorEditingRaw || editorShowRaw?.checked) return;
+                    if (!editorPreview.matches(':focus-visible') || !editorIsi) return;
+                    state.editorEditingRaw = true;
+                    syncEditorRawMode({ focusTextarea: true });
+                }, sig);
+                editorPreview?.addEventListener('keydown', (event) => {
+                    if (state.editorLoading || event.target !== editorPreview || state.editorEditingRaw || editorShowRaw?.checked) return;
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
                     if (!editorIsi) return;
                     state.editorEditingRaw = true;
                     syncEditorRawMode({ focusTextarea: true });
                 }, sig);
                 editorIsi?.addEventListener('paste', () => {
-                    if (editorShowRaw?.checked) return;
-                    window.setTimeout(() => {
-                        if (editorShowRaw?.checked || !editorIsi) return;
-                        if (editorIsi.value.trim() === '') return;
+                    const wasEmptyBeforePaste = (editorIsi.value || '').trim() === '';
+                    window.clearTimeout(state.pasteTimer);
+                    state.pasteTimer = window.setTimeout(() => {
+                        state.pasteTimer = null;
+                        if (!editorIsi) return;
                         state.editorDirty = true;
+                        resizeEditorTextarea();
+                        if (!wasEmptyBeforePaste || editorShowRaw?.checked) return;
+                        if (editorIsi.value.trim() === '') return;
                         state.editorEditingRaw = false;
                         syncEditorRawMode();
                     }, 0);
                 }, sig);
-                editorIsi?.addEventListener('blur', () => {
+                editorIsi?.addEventListener('blur', (event) => {
                     if (!state.editorEditingRaw || editorShowRaw?.checked) return;
+                    if (state.skipNextBlurRender || event.relatedTarget?.closest?.(EDITOR_CONTROL_SELECTOR)) return;
                     state.editorEditingRaw = false;
                     syncEditorRawMode();
                 }, sig);
@@ -2823,7 +2911,7 @@
                     abortAll.abort();
                     state.railAbort?.abort();
                     state.contentAbort?.abort();
-                    state.previewAbort?.abort();
+                    abortEditorPreview();
                     state.gridAbort?.abort();
                     state.trashAbort?.abort();
                     cancelMathRender(readerContent);

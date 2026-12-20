@@ -35,9 +35,16 @@ final class MathInlineParser implements InlineParserInterface
                 if (trim($source) === '' || (! $display && str_contains($source, "\n"))) {
                     return false;
                 }
-                // Avoid interpreting ordinary prices such as "$10 and $20" as math.
-                if ($open === '$' && (ctype_space($source[0]) || ctype_space(substr($source, -1)) || preg_match('/^\d+(?:[.,]\d+)?(?:\s|$)/', $source))) {
-                    return false;
+                // Avoid interpreting ordinary prices ("$10 and $20") or shell/code variables ("$USER=$HOME", "$a+$b") as math,
+                // while still allowing digit-leading math expressions such as "$0 < x < 1$" or "$1 + 1 = 2$".
+                if ($open === '$') {
+                    $afterClose = substr($remaining, $end + strlen($close), 4);
+                    $hasTrailingWordChar = $afterClose !== '' && preg_match('/^[\p{L}\p{N}_]/u', $afterClose) === 1;
+                    $looksLikeCurrencyProse = preg_match('/^\d+(?:[.,]\d+)?\s/', $source) === 1
+                        && preg_match('/[\\\\=<>+\-*\/^_{}()\[\]|~]|[\x{2200}-\x{22FF}\x{00D7}\x{00F7}\x{00B1}\x{2212}]/u', $source) !== 1;
+                    if (ctype_space($source[0]) || ctype_space(substr($source, -1)) || $hasTrailingWordChar || $looksLikeCurrencyProse) {
+                        return false;
+                    }
                 }
                 $cursor->advanceBy(mb_strlen(substr($remaining, 0, $end + strlen($close))));
                 $inlineContext->getContainer()->appendChild(new MathExpression($source, $display));

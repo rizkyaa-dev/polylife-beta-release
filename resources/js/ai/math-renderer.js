@@ -94,7 +94,7 @@ export async function renderMessageMath(container, options = {}) {
             if (isStale(container, generation, signal)) return;
 
             const element = queue[i];
-            if (element?.dataset?.mathRendered) continue;
+            if (!element || element.isConnected === false || element.dataset?.mathRendered) continue;
             renderExpression(element);
 
             if (i + 1 < queue.length && nowMs() - chunkStart >= budgetMs) {

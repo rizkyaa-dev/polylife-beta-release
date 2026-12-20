@@ -30,24 +30,38 @@ class AiMarkdownRenderer
 
         $sanitized = $this->convertMarkdown($markdown, [
             'renderer' => ['soft_break' => "<br>\n"],
-        ]);
+        ], [new MathExtension]);
         $sanitized = preg_replace('/(<table\b[^>]*>.*?<\/table>)/s', '<div class="catatan-table-scroll" tabindex="0" role="region" aria-label="Tabel catatan">$1</div>', $sanitized) ?? $sanitized;
 
-        return preg_replace(
-            '/<a\s+href="(https?:\/\/[^"]+)"(?![^>]*\btarget=)/i',
-            '<a href="$1" target="_blank" rel="noopener noreferrer"',
+        return preg_replace_callback(
+            '/<a\b([^>]*)>/i',
+            static function (array $match): string {
+                $attrs = $match[1];
+                if (preg_match('/\bhref="(?:https?:\/\/|\/\/)[^"]+"/i', $attrs) !== 1) {
+                    return $match[0];
+                }
+                $attrsWithoutValues = preg_replace('/="[^"]*"/', '', $attrs) ?? $attrs;
+                if (preg_match('/\btarget\b/i', $attrsWithoutValues) === 1) {
+                    return $match[0];
+                }
+
+                return '<a'.$attrs.' target="_blank" rel="noopener noreferrer">';
+            },
             $sanitized
         ) ?? $sanitized;
     }
 
-    private function convertMarkdown(string $markdown, array $extraOptions = []): string
+    /**
+     * @param  list<\League\CommonMark\Extension\ExtensionInterface>|null  $extensions
+     */
+    private function convertMarkdown(string $markdown, array $extraOptions = [], ?array $extensions = null): string
     {
         $html = Str::markdown($markdown, array_merge([
             'html_input' => 'strip',
             'allow_unsafe_links' => false,
             'max_nesting_level' => 20,
             'max_delimiters_per_line' => 100,
-        ], $extraOptions), [new MathExtension, new ReadableNumberExtension]);
+        ], $extraOptions), $extensions ?? [new MathExtension, new ReadableNumberExtension]);
 
         return strip_tags($html, '<p><br><strong><em><ul><ol><li><blockquote><pre><code><a><del><h1><h2><h3><h4><hr><table><thead><tbody><tr><th><td><span>');
     }
