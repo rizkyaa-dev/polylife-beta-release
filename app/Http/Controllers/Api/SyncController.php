@@ -139,6 +139,9 @@ class SyncController extends Controller
             $record = CatatanDeletion::where('user_id', $userId)->where('sync_uuid', $uuid)->first();
         }
         abort_unless($record, 404);
+        if ($record instanceof Jadwal || $record instanceof Todolist || $record instanceof Reminder) {
+            $record->loadMissing('user.profile');
+        }
 
         return response()->json(['data' => ['record' => $this->serializeRecord($type, $record)]]);
     }
@@ -348,16 +351,7 @@ class SyncController extends Controller
     private function createRecord(string $entityType, int $userId, string $clientUuid, array $payload): Model
     {
         return match ($entityType) {
-            'catatan' => Catatan::query()->create([
-                'user_id' => $userId,
-                'sync_uuid' => $clientUuid,
-                'judul' => trim((string) $this->validatePayload($entityType, $payload)['judul']),
-                'isi' => (string) $payload['isi'],
-                'preview_isi' => Catatan::makePreviewIsi((string) $payload['isi']),
-                'show_preview' => (bool) ($payload['show_preview'] ?? false),
-                'tanggal' => $payload['tanggal'],
-                'status_sampah' => (bool) ($payload['status_sampah'] ?? false),
-            ]),
+            'catatan' => $this->createCatatan($userId, $clientUuid, $payload),
             'keuangan' => Keuangan::query()->create([
                 'user_id' => $userId,
                 'sync_uuid' => $clientUuid,
@@ -383,6 +377,25 @@ class SyncController extends Controller
             'reminder' => $this->saveReminder($record, (int) $record->user_id, (string) $record->sync_uuid, $payload),
             default => abort(422, 'Entity sync tidak valid.'),
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function createCatatan(int $userId, string $clientUuid, array $payload): Catatan
+    {
+        $validated = $this->validatePayload('catatan', $payload);
+
+        return Catatan::query()->create([
+            'user_id' => $userId,
+            'sync_uuid' => $clientUuid,
+            'judul' => trim((string) $validated['judul']),
+            'isi' => (string) $validated['isi'],
+            'preview_isi' => Catatan::makePreviewIsi((string) $validated['isi']),
+            'show_preview' => (bool) ($validated['show_preview'] ?? false),
+            'tanggal' => $validated['tanggal'],
+            'status_sampah' => (bool) ($validated['status_sampah'] ?? false),
+        ]);
     }
 
     /**
@@ -655,14 +668,24 @@ class SyncController extends Controller
     private function serializeCollection(string $entityType, iterable $rows, ?int $userId = null): array
     {
         $matkulPreloaded = false;
+        $resolvedUserId = $userId ?? (int) request()->user()->id;
         if ($entityType === 'jadwal') {
-            $resolvedUserId = $userId ?? (int) request()->user()->id;
             $this->kuliahScheduleService->appendMatkulDetailsForUser($rows, $resolvedUserId);
             $matkulPreloaded = true;
         }
 
+        $owner = in_array($entityType, ['jadwal', 'todolist', 'reminder'], true)
+            ? User::query()->with('profile')->find($resolvedUserId)
+            : null;
+
         return collect($rows)
-            ->map(fn (Model $row) => $this->serializeRecord($entityType, $row, $matkulPreloaded))
+            ->map(function (Model $row) use ($entityType, $matkulPreloaded, $owner): array {
+                if ($owner !== null && ! ($row instanceof CatatanDeletion) && ! $row->relationLoaded('user')) {
+                    $row->setRelation('user', $owner);
+                }
+
+                return $this->serializeRecord($entityType, $row, $matkulPreloaded);
+            })
             ->values()
             ->all();
     }
@@ -674,6 +697,10 @@ class SyncController extends Controller
     {
         if ($record instanceof CatatanDeletion) {
             return $record->syncRecord();
+        }
+
+        if (in_array($entityType, ['jadwal', 'todolist', 'reminder'], true) && ! $record->relationLoaded('user')) {
+            $record->loadMissing('user.profile');
         }
 
         if (! $matkulPreloaded && $entityType === 'jadwal' && $record instanceof Jadwal) {

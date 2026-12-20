@@ -3,6 +3,7 @@
 namespace App\Actions\Todolist;
 
 use App\Models\Todolist;
+use Illuminate\Support\Facades\DB;
 
 class ToggleTodolistStatusAction
 {
@@ -14,6 +15,8 @@ class ToggleTodolistStatusAction
 
         $todolist->reminders()->update([
             'aktif' => $status ? false : true,
+            'server_version' => DB::raw('COALESCE(server_version, 1) + 1'),
+            'updated_at' => now(),
         ]);
 
         return $todolist->fresh(['reminders']);

@@ -37,6 +37,17 @@ class Jadwal extends Model
         'deleted_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        static::deleting(function (self $jadwal): void {
+            if ($jadwal->isForceDeleting()) {
+                return;
+            }
+
+            $jadwal->reminders()->get()->each->delete();
+        });
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);

@@ -6,6 +6,7 @@ use App\Models\Tugas;
 use App\Models\User;
 use App\Services\Ai\ProposalFreshnessGuard;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 final class ManageTugasAction implements AiWriteAction
@@ -39,7 +40,11 @@ final class ManageTugasAction implements AiWriteAction
             'rename' => $task->update(['nama_tugas' => trim($validated['new_name'])]),
         };
         if ($validated['operation'] === 'complete') {
-            $task->reminders()->where('aktif', true)->update(['aktif' => false]);
+            $task->reminders()->where('aktif', true)->update([
+                'aktif' => false,
+                'server_version' => DB::raw('COALESCE(server_version, 1) + 1'),
+                'updated_at' => now(),
+            ]);
         }
 
         return $task->fresh();

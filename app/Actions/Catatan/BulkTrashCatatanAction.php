@@ -4,6 +4,7 @@ namespace App\Actions\Catatan;
 
 use App\Models\Catatan;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class BulkTrashCatatanAction
 {
@@ -25,6 +26,10 @@ class BulkTrashCatatanAction
 
         return Catatan::query()
             ->whereIn('id', $ids)
-            ->update(['status_sampah' => true]);
+            ->update([
+                'status_sampah' => true,
+                'server_version' => DB::raw('COALESCE(server_version, 1) + 1'),
+                'updated_at' => now(),
+            ]);
     }
 }

@@ -6,6 +6,7 @@ use App\Models\Todolist;
 use App\Models\User;
 use App\Services\Ai\ProposalFreshnessGuard;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 final class ManageTodolistAction implements AiWriteAction
@@ -39,7 +40,11 @@ final class ManageTodolistAction implements AiWriteAction
             'rename' => $todo->update(['nama_item' => trim($validated['new_name'])]),
         };
         if ($validated['operation'] === 'complete') {
-            $todo->reminders()->where('aktif', true)->update(['aktif' => false]);
+            $todo->reminders()->where('aktif', true)->update([
+                'aktif' => false,
+                'server_version' => DB::raw('COALESCE(server_version, 1) + 1'),
+                'updated_at' => now(),
+            ]);
         }
 
         return $todo->fresh();

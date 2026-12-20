@@ -26,6 +26,17 @@ class Todolist extends Model
         'deleted_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        static::deleting(function (self $todolist): void {
+            if ($todolist->isForceDeleting()) {
+                return;
+            }
+
+            $todolist->reminders()->get()->each->delete();
+        });
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);

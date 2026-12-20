@@ -31,10 +31,18 @@ class SyncService {
 
   static final Map<int, Future<void>> _pendingSyncs = {};
   static final Map<int, Future<void>> _refreshes = {};
+  static final Map<int, String> _lastPullErrors = {};
   static final Set<String> _inFlightOperationIds = <String>{};
   static SyncAuthRequiredCallback? _globalAuthRequiredCallback;
   static Future<void> Function(int userId, Map<String, dynamic> reminder)?
   onTodoReminderChanged;
+  static Future<void> Function(int userId)? onRemindersSynced;
+
+  static String? lastPullError(int userId) => _lastPullErrors[userId];
+
+  static void clearPullError(int userId) {
+    _lastPullErrors.remove(userId);
+  }
 
   static const int _pushBatchSize = 25;
   static const int _maxDrainPasses = 8;
@@ -321,11 +329,7 @@ class SyncService {
     for (final row in candidates) {
       final operation = await _outboxFromRow(row);
       if (operation == null) {
-        await _markRowsFailedWithBackoff(
-          [row],
-          SyncStatus.rejected.wireName,
-          'Cache lokal terenkripsi tidak bisa dibuka.',
-        );
+        await _handleUnreadableOutboxRow(userId, row);
         continue;
       }
       operations.add(operation);
@@ -817,6 +821,7 @@ class SyncService {
 
   Future<void> _pullChanges(int userId) async {
     var stage = 'cursor';
+    if (userId > 0) _lastPullErrors.remove(userId);
     try {
       final db = await _database;
       final start = await _readCursor(db, userId);
@@ -831,6 +836,7 @@ class SyncService {
         );
         if (response.statusCode == 401 || response.statusCode == 403) {
           stage = 'auth';
+          if (userId > 0) _lastPullErrors[userId] = stage;
           await _notifyAuthRequired(
             userId,
             response.statusCode,
@@ -839,6 +845,7 @@ class SyncService {
           return;
         }
         if (response.statusCode != 200) {
+          if (userId > 0) _lastPullErrors[userId] = 'http_${response.statusCode}';
           AppErrorReporter.recordError('sync.pull.http', response.statusCode);
           return;
         }
@@ -864,29 +871,35 @@ class SyncService {
                   seen.add(next)
             : timestamp;
         if (!valid) {
+          if (userId > 0) _lastPullErrors[userId] = 'cursor';
           AppErrorReporter.recordError('sync.pull.cursor', 'Invalid cursor');
           return;
         }
 
         stage = 'commit';
-        final alarms = await _commitPage(db, userId, entities, next);
+        final commit = await _commitPage(db, userId, entities, next);
         stage = 'alarm';
-        for (final reminder in alarms) {
+        for (final reminder in commit.alarms) {
           await onTodoReminderChanged?.call(userId, reminder);
+        }
+        if (commit.remindersChanged) {
+          await onRemindersSynced?.call(userId);
         }
         if (!more) return;
         cursor = next;
       }
       // The next refresh will continue at the last committed page.
+      if (userId > 0) _lastPullErrors[userId] = 'cursor';
       AppErrorReporter.recordError('sync.pull.cursor', 'Page budget reached');
     } catch (error) {
       // Refresh is best-effort for offline readers. Do not log response text,
       // SQL, cursor values or user data embedded in an exception.
+      if (userId > 0) _lastPullErrors[userId] = stage;
       AppErrorReporter.recordError('sync.pull.$stage', error.runtimeType);
     }
   }
 
-  Future<List<Map<String, dynamic>>> _commitPage(
+  Future<({List<Map<String, dynamic>> alarms, bool remindersChanged})> _commitPage(
     Database db,
     int userId,
     Map<String, dynamic> entities,
@@ -894,9 +907,14 @@ class SyncService {
   ) {
     return db.transaction((txn) async {
       final changedAlarms = <Map<String, dynamic>>[];
+      var remindersChanged = false;
       for (final entry in entities.entries) {
         if (_tableForEntity(entry.key) == null) continue;
-        for (final record in entry.value as List) {
+        final list = entry.value as List;
+        if (entry.key == 'reminder' && list.isNotEmpty) {
+          remindersChanged = true;
+        }
+        for (final record in list) {
           if (record is! Map<String, dynamic> ||
               (record['sync_uuid'] as String?)?.isNotEmpty != true) {
             throw const FormatException('Missing sync record identity');
@@ -914,7 +932,64 @@ class SyncService {
         'key': syncCursorKey(userId),
         'value': cursor,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
-      return changedAlarms;
+      return (alarms: changedAlarms, remindersChanged: remindersChanged);
+    });
+  }
+
+  Future<void> _handleUnreadableOutboxRow(
+    int userId,
+    Map<String, Object?> row,
+  ) async {
+    final opId = row['operation_id']?.toString() ?? '';
+    final entityType = row['entity_type']?.toString() ?? '';
+    final localUuid = row['entity_local_uuid']?.toString() ?? '';
+    final action = row['action']?.toString() ?? '';
+    AppErrorReporter.recordError(
+      'sync.push.decrypt',
+      entityType.isEmpty ? 'unknown' : entityType,
+    );
+    if (opId.isEmpty) {
+      return;
+    }
+
+    final db = await _database;
+    final op = SyncOutboxOperation(
+      operationId: opId,
+      userId: userId,
+      entityType: entityType,
+      entityLocalUuid: localUuid,
+      entityServerId: (row['entity_server_id'] as num?)?.toInt(),
+      action: action,
+      payload: const <String, dynamic>{},
+      baseServerVersion: (row['base_server_version'] as num?)?.toInt(),
+      status: row['status']?.toString() ?? 'pending',
+      attemptCount: _toInt(row['attempt_count']),
+    );
+
+    await db.transaction((txn) async {
+      await _rejectOperation(
+        txn,
+        op,
+        'Cache lokal terenkripsi tidak bisa dibuka.',
+      );
+      if (entityType == 'catatan' && localUuid.isNotEmpty) {
+        final remaining = await SyncTarget(
+          userId,
+          entityType,
+          localUuid,
+        ).outbox(txn);
+        final hasQueued = remaining.any(
+          (row) => row['status'] == 'pending' || row['status'] == 'failed',
+        );
+        if (!hasQueued) {
+          await txn.update(
+            'catatan_local',
+            {'sync_status': SyncStatus.rejected.wireName},
+            where: 'user_id = ? AND local_uuid = ?',
+            whereArgs: [userId, localUuid],
+          );
+        }
+      }
     });
   }
 
@@ -1112,8 +1187,8 @@ class SyncService {
 
     final existing = await txn.query(
       table,
-      where: 'local_uuid = ?',
-      whereArgs: [localUuid],
+      where: 'user_id = ? AND local_uuid = ?',
+      whereArgs: [userId, localUuid],
       limit: 1,
     );
 
