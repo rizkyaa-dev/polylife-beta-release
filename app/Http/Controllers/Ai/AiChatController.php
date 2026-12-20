@@ -59,9 +59,7 @@ class AiChatController extends Controller
             'stream_reply' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
             'thinking_effort' => ['sometimes', 'nullable', Rule::enum(ThinkingEffort::class)],
-            'welcome_prompt_key' => $mobile
-                ? ['prohibited']
-                : ['sometimes', 'nullable', 'string', Rule::in(AiWelcomeGreetingService::allowedKeys())],
+            'welcome_prompt_key' => ['sometimes', 'nullable', 'string', Rule::in(AiWelcomeGreetingService::allowedKeys())],
             'session_id' => [
                 'nullable',
                 'integer',
@@ -82,6 +80,7 @@ class AiChatController extends Controller
             }
 
             $welcomePromptKey = ($validated['session_id'] ?? null) === null
+                && ($validated['welcome_prompt_key'] ?? null) !== AiWelcomeGreetingService::DEFAULT_KEY
                 ? ($validated['welcome_prompt_key'] ?? null)
                 : null;
 

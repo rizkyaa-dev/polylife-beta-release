@@ -2,15 +2,29 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Ai\AiRunStatusController;
 use App\Http\Controllers\Controller;
 use App\Models\AiChatMessage;
 use App\Services\Ai\AiConversationBranchService;
+use App\Services\Ai\AiWelcomeGreetingService;
+use App\Services\Ai\Subscription\AiEntitlementResolver;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AiConversationController extends Controller
 {
-    public function index(Request $request, \App\Services\Ai\Subscription\AiEntitlementResolver $resolver): JsonResponse
+    /**
+     * Resolve the personalized welcome prompt for the signed-in user.
+     */
+    public function welcome(Request $request, AiWelcomeGreetingService $welcomeGreeting): JsonResponse
+    {
+        return response()->json([
+            'welcome_prompt' => $welcomeGreeting->resolveFor($request->user()),
+        ]);
+    }
+
+    public function index(Request $request, AiEntitlementResolver $resolver, AiWelcomeGreetingService $welcomeGreeting): JsonResponse
     {
         $sessions = $request->user()->aiChatSessions()
             ->latest('updated_at')
@@ -18,24 +32,58 @@ class AiConversationController extends Controller
             ->limit(15)
             ->get(['id', 'title']);
 
-        return response()->json([
+        $payload = [
             'sessions' => $sessions,
             'entitlement' => $resolver->summaryFor($request->user()),
-        ]);
+        ];
+
+        if (AiRunStatusController::requestIncludes($request, 'welcome_prompt')) {
+            $payload['welcome_prompt'] = $welcomeGreeting->resolveFor($request->user());
+        }
+
+        return response()->json($payload);
     }
 
     public function show(Request $request, int $session, AiConversationBranchService $branches): JsonResponse
     {
         $conversation = $request->user()->aiChatSessions()->findOrFail($session);
+        $includeProcess = AiRunStatusController::requestIncludes($request, 'process');
         $messages = $branches->recentActiveLineage($conversation, limit: 100)
             ->filter(fn (AiChatMessage $message) => $message->status === 'completed'
                 && in_array($message->role, ['user', 'assistant'], true))
-            ->map(fn (AiChatMessage $message) => [
-                'role' => $message->role,
-                'content' => $message->content,
-            ])
             ->values();
 
-        return response()->json(['messages' => $messages]);
+        if ($includeProcess) {
+            $assistantMessages = $messages->where('role', 'assistant');
+            if ($assistantMessages->isNotEmpty()) {
+                (new EloquentCollection($assistantMessages->all()))->load([
+                    'run.steps' => fn ($query) => $query->select([
+                        'id',
+                        'run_id',
+                        'kind',
+                        'status',
+                        'label',
+                        'public_metadata',
+                        'private_payload',
+                        'duration_ms',
+                    ]),
+                ]);
+            }
+        }
+
+        return response()->json([
+            'messages' => $messages->map(function (AiChatMessage $message) use ($includeProcess): array {
+                $item = [
+                    'role' => $message->role,
+                    'content' => $message->content,
+                ];
+
+                if ($includeProcess && $message->role === 'assistant' && $message->run !== null && $message->run->steps->isNotEmpty()) {
+                    $item['process'] = AiRunStatusController::presentProcess($message->run);
+                }
+
+                return $item;
+            })->values(),
+        ]);
     }
 }

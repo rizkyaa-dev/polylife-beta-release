@@ -8,10 +8,13 @@ use App\Models\User;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\Enums\ResponseMode;
 use App\Services\Ai\Enums\ThinkingEffort;
+use App\Services\Ai\Exceptions\AiEntitlementException;
+use App\Services\Ai\Subscription\AiEntitlementGuard;
 use App\Services\Ai\Subscription\AiEntitlementResolver;
 use App\Services\Ai\Subscription\AiSubscriptionSchema;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 final class AiAssistantSettingsController extends Controller
 {
@@ -38,14 +41,47 @@ final class AiAssistantSettingsController extends Controller
         return $this->settings($user, $assistant->refresh());
     }
 
+    /**
+     * Update only the user's preferred thinking effort with tier enforcement.
+     */
+    public function updateThinking(Request $request, AiEntitlementGuard $guard): JsonResponse
+    {
+        $validated = $request->validate([
+            'thinking_effort' => ['required', Rule::enum(ThinkingEffort::class)],
+        ]);
+
+        $user = $request->user();
+        $effort = ThinkingEffort::from($validated['thinking_effort']);
+
+        try {
+            $guard->assertThinkingEffortAllowed($user, $effort);
+        } catch (AiEntitlementException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'errors' => [
+                    'thinking_effort' => [$exception->getMessage()],
+                ],
+            ], 422);
+        }
+
+        UserAiAssistant::query()->updateOrCreate(
+            ['user_id' => $user->id],
+            ['thinking_effort' => $effort->value]
+        );
+
+        $maxEffort = $this->maxThinkingEffortFor($user, $this->resolveEntitlement($user));
+
+        return response()->json([
+            'status' => 'ok',
+            'thinking_effort' => $effort->value,
+            'max_thinking_effort' => $maxEffort?->value,
+        ]);
+    }
+
     private function settings(User $user, UserAiAssistant $assistant): JsonResponse
     {
-        $entitlement = config('ai_subscription.enforced', true) && AiSubscriptionSchema::isReady()
-            ? $this->resolver->resolve($user)
-            : null;
-        $maxEffort = strtolower((string) config('services.ai_provider')) === 'deepseek'
-            ? ($entitlement?->maxThinkingEffort ?? ThinkingEffort::Max)
-            : null;
+        $entitlement = $this->resolveEntitlement($user);
+        $maxEffort = $this->maxThinkingEffortFor($user, $entitlement);
         $effort = $assistant->thinking_effort ?? ThinkingEffort::High;
 
         return response()->json([
@@ -57,5 +93,21 @@ final class AiAssistantSettingsController extends Controller
             'max_thinking_effort' => $maxEffort?->value,
             'thinking_effort' => $maxEffort === null ? null : $effort->clampTo($maxEffort)->value,
         ]);
+    }
+
+    private function resolveEntitlement(User $user): ?\App\Services\Ai\Subscription\AiEntitlement
+    {
+        return config('ai_subscription.enforced', true) && AiSubscriptionSchema::isReady()
+            ? $this->resolver->resolve($user)
+            : null;
+    }
+
+    private function maxThinkingEffortFor(User $user, ?\App\Services\Ai\Subscription\AiEntitlement $entitlement): ?ThinkingEffort
+    {
+        if (strtolower((string) config('services.ai_provider')) !== 'deepseek') {
+            return null;
+        }
+
+        return $entitlement?->maxThinkingEffort ?? ThinkingEffort::Max;
     }
 }

@@ -66,6 +66,7 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             Route::middleware(['throttle:90,1,ai-mobile-read', 'cache.headers:private;no_store'])->group(function () {
                 Route::get('assistant-settings', [AiAssistantSettingsController::class, 'show'])->name('assistant-settings.show');
                 Route::get('entitlement', [AiEntitlementController::class, 'show'])->name('entitlement');
+                Route::get('welcome', [AiConversationController::class, 'welcome'])->name('welcome');
                 Route::get('sessions', [AiConversationController::class, 'index'])->name('sessions.index');
                 Route::get('sessions/{session}', [AiConversationController::class, 'show'])->whereNumber('session')->name('sessions.show');
                 Route::get('runs/{run}', [AiRunStatusController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');
@@ -74,6 +75,10 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             Route::patch('assistant-settings', [AiAssistantSettingsController::class, 'update'])
                 ->middleware([...$userWriteMiddleware, 'cache.headers:private;no_store'])
                 ->name('assistant-settings.update');
+
+            Route::patch('settings/thinking', [AiAssistantSettingsController::class, 'updateThinking'])
+                ->middleware(['throttle:ai-thinking-sync', 'cache.headers:private;no_store'])
+                ->name('settings.thinking.update');
 
             Route::delete('sessions/{session}', [AiChatSessionController::class, 'destroy'])
                 ->whereNumber('session')

@@ -77,6 +77,7 @@ class AiRunStatusController extends Controller
     public function mobileRunStatus(Request $request, int $run): JsonResponse
     {
         $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
+        $includeProcess = self::requestIncludes($request, 'process');
 
         if ($chatRun->status === 'completed') {
             $assistantMessage = $chatRun->assistantMessage;
@@ -88,6 +89,7 @@ class AiRunStatusController extends Controller
                     'run_id' => $chatRun->id,
                     'reply' => $assistantMessage->content,
                     'entitlement' => $user ? app(\App\Services\Ai\Subscription\AiEntitlementResolver::class)->summaryFor($user) : null,
+                    ...($includeProcess ? ['process' => self::presentProcess($chatRun)] : []),
                 ]);
             }
 
@@ -115,7 +117,67 @@ class AiRunStatusController extends Controller
             'status' => 'running', 'run_id' => $chatRun->id,
             ...($offer ? ['science_execution' => ['id' => $offer['id']]] : []),
             ...($preview !== null ? ['partial_reply' => $preview] : []),
+            ...($includeProcess ? ['process' => self::presentProcess($chatRun)] : []),
         ], 202);
+    }
+
+    /**
+     * Check whether a comma-delimited or array `include` query param contains a feature flag.
+     */
+    public static function requestIncludes(Request $request, string $feature): bool
+    {
+        $raw = $request->query('include');
+        $values = is_array($raw)
+            ? array_filter($raw, 'is_string')
+            : (is_string($raw) ? explode(',', $raw) : []);
+
+        return in_array($feature, array_map('trim', $values), true);
+    }
+
+    /**
+     * Build a sanitized process-step payload for owner-scoped mobile responses.
+     *
+     * @return array{
+     *     phase: string,
+     *     duration_ms: ?int,
+     *     steps: list<array{
+     *         kind: string,
+     *         status: string,
+     *         label: string,
+     *         execution_mode: ?string,
+     *         duration_ms: ?int
+     *     }>
+     * }
+     */
+    public static function presentProcess(AiChatRun $chatRun): array
+    {
+        $steps = $chatRun->relationLoaded('steps')
+            ? $chatRun->steps
+            : $chatRun->steps()
+                ->select(['id', 'run_id', 'kind', 'status', 'label', 'public_metadata', 'private_payload', 'duration_ms'])
+                ->get();
+
+        $stepLabels = ClientComputationPresenter::labels($steps);
+
+        $phase = match ($chatRun->status) {
+            'completed' => 'completed',
+            'failed' => 'failed',
+            default => $chatRun->heartbeat_at === null && $chatRun->science_execution_id === null
+                ? 'queued'
+                : 'processing',
+        };
+
+        return [
+            'phase' => $phase,
+            'duration_ms' => $chatRun->duration_ms !== null ? (int) $chatRun->duration_ms : null,
+            'steps' => $steps->map(fn ($step): array => [
+                'kind' => $step->kind,
+                'status' => ClientComputationPresenter::status($step),
+                'label' => $stepLabels[$step->id],
+                'execution_mode' => $step->public_metadata['execution_mode'] ?? null,
+                'duration_ms' => $step->duration_ms !== null ? (int) $step->duration_ms : null,
+            ])->values()->all(),
+        ];
     }
 
     private function ownedRunWithCurrentStatus(Request $request, int $run): AiChatRun

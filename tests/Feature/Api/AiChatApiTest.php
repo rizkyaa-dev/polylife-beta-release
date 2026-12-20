@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Jobs\ProcessAiChatRun;
 use App\Models\AiChatRun;
+use App\Models\AiChatRunStep;
 use App\Models\User;
 use App\Services\Ai\AiAgentOrchestrator;
 use App\Services\Ai\AiReplyPreview;
@@ -10,6 +11,7 @@ use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\DTOs\LlmResponse;
 use App\Services\Ai\Providers\MockLlmClient;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 
@@ -172,4 +174,197 @@ test('reply preview preserves inline backticks, hides fenced blocks by default, 
     $ecoPreview = AiReplyPreview::observer($run, $run->attempts, allowCodeFences: true);
     $ecoPreview("```html\n<p>Eco</p>\n```");
     expect(AiReplyPreview::read($run))->toBe("```html\n<p>Eco</p>\n```");
+});
+
+test('mobile run status and session history expose sanitized process steps only when opted in', function () {
+    Queue::fake();
+    $client = new MockLlmClient;
+    $client->queueResponse(new LlmResponse(content: 'Jawaban pertama.', toolCalls: []));
+    $client->queueResponse(new LlmResponse(content: 'Jawaban kedua.', toolCalls: []));
+    $this->app->instance(LlmClientInterface::class, $client);
+
+    $owner = User::factory()->create();
+    $ownerToken = aiMobileToken($owner);
+    $this->withToken($ownerToken);
+
+    $accepted = $this->postJson('/api/v1/ai/chat', [
+        'message' => 'Hitung volume tabung',
+        'request_id' => (string) Str::uuid(),
+    ])->assertAccepted();
+    $runId = $accepted->json('run_id');
+    $sessionId = $accepted->json('session_id');
+
+    $run = AiChatRun::query()->findOrFail($runId);
+    AiChatRunStep::query()->create([
+        'run_id' => $run->id,
+        'sequence' => 1,
+        'kind' => 'reasoning_summary',
+        'status' => 'completed',
+        'label' => 'Memahami permintaan dan konteks',
+        'duration_ms' => 320,
+        'private_payload' => ['secret_token' => 'RAHASIA_INTERNAL'],
+    ]);
+    AiChatRunStep::query()->create([
+        'run_id' => $run->id,
+        'sequence' => 2,
+        'kind' => 'tool_call',
+        'status' => 'completed',
+        'label' => 'Menghitung lokal',
+        'tool_name' => 'delegate_science_problem',
+        'duration_ms' => 145,
+        'public_metadata' => [
+            'execution_mode' => 'client_script',
+            'computation_title' => 'Volume Tabung',
+        ],
+        'private_payload' => [
+            'execution_mode' => 'client_script',
+            'status' => 'client_computed',
+            'client_program' => [
+                'source' => 'function compute() { return { values: { V: 12 } }; }',
+                'inputs' => ['r' => 2],
+                'hash' => 'sha256-secret',
+            ],
+            'execution' => ['client_failure' => null],
+        ],
+    ]);
+
+    // Default run status without ?include=process keeps exact existing payload.
+    $this->getJson('/api/v1/ai/runs/'.$runId)
+        ->assertAccepted()
+        ->assertExactJson(['status' => 'running', 'run_id' => $runId]);
+
+    // Opt-in while queued reports phase=queued and sanitized steps without private_payload.
+    $queuedProcess = $this->getJson('/api/v1/ai/runs/'.$runId.'?include=process')
+        ->assertAccepted()
+        ->assertJsonPath('process.phase', 'queued')
+        ->assertJsonPath('process.duration_ms', null)
+        ->assertJsonPath('process.steps.0', [
+            'kind' => 'reasoning_summary',
+            'status' => 'completed',
+            'label' => 'Memahami permintaan dan konteks',
+            'execution_mode' => null,
+            'duration_ms' => 320,
+        ])
+        ->assertJsonPath('process.steps.1', [
+            'kind' => 'tool_call',
+            'status' => 'completed',
+            'label' => 'Skrip 1 · Volume Tabung · belum terverifikasi',
+            'execution_mode' => 'client_script',
+            'duration_ms' => 145,
+        ]);
+    expect($queuedProcess->getContent())
+        ->not->toContain('private_payload')
+        ->not->toContain('RAHASIA_INTERNAL')
+        ->not->toContain('function compute');
+
+    // Once worker heartbeat is set, phase switches to processing.
+    $run->update(['heartbeat_at' => now()]);
+    $this->getJson('/api/v1/ai/runs/'.$runId.'?include=process')
+        ->assertAccepted()
+        ->assertJsonPath('process.phase', 'processing');
+
+    // Complete turn 1 cleanly via ProcessAiChatRun, then add a client_script step to verify completed sanitized steps.
+    $run->steps()->delete();
+    $run->update(['heartbeat_at' => null]);
+    (new ProcessAiChatRun($runId))->handle(app(AiAgentOrchestrator::class));
+    AiChatRunStep::query()->create([
+        'run_id' => $run->id,
+        'sequence' => 2,
+        'kind' => 'tool_call',
+        'status' => 'completed',
+        'label' => 'Menghitung lokal',
+        'tool_name' => 'delegate_science_problem',
+        'duration_ms' => 145,
+        'public_metadata' => [
+            'execution_mode' => 'client_script',
+            'computation_title' => 'Volume Tabung',
+        ],
+        'private_payload' => [
+            'execution_mode' => 'client_script',
+            'status' => 'client_computed',
+            'client_program' => [
+                'source' => 'function compute() { return { values: { V: 12 } }; }',
+                'inputs' => ['r' => 2],
+                'hash' => 'sha256-secret',
+            ],
+            'execution' => ['client_failure' => null],
+        ],
+    ]);
+
+    $completedDefault = $this->getJson('/api/v1/ai/runs/'.$runId)->assertOk();
+    $completedDefault->assertJsonMissingPath('process');
+
+    $completedWithProcess = $this->getJson('/api/v1/ai/runs/'.$runId.'?include=process')
+        ->assertOk()
+        ->assertJsonPath('status', 'success')
+        ->assertJsonPath('process.phase', 'completed')
+        ->assertJsonCount(2, 'process.steps')
+        ->assertJsonPath('process.steps.1.label', 'Skrip 1 · Volume Tabung · belum terverifikasi');
+    expect($completedWithProcess->json('process.duration_ms'))->toBeInt();
+    expect($completedWithProcess->getContent())
+        ->not->toContain('private_payload')
+        ->not->toContain('RAHASIA_INTERNAL')
+        ->not->toContain('function compute');
+
+    $secondAccepted = $this->postJson('/api/v1/ai/chat', [
+        'message' => 'Lanjutkan',
+        'session_id' => $sessionId,
+        'request_id' => (string) Str::uuid(),
+    ])->assertAccepted();
+    (new ProcessAiChatRun($secondAccepted->json('run_id')))->handle(app(AiAgentOrchestrator::class));
+
+    // Default session show excludes process entirely.
+    $this->getJson('/api/v1/ai/sessions/'.$sessionId)
+        ->assertOk()
+        ->assertExactJson([
+            'messages' => [
+                ['role' => 'user', 'content' => 'Hitung volume tabung'],
+                ['role' => 'assistant', 'content' => 'Jawaban pertama.'],
+                ['role' => 'user', 'content' => 'Lanjutkan'],
+                ['role' => 'assistant', 'content' => 'Jawaban kedua.'],
+            ],
+        ]);
+
+    // Opt-in session show eager-loads run.steps (no N+1) and attaches process only to assistant messages with steps.
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    $sessionWithProcess = $this->getJson('/api/v1/ai/sessions/'.$sessionId.'?include=process')
+        ->assertOk()
+        ->assertJsonMissingPath('messages.0.process')
+        ->assertJsonPath('messages.1.process.phase', 'completed')
+        ->assertJsonCount(2, 'messages.1.process.steps')
+        ->assertJsonPath('messages.1.process.steps.1.label', 'Skrip 1 · Volume Tabung · belum terverifikasi')
+        ->assertJsonMissingPath('messages.2.process')
+        ->assertJsonPath('messages.3.process.phase', 'completed')
+        ->assertJsonCount(1, 'messages.3.process.steps');
+    $queryCount = count(DB::getQueryLog());
+    DB::disableQueryLog();
+
+    expect($queryCount)->toBeLessThanOrEqual(7);
+    expect($sessionWithProcess->getContent())
+        ->not->toContain('private_payload')
+        ->not->toContain('RAHASIA_INTERNAL')
+        ->not->toContain('function compute');
+
+    // Assistant message without run steps omits 'process' even with ?include=process, and failed client_script uses presenter status/label.
+    AiChatRun::query()->findOrFail($secondAccepted->json('run_id'))->steps()->delete();
+    $run->steps()->where('sequence', 2)->firstOrFail()->update([
+        'private_payload' => [
+            'execution_mode' => 'client_script',
+            'status' => 'client_failed',
+            'client_program' => ['source' => 'bad()', 'inputs' => [], 'hash' => 'h'],
+            'execution' => ['client_failure' => 'syntax_error'],
+        ],
+    ]);
+    $this->getJson('/api/v1/ai/sessions/'.$sessionId.'?include=process')
+        ->assertOk()
+        ->assertJsonPath('messages.1.process.steps.1.status', 'failed')
+        ->assertJsonPath('messages.1.process.steps.1.label', 'Skrip 1 · Volume Tabung · gagal')
+        ->assertJsonMissingPath('messages.3.process');
+
+    // Other users cannot inspect someone else's run or session process steps.
+    Auth::forgetGuards();
+    $otherToken = aiMobileToken(User::factory()->create());
+    $this->withToken($otherToken)->getJson('/api/v1/ai/runs/'.$runId.'?include=process')->assertNotFound();
+    $this->withToken($otherToken)->getJson('/api/v1/ai/sessions/'.$sessionId.'?include=process')->assertNotFound();
 });
