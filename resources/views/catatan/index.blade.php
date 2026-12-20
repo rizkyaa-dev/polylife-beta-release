@@ -63,6 +63,7 @@
          data-guest-mode="{{ $guestMode ? '1' : '0' }}"
          data-csrf="{{ csrf_token() }}"
          data-rail-url="{{ $guestMode ? '' : route('catatan.rail') }}"
+         data-preview-url="{{ $guestMode ? '' : route('catatan.preview') }}"
          data-store-url="{{ $guestMode ? '' : route('catatan.store') }}"
          data-bulk-trash-url="{{ $guestMode ? '' : route('catatan.bulk-trash') }}"
          data-bulk-restore-url="{{ $guestMode ? '' : route('catatan.bulk-restore') }}"
@@ -317,7 +318,16 @@
                                 class="text-2xl font-bold leading-tight tracking-tight text-gray-900 break-words sm:text-3xl dark:text-white">
                                 Memuat...
                             </h2>
-                            <p data-reader-meta class="mt-2 text-xs text-gray-500 dark:text-slate-400"></p>
+                            <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-4 text-gray-500 dark:text-slate-400">
+                                <span data-reader-meta></span>
+                                <span aria-hidden="true" class="opacity-50">&middot;</span>
+                                <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs leading-4 text-gray-500 transition hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-200">
+                                    <input data-reader-show-raw
+                                           type="checkbox"
+                                           class="h-3 w-3 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900">
+                                    <span>Show raw</span>
+                                </label>
+                            </div>
                             <div class="my-5 border-t border-gray-100 dark:border-slate-800"></div>
 
                             <div data-reader-loading class="hidden space-y-3 py-1" aria-live="polite">
@@ -334,7 +344,8 @@
                                 </button>
                             </div>
 
-                            <div data-reader-content class="whitespace-pre-line break-words text-[15px] leading-7 text-gray-700 dark:text-slate-200"></div>
+                            <div data-reader-content class="catatan-rendered break-words text-[15px] leading-7 text-gray-700 dark:text-slate-200"></div>
+                            <div data-reader-raw class="hidden whitespace-pre-wrap break-words text-[15px] leading-7 text-gray-700 dark:text-slate-200"></div>
                         </div>
                     </article>
                 </div>
@@ -407,16 +418,25 @@
                                                class="h-3 w-3 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900">
                                         <span>Tampilkan preview</span>
                                     </label>
+                                    <span aria-hidden="true" class="opacity-50">&middot;</span>
+                                    <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs leading-4 text-gray-500 transition hover:text-gray-700 dark:text-slate-400 dark:hover:text-slate-200">
+                                        <input data-editor-show-raw
+                                               type="checkbox"
+                                               class="h-3 w-3 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900">
+                                        <span>Show raw</span>
+                                    </label>
                                     <p data-editor-err-tanggal class="hidden w-full text-xs text-rose-600 dark:text-rose-400"></p>
                                 </div>
 
                                 <div class="my-5 border-t border-gray-100 dark:border-slate-800"></div>
 
+                                <div data-editor-preview
+                                     title="Klik untuk mengedit teks mentah"
+                                     class="catatan-rendered hidden min-h-[420px] cursor-text break-words text-[15px] leading-7 text-gray-700 dark:text-slate-200"></div>
                                 <label for="catatan-editor-isi" class="sr-only">Isi catatan</label>
                                 <textarea id="catatan-editor-isi"
                                           data-editor-isi
                                           rows="12"
-                                          required
                                           spellcheck="false"
                                           placeholder="Mulai menulis di sini..."
                                           class="catatan-doc-input m-0 block min-h-[420px] w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[15px] leading-7 text-gray-700 placeholder-gray-300 focus:outline-none focus:ring-0 dark:text-slate-200 dark:placeholder-slate-600"></textarea>
@@ -658,6 +678,136 @@
             }
         }
 
+        /* Rich Markdown + LaTeX (KaTeX) typography selaras dengan AI workspace */
+        .catatan-rendered > :first-child { margin-top: 0; }
+        .catatan-rendered > :last-child { margin-bottom: 0; }
+        .catatan-rendered p + p,
+        .catatan-rendered :is(ul, ol, pre, blockquote, .catatan-table-scroll) {
+            margin-top: 0.85rem;
+        }
+        .catatan-rendered :is(ul, ol) {
+            padding-left: 1.4rem;
+        }
+        .catatan-rendered ul { list-style: disc; }
+        .catatan-rendered ol { list-style: decimal; }
+        .catatan-rendered li + li { margin-top: 0.35rem; }
+        .catatan-rendered li::marker { color: #64748b; }
+        html.dark .catatan-rendered li::marker { color: #94a3b8; }
+        .catatan-rendered :is(h1, h2, h3, h4) {
+            margin-top: 1.15rem;
+            margin-bottom: 0.4rem;
+            font-weight: 700;
+            line-height: 1.35;
+            color: #111827;
+        }
+        html.dark .catatan-rendered :is(h1, h2, h3, h4) { color: #f8fafc; }
+        .catatan-rendered h1 { font-size: 1.35rem; }
+        .catatan-rendered h2 { font-size: 1.15rem; }
+        .catatan-rendered :is(h3, h4) { font-size: 1rem; }
+        .catatan-rendered strong { font-weight: 700; color: #111827; }
+        html.dark .catatan-rendered strong { color: #f8fafc; }
+        .catatan-rendered em { font-style: italic; }
+        .catatan-rendered a {
+            color: #2563eb;
+            text-decoration: underline;
+            text-underline-offset: 0.18em;
+        }
+        .catatan-rendered a:hover { color: #1d4ed8; }
+        html.dark .catatan-rendered a { color: #818cf8; }
+        html.dark .catatan-rendered a:hover { color: #a5b4fc; }
+        .catatan-rendered code {
+            padding: 0.12rem 0.35rem;
+            border-radius: 0.35rem;
+            background: rgba(148, 163, 184, 0.16);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.875em;
+        }
+        .catatan-rendered pre {
+            overflow-x: auto;
+            padding: 0.85rem 1rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.75rem;
+            background: #f8fafc;
+        }
+        html.dark .catatan-rendered pre {
+            border-color: #1e293b;
+            background: #020617;
+        }
+        .catatan-rendered pre code {
+            padding: 0;
+            background: transparent;
+        }
+        .catatan-rendered blockquote {
+            padding-left: 0.9rem;
+            border-left: 2px solid #cbd5e1;
+            color: #64748b;
+        }
+        html.dark .catatan-rendered blockquote {
+            border-left-color: #334155;
+            color: #94a3b8;
+        }
+        .catatan-rendered hr {
+            margin: 1rem 0;
+            border-color: #e5e7eb;
+        }
+        html.dark .catatan-rendered hr { border-color: #1e293b; }
+        .catatan-table-scroll {
+            max-width: 100%;
+            overflow-x: auto;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.65rem;
+        }
+        html.dark .catatan-table-scroll { border-color: #1e293b; }
+        .catatan-table-scroll table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.875em;
+        }
+        .catatan-table-scroll :is(th, td) {
+            padding: 0.5rem 0.75rem;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+            white-space: nowrap;
+        }
+        html.dark .catatan-table-scroll :is(th, td) { border-bottom-color: #1e293b; }
+        .catatan-table-scroll th {
+            font-weight: 700;
+            background: #f8fafc;
+        }
+        html.dark .catatan-table-scroll th { background: rgba(30, 41, 59, 0.7); }
+        .catatan-table-scroll tbody tr:last-child td { border-bottom: 0; }
+        .catatan-rendered .ai-math { overflow-wrap: normal; }
+        .catatan-rendered .ai-math:not(.ai-math-display) {
+            display: inline;
+            overflow-wrap: break-word;
+        }
+        .catatan-rendered .ai-math:not(.ai-math-display) .katex {
+            white-space: normal;
+        }
+        .catatan-rendered .ai-math-display {
+            display: block;
+            max-width: 100%;
+            overflow-x: auto;
+            overflow-y: hidden;
+            padding-block: 0.5rem;
+            margin-block: 0.5rem;
+        }
+        .catatan-rendered .ai-math-display .katex-display {
+            margin: 0;
+            text-align: left;
+        }
+        .catatan-rendered .ai-math-display .katex-display > .katex { text-align: left; }
+        .catatan-rendered .ai-math .katex { font-size: 1.06em; }
+        /* Pecah kerja layout/paint browser khusus dokumen sangat panjang (> 60 blok) */
+        .catatan-rendered.catatan-rendered-long > * {
+            content-visibility: auto;
+            contain-intrinsic-size: auto 48px;
+        }
+        .catatan-rendered .ai-math-error {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            white-space: pre-wrap;
+        }
+
         /* Adaptive directional FLIP (compositor-only, on-demand will-change) */
         .catatan-split-panel {
             transform-origin: 50% 50%;
@@ -738,6 +888,7 @@
                 const guestMode = root.dataset.guestMode === '1';
                 const csrfToken = root.dataset.csrf || document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
                 const railUrl = root.dataset.railUrl || '';
+                const previewUrl = root.dataset.previewUrl || '';
                 const storeUrl = root.dataset.storeUrl || '';
                 const bulkTrashUrl = root.dataset.bulkTrashUrl || '';
                 const bulkRestoreUrl = root.dataset.bulkRestoreUrl || '';
@@ -795,6 +946,8 @@
                 const readerError = root.querySelector('[data-reader-error]');
                 const readerRetry = root.querySelector('[data-reader-retry]');
                 const readerContent = root.querySelector('[data-reader-content]');
+                const readerRaw = root.querySelector('[data-reader-raw]');
+                const readerShowRaw = root.querySelector('[data-reader-show-raw]');
                 const readerEditBtn = root.querySelector('[data-reader-edit]');
                 const readerDeleteBtn = root.querySelector('[data-reader-delete]');
 
@@ -810,6 +963,8 @@
                 const editorJudul = root.querySelector('[data-editor-judul]');
                 const editorTanggal = root.querySelector('[data-editor-tanggal]');
                 const editorShowPreview = root.querySelector('[data-editor-show-preview]');
+                const editorShowRaw = root.querySelector('[data-editor-show-raw]');
+                const editorPreview = root.querySelector('[data-editor-preview]');
                 const editorIsi = root.querySelector('[data-editor-isi]');
                 const editorErrJudul = root.querySelector('[data-editor-err-judul]');
                 const editorErrTanggal = root.querySelector('[data-editor-err-tanggal]');
@@ -926,6 +1081,10 @@
                     editorDirty: false,
                     editorSaving: false,
                     editorReturnToRead: false,
+                    editorEditingRaw: false,
+                    editorRenderedSource: null,
+                    editorRenderedHtml: '',
+                    previewAbort: null,
                     selectedIds: new Set(),
                     trashSelectedIds: new Set(),
                     // Filter state for manage mode
@@ -1416,12 +1575,135 @@
                     }
                 };
 
+                const cancelMathRender = (container) => {
+                    if (!container || typeof window.polylifeCancelMath !== 'function') return;
+                    window.polylifeCancelMath(container);
+                };
+
+                const LONG_DOC_BLOCK_THRESHOLD = 60;
+                const syncLongDocHint = (container) => {
+                    if (!container) return;
+                    container.classList.toggle('catatan-rendered-long', container.children.length > LONG_DOC_BLOCK_THRESHOLD);
+                };
+
+                const triggerMathRender = (container) => {
+                    if (!container) return;
+                    syncLongDocHint(container);
+                    if (typeof window.polylifeRenderMath !== 'function') return;
+                    if (!container.querySelector('[data-ai-math]:not([data-math-rendered])')) return;
+                    window.polylifeRenderMath(container);
+                };
+
+                const syncReaderRawMode = () => {
+                    const showRaw = Boolean(readerShowRaw?.checked);
+                    if (showRaw) cancelMathRender(readerContent);
+                    readerRaw?.classList.toggle('hidden', !showRaw);
+                    readerContent?.classList.toggle('hidden', showRaw);
+                };
+
+                const applyReaderBody = (rawText, renderedHtml = '') => {
+                    const text = String(rawText ?? '');
+                    const isEmpty = text.trim() === '';
+                    cancelMathRender(readerContent);
+                    if (readerRaw) {
+                        readerRaw.textContent = isEmpty ? '(Tanpa isi)' : text;
+                    }
+                    if (readerContent) {
+                        if (isEmpty) {
+                            readerContent.classList.remove('catatan-rendered-long');
+                            readerContent.textContent = '(Tanpa isi)';
+                        } else if (renderedHtml) {
+                            readerContent.innerHTML = renderedHtml;
+                            triggerMathRender(readerContent);
+                        } else {
+                            readerContent.classList.remove('catatan-rendered-long');
+                            readerContent.textContent = text;
+                        }
+                    }
+                    syncReaderRawMode();
+                };
+
+                const syncEditorRawMode = async ({ focusTextarea = false } = {}) => {
+                    const showTextarea = Boolean(editorShowRaw?.checked) || state.editorEditingRaw;
+                    if (showTextarea) {
+                        state.previewAbort?.abort();
+                        cancelMathRender(editorPreview);
+                        editorPreview?.classList.add('hidden');
+                        editorIsi?.classList.remove('hidden');
+                        resizeEditorTextarea();
+                        if (focusTextarea) editorIsi?.focus({ preventScroll: true });
+                        return;
+                    }
+
+                    const raw = editorIsi?.value || '';
+                    editorIsi?.classList.add('hidden');
+                    editorPreview?.classList.remove('hidden');
+                    if (!editorPreview) return;
+
+                    if (raw.trim() === '') {
+                        cancelMathRender(editorPreview);
+                        editorPreview.classList.remove('catatan-rendered-long');
+                        editorPreview.innerHTML = '<span class="text-gray-300 dark:text-slate-600">Mulai menulis di sini...</span>';
+                        return;
+                    }
+
+                    if (state.editorRenderedSource === raw && state.editorRenderedHtml !== '') {
+                        cancelMathRender(editorPreview);
+                        editorPreview.innerHTML = state.editorRenderedHtml;
+                        triggerMathRender(editorPreview);
+                        return;
+                    }
+
+                    if (!isSafeUrl(previewUrl)) {
+                        cancelMathRender(editorPreview);
+                        editorPreview.classList.remove('catatan-rendered-long');
+                        editorPreview.textContent = raw;
+                        return;
+                    }
+
+                    state.previewAbort?.abort();
+                    cancelMathRender(editorPreview);
+                    const controller = new AbortController();
+                    state.previewAbort = controller;
+                    editorPreview.classList.remove('catatan-rendered-long');
+                    editorPreview.innerHTML = '<span class="text-xs text-gray-400 dark:text-slate-500">Merender preview...</span>';
+
+                    try {
+                        const response = await fetch(previewUrl, {
+                            method: 'POST',
+                            signal: controller.signal,
+                            headers: {
+                                ...jsonHeaders(),
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({ isi: raw }),
+                        });
+                        if (!response.ok) throw new Error('preview_failed');
+                        const result = await response.json();
+                        if (controller.signal.aborted || editorShowRaw?.checked || state.editorEditingRaw) return;
+                        const html = String(result?.html ?? '');
+                        state.editorRenderedSource = raw;
+                        state.editorRenderedHtml = html;
+                        cancelMathRender(editorPreview);
+                        editorPreview.innerHTML = html || '';
+                        triggerMathRender(editorPreview);
+                    } catch (error) {
+                        if (error?.name === 'AbortError') return;
+                        if (editorPreview && !editorShowRaw?.checked && !state.editorEditingRaw) {
+                            cancelMathRender(editorPreview);
+                            editorPreview.classList.remove('catatan-rendered-long');
+                            editorPreview.textContent = raw;
+                        }
+                    }
+                };
+
                 const fetchFullNote = async (item) => {
                     if (guestMode || !isSafeUrl(item.show_url)) {
                         return {
                             id: item.id,
                             judul: item.judul,
                             isi: item.preview_isi || '(Tanpa isi)',
+                            rendered_html: '',
                             tanggal: item.tanggal || todayStr,
                             show_preview: Boolean(item.show_preview),
                         };
@@ -1452,6 +1734,7 @@
                         id: Number(payload?.data?.id ?? item.id),
                         judul: String(payload?.data?.judul ?? item.judul ?? ''),
                         isi: String(payload?.data?.isi ?? ''),
+                        rendered_html: String(payload?.data?.rendered_html ?? ''),
                         tanggal: String(payload?.data?.tanggal ?? item.tanggal ?? todayStr),
                         show_preview: Boolean(payload?.data?.show_preview),
                     };
@@ -1466,7 +1749,7 @@
                         readerLoading?.classList.add('hidden');
                         readerError?.classList.add('hidden');
                         readerTitle.textContent = cached.judul || item.judul || '(Tanpa judul)';
-                        readerContent.textContent = cached.isi.trim() !== '' ? cached.isi : '(Tanpa isi)';
+                        applyReaderBody(cached.isi, cached.rendered_html || '');
                         state.activeItem = { ...item, ...cached };
                         return;
                     }
@@ -1474,11 +1757,12 @@
                     if (guestMode || !isSafeUrl(item.show_url)) {
                         readerLoading?.classList.add('hidden');
                         readerError?.classList.add('hidden');
-                        readerContent.textContent = item.preview_isi || '(Tanpa isi)';
+                        applyReaderBody(item.preview_isi || '', '');
                         return;
                     }
 
-                    readerContent.textContent = '';
+                    if (readerContent) readerContent.textContent = '';
+                    if (readerRaw) readerRaw.textContent = '';
                     readerError?.classList.add('hidden');
                     readerLoading?.classList.remove('hidden');
 
@@ -1488,7 +1772,7 @@
                         state.activeItem = { ...item, ...noteData };
                         readerTitle.textContent = noteData.judul || '(Tanpa judul)';
                         readerLoading?.classList.add('hidden');
-                        readerContent.textContent = noteData.isi.trim() !== '' ? noteData.isi : '(Tanpa isi)';
+                        applyReaderBody(noteData.isi, noteData.rendered_html || '');
                     } catch (error) {
                         if (error?.name === 'AbortError') return;
                         readerLoading?.classList.add('hidden');
@@ -1585,6 +1869,9 @@
 
                     const finish = () => {
                         clearSplitAnimationClasses();
+                        state.previewAbort?.abort();
+                        cancelMathRender(readerContent);
+                        cancelMathRender(editorPreview);
                         splitView.classList.add('hidden');
                         splitView.classList.remove('is-rail-open');
                         trashView?.classList.add('hidden');
@@ -1629,6 +1916,8 @@
                     state.activeId = Number(item.id);
                     state.activeItem = item;
                     state.editorDirty = false;
+                    if (readerShowRaw) readerShowRaw.checked = false;
+                    syncReaderRawMode();
                     switchSubMode('read');
                     populateReader(item);
                     highlightActiveRailItem();
@@ -1680,16 +1969,21 @@
                     state.activeItem = null;
                     state.editorDirty = false;
                     state.editorReturnToRead = false;
+                    state.editorEditingRaw = false;
+                    state.editorRenderedSource = '';
+                    state.editorRenderedHtml = '';
                     clearEditorErrors();
                     if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan';
                     if (editorJudul) editorJudul.value = '';
                     if (editorTanggal) editorTanggal.value = todayStr;
                     syncEditorDateDisplay(todayStr);
                     if (editorShowPreview) editorShowPreview.checked = true;
+                    if (editorShowRaw) editorShowRaw.checked = false;
                     if (editorIsi) {
                         editorIsi.value = '';
                         resizeEditorTextarea();
                     }
+                    syncEditorRawMode();
                     highlightActiveRailItem();
 
                     switchSubMode('create');
@@ -1717,6 +2011,9 @@
                     state.activeItem = item;
                     state.editorDirty = false;
                     state.editorReturnToRead = returnToRead;
+                    state.editorEditingRaw = false;
+                    state.editorRenderedSource = null;
+                    state.editorRenderedHtml = '';
                     clearEditorErrors();
 
                     if (editorSaveLabel) editorSaveLabel.textContent = 'Simpan';
@@ -1725,10 +2022,18 @@
                     if (editorTanggal) editorTanggal.value = initDate;
                     syncEditorDateDisplay(initDate, item.tanggal_label || '');
                     if (editorShowPreview) editorShowPreview.checked = Boolean(item.show_preview);
+                    if (editorShowRaw) editorShowRaw.checked = false;
                     if (editorIsi) {
                         editorIsi.value = '';
                         resizeEditorTextarea();
                     }
+                    if (editorPreview) {
+                        cancelMathRender(editorPreview);
+                        editorPreview.classList.remove('catatan-rendered-long');
+                        editorPreview.innerHTML = '<span class="text-xs text-gray-400 dark:text-slate-500">Memuat isi catatan...</span>';
+                    }
+                    editorIsi?.classList.add('hidden');
+                    editorPreview?.classList.remove('hidden');
                     highlightActiveRailItem();
 
                     const direction = card ? detectExpandDirection(card) : 'from-center';
@@ -1751,8 +2056,10 @@
                                 editorIsi.value = noteData.isi || '';
                                 resizeEditorTextarea();
                             }
+                            state.editorRenderedSource = noteData.isi || '';
+                            state.editorRenderedHtml = noteData.rendered_html || '';
                             state.editorDirty = false;
-                            editorIsi?.focus({ preventScroll: true });
+                            syncEditorRawMode();
                         } catch (error) {
                             if (error?.name === 'AbortError') return;
                             if (editorAlert) {
@@ -1811,6 +2118,10 @@
                                 editorErrTanggal.classList.remove('hidden');
                             }
                             if (result.errors.isi && editorErrIsi) {
+                                if (!editorShowRaw?.checked && !state.editorEditingRaw) {
+                                    state.editorEditingRaw = true;
+                                    syncEditorRawMode({ focusTextarea: true });
+                                }
                                 editorErrIsi.textContent = result.errors.isi[0];
                                 editorErrIsi.classList.remove('hidden');
                             }
@@ -1822,24 +2133,30 @@
                         }
 
                         const saved = result.data;
+                        const savedIsi = String(saved.isi ?? payload.isi);
+                        const savedHtml = String(saved.rendered_html ?? '');
                         cacheSet(saved.id, {
                             id: Number(saved.id),
                             judul: String(saved.judul || ''),
-                            isi: String(saved.isi ?? payload.isi),
+                            isi: savedIsi,
+                            rendered_html: savedHtml,
                             tanggal: String(saved.tanggal || payload.tanggal),
                             show_preview: Boolean(saved.show_preview),
                         });
                         if (result.trash_count !== undefined) updateTrashCount(result.trash_count);
 
                         state.editorDirty = false;
+                        state.editorRenderedSource = savedIsi;
+                        state.editorRenderedHtml = savedHtml;
                         state.activeId = Number(saved.id);
                         state.activeItem = saved;
                         upsertGridCard(saved);
                         upsertRailItem(saved);
+                        if (readerShowRaw) readerShowRaw.checked = false;
                         switchSubMode('read');
                         populateReader(saved);
                         readerTitle.textContent = saved.judul || '(Tanpa judul)';
-                        readerContent.textContent = (saved.isi ?? payload.isi).trim() !== '' ? (saved.isi ?? payload.isi) : '(Tanpa isi)';
+                        applyReaderBody(savedIsi, savedHtml);
                         readerLoading?.classList.add('hidden');
                         readerError?.classList.add('hidden');
                         showToast(result.message || 'Catatan tersimpan.');
@@ -2356,10 +2673,39 @@
                 editorTanggal?.addEventListener('change', () => {
                     syncEditorDateDisplay(editorTanggal.value || todayStr);
                 }, sig);
+                readerShowRaw?.addEventListener('change', syncReaderRawMode, sig);
+                editorShowRaw?.addEventListener('change', () => {
+                    state.editorEditingRaw = false;
+                    syncEditorRawMode({ focusTextarea: Boolean(editorShowRaw.checked) });
+                }, sig);
+                editorPreview?.addEventListener('click', (event) => {
+                    if (event.target.closest('a')) return;
+                    if (!editorIsi) return;
+                    state.editorEditingRaw = true;
+                    syncEditorRawMode({ focusTextarea: true });
+                }, sig);
+                editorIsi?.addEventListener('paste', () => {
+                    if (editorShowRaw?.checked) return;
+                    window.setTimeout(() => {
+                        if (editorShowRaw?.checked || !editorIsi) return;
+                        if (editorIsi.value.trim() === '') return;
+                        state.editorDirty = true;
+                        state.editorEditingRaw = false;
+                        syncEditorRawMode();
+                    }, 0);
+                }, sig);
+                editorIsi?.addEventListener('blur', () => {
+                    if (!state.editorEditingRaw || editorShowRaw?.checked) return;
+                    state.editorEditingRaw = false;
+                    syncEditorRawMode();
+                }, sig);
                 editorIsi?.addEventListener('input', resizeEditorTextarea, sig);
                 paneEditor?.addEventListener('submit', submitEditor, sig);
                 paneEditor?.addEventListener('input', () => { state.editorDirty = true; }, sig);
-                paneEditor?.addEventListener('change', () => { state.editorDirty = true; }, sig);
+                paneEditor?.addEventListener('change', (event) => {
+                    if (event.target === editorShowRaw) return;
+                    state.editorDirty = true;
+                }, sig);
 
                 // Rail delegated click & search
                 railList?.addEventListener('click', (event) => {
@@ -2477,8 +2823,11 @@
                     abortAll.abort();
                     state.railAbort?.abort();
                     state.contentAbort?.abort();
+                    state.previewAbort?.abort();
                     state.gridAbort?.abort();
                     state.trashAbort?.abort();
+                    cancelMathRender(readerContent);
+                    cancelMathRender(editorPreview);
                     state.observer?.disconnect();
                     clearTimeout(state.searchTimer);
                     clearTimeout(state.manageSearchTimer);

@@ -14,7 +14,9 @@ use App\Http\Requests\Catatan\BulkTrashCatatanRequest;
 use App\Http\Requests\Catatan\StoreCatatanRequest;
 use App\Http\Requests\Catatan\UpdateCatatanRequest;
 use App\Models\Catatan;
+use App\Services\Ai\AiMarkdownRenderer;
 use App\Services\Catatan\CatatanSearchIndexer;
+use App\Support\Validation\WorkspacePayloadLimits;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -45,7 +47,8 @@ class CatatanController extends Controller
         private readonly BulkTrashCatatanAction $bulkTrashCatatanAction,
         private readonly BulkRestoreCatatanAction $bulkRestoreCatatanAction,
         private readonly BulkForceDeleteCatatanAction $bulkForceDeleteCatatanAction,
-        private readonly CatatanSearchIndexer $catatanSearchIndexer
+        private readonly CatatanSearchIndexer $catatanSearchIndexer,
+        private readonly AiMarkdownRenderer $markdownRenderer
     ) {}
 
     public function index()
@@ -139,6 +142,22 @@ class CatatanController extends Controller
         return redirect()->route('catatan.index')->with('success', 'Catatan berhasil ditambahkan.');
     }
 
+    public function preview(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'isi' => ['nullable', ...array_values(array_filter(
+                WorkspacePayloadLimits::catatanIsiRules(),
+                fn ($rule) => $rule !== 'required'
+            ))],
+        ]);
+
+        $isi = (string) ($validated['isi'] ?? '');
+
+        return response()->json([
+            'html' => $this->markdownRenderer->renderDocument($isi),
+        ]);
+    }
+
     public function show(Request $request, Catatan $catatan): JsonResponse
     {
         $this->authorizeAccess($catatan);
@@ -148,6 +167,7 @@ class CatatanController extends Controller
                 'id' => (int) $catatan->id,
                 'judul' => (string) $catatan->judul,
                 'isi' => (string) ($catatan->isi ?? ''),
+                'rendered_html' => $this->markdownRenderer->renderDocument($catatan->isi),
                 'preview_isi' => $catatan->previewForDisplay(),
                 'show_preview' => (bool) $catatan->show_preview,
                 'tanggal' => optional($catatan->tanggal)->toDateString() ?? (string) $catatan->tanggal,
@@ -509,7 +529,9 @@ class CatatanController extends Controller
         ];
 
         if ($includeBody) {
-            $payload['isi'] = (string) ($catatan->isi ?? '');
+            $body = (string) ($catatan->isi ?? '');
+            $payload['isi'] = $body;
+            $payload['rendered_html'] = $this->markdownRenderer->renderDocument($body);
         }
 
         return $payload;

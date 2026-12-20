@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { renderExpression } from '../../resources/js/ai/math-expression.js';
-import { renderMessageMath } from '../../resources/js/ai/math-renderer.js';
+import { cancelMessageMath, renderMessageMath } from '../../resources/js/ai/math-renderer.js';
+
+registerHooks({
+    load(url, context, nextLoad) {
+        if (url.endsWith('.css')) {
+            return { format: 'module', shortCircuit: true, source: '' };
+        }
+        return nextLoad(url, context);
+    },
+});
 
 function expression(source, mode = 'inline') {
     return { textContent: source, innerHTML: '', dataset: { aiMath: mode }, classList: { add() {} } };
@@ -46,4 +56,95 @@ test('recursive macros are bounded and definitions cannot leak to another formul
 
 test('plain messages do not load the optional math engine', async () => {
     await renderMessageMath({ querySelectorAll: () => [] });
+});
+
+test('time-slicing yields between chunks and prioritizes viewport formulas', async () => {
+    const order = [];
+    const elements = Array.from({ length: 24 }, (_, idx) => {
+        const isVisible = idx >= 18;
+        const el = {
+            textContent: `x_${idx}`,
+            innerHTML: '',
+            dataset: { aiMath: 'inline' },
+            classList: { add() {} },
+            getBoundingClientRect: () => ({
+                top: isVisible ? 120 : 2400,
+                bottom: isVisible ? 140 : 2420,
+            }),
+        };
+        Object.defineProperty(el.dataset, 'mathRendered', {
+            get() { return this._rendered; },
+            set(value) {
+                this._rendered = value;
+                order.push(idx);
+            },
+            enumerable: true,
+        });
+        return el;
+    });
+
+    const prevWindow = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevScheduler = globalThis.scheduler;
+    let yields = 0;
+
+    globalThis.window = { innerHeight: 800 };
+    globalThis.scheduler = undefined;
+    globalThis.requestAnimationFrame = (cb) => {
+        yields += 1;
+        return setTimeout(cb, 0);
+    };
+
+    try {
+        await renderMessageMath({ isConnected: true, querySelectorAll: () => elements }, { budgetMs: 0 });
+    } finally {
+        globalThis.window = prevWindow;
+        globalThis.requestAnimationFrame = prevRaf;
+        globalThis.scheduler = prevScheduler;
+    }
+
+    assert.equal(order.length, 24);
+    assert.deepEqual(order.slice(0, 6), [18, 19, 20, 21, 22, 23]);
+    assert.ok(yields > 0, `expected at least one frame yield, got ${yields}`);
+});
+
+test('cancelMessageMath and AbortSignal stop remaining queued expressions', async () => {
+    const makeElements = () => Array.from({ length: 12 }, (_, idx) => ({
+        textContent: `y_${idx}`,
+        innerHTML: '',
+        dataset: { aiMath: 'inline' },
+        classList: { add() {} },
+    }));
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevScheduler = globalThis.scheduler;
+    globalThis.scheduler = undefined;
+
+    try {
+        // Test cancelMessageMath during yield
+        const firstEls = makeElements();
+        const firstContainer = { isConnected: true, querySelectorAll: () => firstEls };
+        globalThis.requestAnimationFrame = (cb) => {
+            cancelMessageMath(firstContainer);
+            return setTimeout(cb, 0);
+        };
+        await renderMessageMath(firstContainer, { budgetMs: 0 });
+        const renderedFirst = firstEls.filter((el) => el.dataset.mathRendered === 'true').length;
+        assert.equal(renderedFirst, 1);
+
+        // Test AbortSignal during yield
+        const secondEls = makeElements();
+        const ac = new AbortController();
+        const secondContainer = { isConnected: true, querySelectorAll: () => secondEls };
+        globalThis.requestAnimationFrame = (cb) => {
+            ac.abort();
+            return setTimeout(cb, 0);
+        };
+        await renderMessageMath(secondContainer, { budgetMs: 0, signal: ac.signal });
+        const renderedSecond = secondEls.filter((el) => el.dataset.mathRendered === 'true').length;
+        assert.equal(renderedSecond, 1);
+    } finally {
+        globalThis.requestAnimationFrame = prevRaf;
+        globalThis.scheduler = prevScheduler;
+    }
 });

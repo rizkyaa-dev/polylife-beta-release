@@ -247,3 +247,42 @@ test('catatan supports in-page JSON create, update, bulk trash, restore, force d
 
     expect(Catatan::query()->whereKey($id)->exists())->toBeFalse();
 });
+
+test('catatan show store update and preview render sanitized markdown with math spans', function () {
+    $user = User::factory()->create();
+    $markdown = "Lihat [Dokumen](https://docs.google.com/document/d/abc/edit).\n\n1. **Trapezoidal (\$n = 4\$):** \$I \\approx \\frac{1}{2}(44) = \\mathbf{22}\$\n\n<script>alert('xss')</script>";
+
+    $this->postJson(route('catatan.preview'), ['isi' => $markdown])->assertUnauthorized();
+
+    $preview = $this->actingAs($user)
+        ->postJson(route('catatan.preview'), ['isi' => $markdown])
+        ->assertOk()
+        ->json('html');
+
+    expect($preview)
+        ->toContain('target="_blank" rel="noopener noreferrer"')
+        ->toContain('<ol>')
+        ->toContain('data-ai-math="inline"')
+        ->toContain('\frac{1}{2}(44)')
+        ->not->toContain('<script>');
+
+    $created = $this->actingAs($user)
+        ->postJson(route('catatan.store'), [
+            'judul' => 'test latex',
+            'isi' => $markdown,
+            'tanggal' => '2026-12-20',
+            'show_preview' => true,
+        ])
+        ->assertCreated();
+
+    $id = (int) $created->json('data.id');
+    expect($created->json('data.rendered_html'))->toContain('data-ai-math="inline"')
+        ->not->toContain('<script>');
+
+    $shown = $this->actingAs($user)
+        ->getJson(route('catatan.show', $id))
+        ->assertOk();
+
+    expect($shown->json('data.rendered_html'))->toContain('target="_blank" rel="noopener noreferrer"')
+        ->toContain('data-ai-math="inline"');
+});
