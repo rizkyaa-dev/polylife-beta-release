@@ -383,6 +383,7 @@ body.sidebar-open {
     .app-header {
         position: sticky;
         top: 0;
+        padding-top: env(safe-area-inset-top);
     }
 
     #app-sidebar [data-sidebar-toggle] {

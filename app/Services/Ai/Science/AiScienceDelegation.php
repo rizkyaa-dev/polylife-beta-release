@@ -119,7 +119,7 @@ PROMPT;
         [$routing, $execution] = $this->routingPolicy(compact: true);
 
         return "\n[SCIENCE DELEGATION]\n{$routing}\n{$execution}\n".<<<'PROMPT'
-Backend attaches original_problem; keep problem a concise scope brief and context only prior dependencies. output_names=[] unless user supplied verbatim keys; quote software_request only on first call for a separate deliverable. Handle general software/utility calculators directly without delegate_code_generation. Never fabricate computed values or claim independent verification of client-reported values.
+Backend attaches original_problem; keep problem a concise scope brief and context only prior dependencies. Omit output_names unless user supplied verbatim keys; omit software_request for calculations (quote verbatim only on first call for a separate deliverable). Handle general software/utility calculators directly without delegate_code_generation. Never fabricate computed values or claim independent verification of client-reported values.
 PROMPT;
     }
 
@@ -188,12 +188,20 @@ PROMPT;
                     'Concise requested scope. Backend attaches the complete original problem; do not repeat it or derive equations/choose methods for the specialist.'),
                 'context' => $field(['type' => 'string', 'maxLength' => 6000],
                     'Only necessary dependencies and actual prior results with units and verification limits; omit duplicated original facts or a solver recipe.'),
-                'software_request' => $field(['type' => 'string', 'minLength' => 1, 'maxLength' => 300],
-                    'First call only, when a separate software artifact is explicitly requested: quote the exact request for that deliverable. Omit for scripts used to calculate, run, or show results.'),
-                'output_names' => $field(['type' => 'array', 'maxItems' => 32, 'uniqueItems' => true, 'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 128]],
-                    'Empty [] unless the user explicitly supplied exact output keys. Nonempty keys must occur verbatim in the original problem; never invent output names.'),
+                'software_request' => [
+                    'type' => 'string', 'minLength' => 1, 'maxLength' => 300,
+                    'description' => $compact
+                        ? 'Omit for calculations; quote verbatim only for a separate software deliverable.'
+                        : 'First call only, when a separate software artifact is explicitly requested: quote the exact request for that deliverable. Omit for scripts used to calculate, run, or show results.',
+                ],
+                'output_names' => [
+                    'type' => 'array', 'maxItems' => 32, 'uniqueItems' => true, 'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 128],
+                    'description' => $compact
+                        ? 'Omit or [] unless user supplied exact verbatim keys; never invent names.'
+                        : 'Empty [] unless the user explicitly supplied exact output keys. Nonempty keys must occur verbatim in the original problem; never invent output names.',
+                ],
             ],
-            'required' => ['problem', 'output_names'],
+            'required' => ['problem'],
             'additionalProperties' => false,
         ];
     }

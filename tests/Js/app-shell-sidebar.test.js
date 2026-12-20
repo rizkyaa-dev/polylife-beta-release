@@ -324,3 +324,111 @@ test('sticky rail grids use grid-cols-1 and min-w-0 aside so horizontal tab navs
         assert.match(source, /<aside class="min-w-0 lg:sticky lg:top-6 lg:order-2">/, `${name} aside rail needs min-w-0`);
     }
 });
+
+test('mobile app headers keep hamburger shrink-0, align subtitle beside it, and omit empty action rows', () => {
+    const profileView = readFileSync(new URL('../../resources/views/profile.blade.php', import.meta.url), 'utf8');
+    const endminAiSubscriptionsView = readFileSync(new URL('../../resources/views/endmin/ai-subscriptions/index.blade.php', import.meta.url), 'utf8');
+
+    for (const [name, source] of [
+        ['layouts/app', layout],
+        ['profile', profileView],
+        ['endmin/ai-subscriptions', endminAiSubscriptionsView],
+    ]) {
+        assert.match(
+            source,
+            /<header id="app-header"[\s\S]*?grid grid-cols-1 gap-3 md:grid-cols-\[minmax\(0,1fr\)_auto\]/,
+            `${name} header grid must declare grid-cols-1`
+        );
+        assert.match(
+            source,
+            /class="min-w-0 flex items-center gap-3">\s*<button[^>]*mobile-nav-trigger[^>]*shrink-0[^>]*>[\s\S]*?<\/button>\s*<div class="min-w-0 flex-1/,
+            `${name} header must keep shrink-0 hamburger vertically centered beside the title+subtitle stack`
+        );
+    }
+
+    assert.match(
+        layout,
+        /@hasSection\('page_actions'\)\s*<div class="flex items-center gap-2 flex-wrap justify-start md:justify-end">\s*@yield\('page_actions'\)\s*<\/div>\s*@endif/
+    );
+    assert.match(
+        appShellCss,
+        /@media\s*\(max-width:\s*1024px\)\s*\{[\s\S]*?\.app-header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top\);/
+    );
+});
+
+test('AI composer aligns controls consistently with concentric geometry and anchored popovers', () => {
+    const aiComposerCss = readFileSync(new URL('../../resources/css/ai/composer.css', import.meta.url), 'utf8');
+    const aiResponsiveCss = readFileSync(new URL('../../resources/css/ai/responsive.css', import.meta.url), 'utf8');
+
+    assert.match(
+        aiComposerCss,
+        /\.ai-composer\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*\.625rem;[^}]*border-radius:\s*1\.75rem;/s
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-composer-send\s+\.ai-token-counter\s*\{[^}]*margin-right:\s*auto;/s
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-token-pill\s*\{[^}]*height:\s*36px;[^}]*border-radius:\s*999px;/s
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-thinking-control\s+summary\s*\{[^}]*height:\s*36px;[^}]*border-radius:\s*999px;/s
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-send-button\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;[^}]*border-radius:\s*999px;/s
+    );
+    assert.match(
+        aiResponsiveCss,
+        /\.ai-token-popover\s*\{[^}]*left:\s*\.625rem;[^}]*right:\s*auto;/s
+    );
+    assert.match(
+        aiResponsiveCss,
+        /\.ai-composer-send\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+auto;/s
+    );
+});
+
+test('thinking popover hides non-error save text visually and glows purple while sliding or saving', () => {
+    const aiComposerCss = readFileSync(new URL('../../resources/css/ai/composer.css', import.meta.url), 'utf8');
+    const workspaceJs = readFileSync(new URL('../../resources/js/ai/workspace.js', import.meta.url), 'utf8');
+
+    assert.match(
+        aiComposerCss,
+        /\.ai-thinking-popover\s+\[data-ai-thinking-status\]:not\(\[data-error="true"\]\)\s*\{[^}]*clip-path:\s*inset\(50%\);/s
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-thinking-popover::before,\s*\.ai-thinking-popover::after\s*\{[^}]*opacity:\s*0;[^}]*transition:\s*opacity\s+240ms\s+cubic-bezier\(\.37,\s*0,\s*\.63,\s*1\);/s
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-thinking-popover\.ai-thinking-active::before\s*\{[^}]*opacity:\s*1;[^}]*transition-duration:\s*140ms;/s
+    );
+    assert.match(
+        aiComposerCss,
+        /@keyframes\s+ai-frame-bloom\s*\{[\s\S]*?opacity:\s*1;[\s\S]*?cubic-bezier\(\.37,\s*0,\s*\.63,\s*1\)/
+    );
+    assert.match(
+        aiComposerCss,
+        /\.ai-composer\.ai-composer-intro::before\s*\{[^}]*animation:\s*ai-frame-bloom\s+960ms/s
+    );
+    assert.doesNotMatch(aiComposerCss, /@property\s+--ai-save-glow-angle/);
+    assert.match(
+        workspaceJs,
+        /popover\?\.classList\.toggle\('ai-thinking-active',\s*dragging\s*\|\|\s*saving\)/
+    );
+    assert.match(
+        workspaceJs,
+        /slider\?\.addEventListener\('pointerdown'/
+    );
+    assert.match(
+        workspaceJs,
+        /finally\s*\{\s*pendingEffort\s*=\s*null;\s*saving\s*=\s*false;\s*syncActiveGlow\(\);/
+    );
+    assert.match(
+        workspaceJs,
+        /triggerComposerIntroGlow\(form\);/
+    );
+});

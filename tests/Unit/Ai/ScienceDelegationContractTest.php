@@ -109,4 +109,24 @@ class ScienceDelegationContractTest extends TestCase
         $this->assertSame(1, substr_count($ecoWithScience, '[SCIENCE ANSWER PRESENTATION]'));
         $this->assertSame(1, substr_count($ecoWithScience, $answerPolicy));
     }
+
+    public function test_compact_and_full_schemas_keep_output_names_optional_and_self_describing(): void
+    {
+        $delegation = new AiScienceDelegation;
+
+        foreach ([
+            'full' => $delegation->declaration()['parameters'],
+            'compact' => $delegation->compactDeclaration()['parameters'],
+        ] as $mode => $schema) {
+            $this->assertSame(['problem'], $schema['required'], "{$mode} schema should match sometimes validation on output_names.");
+            $this->assertNotEmpty($schema['properties']['output_names']['description'] ?? null, "{$mode} schema must describe output_names verbatim rule.");
+            $this->assertStringContainsString('verbatim', $schema['properties']['output_names']['description']);
+            $this->assertStringContainsString('never invent', $schema['properties']['output_names']['description']);
+            $this->assertNotEmpty($schema['properties']['software_request']['description'] ?? null, "{$mode} schema must describe software_request rule.");
+            $this->assertStringContainsString('quote', strtolower($schema['properties']['software_request']['description']));
+        }
+
+        $request = $delegation->request(['problem' => 'Hitung energi kinetik.'], 'hitung saja!');
+        $this->assertArrayNotHasKey('output_names', $request);
+    }
 }

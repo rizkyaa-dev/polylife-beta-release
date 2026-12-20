@@ -46,28 +46,30 @@
 @endphp
 
 <header id="app-header" class="app-header border-b border-slate-100/80 bg-white/90 backdrop-blur-xl dark:border-slate-900/70 dark:bg-slate-950/70">
-    <div class="w-full px-6 py-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-        <div class="min-w-0 space-y-1">
-            <div class="flex items-center gap-3 text-2xl font-semibold leading-snug text-slate-900 dark:text-white">
-                <button type="button"
-                    class="mobile-nav-trigger inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200/80 bg-white text-slate-600 shadow-sm transition hover:border-indigo-200 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500/60"
-                    aria-label="Buka menu"
-                    data-mobile-sidebar-open>
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 6h16M4 12h16M4 18h16" />
-                    </svg>
-                </button>
-                Manajemen Langganan AI
+    <div class="w-full px-4 py-3 sm:px-6 sm:py-4 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-4">
+        <div class="min-w-0 flex items-center gap-3">
+            <button type="button"
+                class="mobile-nav-trigger inline-flex h-11 w-11 shrink-0 translate-y-1 items-center justify-center rounded-2xl border border-slate-200/80 bg-white text-slate-600 shadow-sm transition hover:border-indigo-200 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500/60"
+                aria-label="Buka menu"
+                data-mobile-sidebar-open>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+            </button>
+            <div class="min-w-0 flex-1 space-y-0.5 sm:space-y-1">
+                <div class="text-xl font-semibold leading-tight tracking-tight text-slate-900 sm:text-2xl sm:leading-snug dark:text-white break-words">
+                    Manajemen Langganan AI
+                </div>
+                <p class="text-[13px] leading-snug text-slate-500 sm:text-sm sm:leading-normal dark:text-slate-400 max-w-2xl">
+                    Atur paket harga, kuota token, hak khusus role, afiliasi kampus terverifikasi, dan aktivasi manual.
+                </p>
             </div>
-            <p class="text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-                Atur paket harga, kuota token, hak khusus role, afiliasi kampus terverifikasi, dan aktivasi manual.
-            </p>
         </div>
     </div>
 </header>
 
 <main class="flex-1">
-    <div class="w-full px-6 py-6">
+    <div class="w-full px-4 py-5 sm:px-6 sm:py-6">
         <div class="page-stack">
             @if (session('success'))
                 <div class="page-alert">

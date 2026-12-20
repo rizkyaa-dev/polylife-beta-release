@@ -53,6 +53,7 @@ function initWorkspace(root) {
     initThinkingControl(root);
     initSettingsEffortSlider(root);
     initModeControl(root);
+    triggerComposerIntroGlow(form);
     const tokenCounter = initTokenCounter(root, input);
     const formatQuotaCountdown = iso => {
         if (!iso) return 'Mulai saat chat pertama';
@@ -741,11 +742,33 @@ function initSettingsEffortSlider(root) {
     });
 }
 
+function triggerComposerIntroGlow(form) {
+    if (!form) return;
+    let timer = null;
+    const clear = () => {
+        globalThis.clearTimeout(timer);
+        timer = null;
+        form.classList.remove('ai-composer-intro');
+    };
+    const start = () => {
+        clear();
+        // Wait for the initial paint so the opening glow never drops its first frames.
+        form.classList.add('ai-composer-intro');
+        timer = globalThis.setTimeout(clear, 1080);
+    };
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+        globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(start));
+    } else {
+        start();
+    }
+}
+
 function initThinkingControl(root) {
     const control = root.querySelector('[data-ai-thinking]');
     if (!control) return;
 
     const summary = control.querySelector('summary');
+    const popover = control.querySelector('.ai-thinking-popover');
     const label = control.querySelector('[data-ai-thinking-label]');
     const status = control.querySelector('[data-ai-thinking-status]');
     const options = [...control.querySelectorAll('[data-ai-thinking-option]')];
@@ -753,7 +776,33 @@ function initThinkingControl(root) {
     const preview = control.querySelector('[data-ai-effort-preview]');
     let currentValue = control.dataset.currentEffort;
     let saving = false;
+    let dragging = false;
+    let pendingEffort = null;
     let paintedIndex = null;
+
+    const optionLabel = value => {
+        const match = options.find(item => item.value === value);
+        return match?.closest('label')?.querySelector('strong')?.textContent ?? value;
+    };
+    const applyDisplayLabel = value => {
+        const text = optionLabel(value);
+        if (label) label.textContent = text;
+        summary?.setAttribute('aria-label', `Atur tingkat thinking, saat ini ${text}`);
+    };
+    const syncActiveGlow = () => {
+        popover?.classList.toggle('ai-thinking-active', dragging || saving);
+    };
+    const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        syncActiveGlow();
+    };
+    control.addEventListener('toggle', () => {
+        if (!control.open) {
+            dragging = false;
+            syncActiveGlow();
+        }
+    });
 
     const paintSlider = index => {
         if (!slider || !options[index]) return;
@@ -765,13 +814,27 @@ function initThinkingControl(root) {
         slider.setAttribute('aria-valuetext', text);
         preview.textContent = text;
     };
-    slider?.addEventListener('input', () => paintSlider(Number(slider.value)));
+    slider?.addEventListener('pointerdown', () => {
+        dragging = true;
+        syncActiveGlow();
+    });
+    slider?.addEventListener('input', () => {
+        paintSlider(Number(slider.value));
+        syncActiveGlow();
+    });
+    slider?.addEventListener('blur', endDrag);
+    slider?.addEventListener('lostpointercapture', endDrag);
+    document.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointercancel', endDrag);
     slider?.addEventListener('change', () => {
-        if (saving) return;
         const option = options[Number(slider.value)];
-        if (!option) return;
+        if (!option) {
+            endDrag();
+            return;
+        }
         option.checked = true;
         option.dispatchEvent(new Event('change'));
+        endDrag();
     });
 
     const syncSelection = value => {
@@ -782,37 +845,57 @@ function initThinkingControl(root) {
     };
     syncSelection(currentValue);
 
-    options.forEach(option => option.addEventListener('change', async () => {
-        if (!option.checked || saving || option.value === currentValue) return;
-
-        const previousValue = currentValue;
+    const flushPendingEffort = async initialValue => {
+        let nextValue = initialValue;
         saving = true;
+        syncActiveGlow();
         control.setAttribute('aria-busy', 'true');
-        options.forEach(input => { input.disabled = true; });
-        if (slider) slider.disabled = true;
         status.removeAttribute('data-error');
         status.textContent = 'Menyimpan pilihan…';
 
         try {
-            const data = await sendJson(root.dataset.thinkingUrl, 'PATCH', {
-                thinking_effort: option.value,
-            });
-            currentValue = data.thinking_effort;
-            control.dataset.currentEffort = currentValue;
-            label.textContent = data.label;
-            summary.setAttribute('aria-label', `Atur tingkat thinking, saat ini ${data.label}`);
-            syncSelection(currentValue);
-            status.textContent = 'Pilihan tersimpan.';
-        } catch (exception) {
-            syncSelection(previousValue);
-            status.dataset.error = 'true';
-            status.textContent = exception.message;
+            while (nextValue !== null && nextValue !== currentValue) {
+                const targetValue = nextValue;
+                pendingEffort = null;
+                try {
+                    const data = await sendJson(root.dataset.thinkingUrl, 'PATCH', {
+                        thinking_effort: targetValue,
+                    });
+                    currentValue = data.thinking_effort;
+                    control.dataset.currentEffort = currentValue;
+                    if (pendingEffort === null) {
+                        label.textContent = data.label;
+                        summary.setAttribute('aria-label', `Atur tingkat thinking, saat ini ${data.label}`);
+                        syncSelection(currentValue);
+                        status.textContent = 'Pilihan tersimpan.';
+                    }
+                } catch (exception) {
+                    if (pendingEffort === null) {
+                        syncSelection(currentValue);
+                        applyDisplayLabel(currentValue);
+                        status.dataset.error = 'true';
+                        status.textContent = exception.message;
+                    }
+                }
+                nextValue = pendingEffort;
+            }
         } finally {
+            pendingEffort = null;
             saving = false;
+            syncActiveGlow();
             control.setAttribute('aria-busy', 'false');
-            options.forEach(input => { input.disabled = false; });
-            if (slider) slider.disabled = false;
         }
+    };
+
+    options.forEach(option => option.addEventListener('change', () => {
+        if (!option.checked) return;
+        applyDisplayLabel(option.value);
+        if (saving) {
+            pendingEffort = option.value;
+            return;
+        }
+        if (option.value === currentValue) return;
+        void flushPendingEffort(option.value);
     }));
 
     document.addEventListener('click', event => {

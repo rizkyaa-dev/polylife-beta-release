@@ -2,16 +2,35 @@
 
 namespace App\Services\Ai\Subscription;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
 final class AiSubscriptionSchema
 {
+    private const CACHE_KEY = 'ai.subscription.schema_ready.v1';
+
+    private const READY_TTL_SECONDS = 3600;
+
     private static ?bool $ready = null;
 
     public static function isReady(): bool
     {
-        if (! app()->runningUnitTests() && self::$ready === true) {
+        $usePersistentCache = ! app()->runningUnitTests();
+
+        if ($usePersistentCache && self::$ready === true) {
             return true;
+        }
+
+        if ($usePersistentCache) {
+            try {
+                if (Cache::get(self::CACHE_KEY) === true) {
+                    self::$ready = true;
+
+                    return true;
+                }
+            } catch (\Throwable) {
+                // Fall back to direct schema inspection if the cache store is unavailable.
+            }
         }
 
         $ready = Schema::hasTable('ai_plans')
@@ -24,8 +43,14 @@ final class AiSubscriptionSchema
             && Schema::hasColumns('ai_usage_ledgers', ['window_starts_at', 'window_ends_at'])
             && Schema::hasColumns('ai_chat_runs', ['usage_daily_key', 'usage_cycle_key', 'usage_window_keys', 'usage_chat_refunded']);
 
-        if ($ready && ! app()->runningUnitTests()) {
+        if ($ready && $usePersistentCache) {
             self::$ready = true;
+
+            try {
+                Cache::put(self::CACHE_KEY, true, self::READY_TTL_SECONDS);
+            } catch (\Throwable) {
+                // Request-scoped cache remains populated even when persistence fails.
+            }
         }
 
         return $ready;
@@ -34,5 +59,11 @@ final class AiSubscriptionSchema
     public static function resetCache(): void
     {
         self::$ready = null;
+
+        try {
+            Cache::forget(self::CACHE_KEY);
+        } catch (\Throwable) {
+            // Safe to ignore when cache store is unavailable during reset.
+        }
     }
 }

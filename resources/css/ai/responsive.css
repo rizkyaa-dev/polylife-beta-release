@@ -25,9 +25,16 @@
     position: static;
 }
 
-.ai-token-popover, .ai-thinking-popover {
-    right: .75rem;
-    max-width: calc(100% - 1.5rem);
+.ai-token-popover {
+    left: .625rem;
+    right: auto;
+    max-width: calc(100% - 1.25rem);
+}
+
+.ai-thinking-popover {
+    right: .625rem;
+    left: auto;
+    max-width: calc(100% - 1.25rem);
 }
 
 .ai-code-toolbar {
@@ -61,22 +68,25 @@
         font-size: clamp(1.5rem, 6.8vw, 1.875rem);
         line-height: 1.35;
     }
-    .ai-composer {
-        padding-inline: .75rem;
-        border-radius: 1.5rem;
+    .ai-workspace .ai-composer textarea {
+        padding-inline: .375rem;
     }
     .ai-composer-send {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto 44px;
-        gap: .375rem;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        align-items: center;
+        gap: .5rem;
         width: 100%;
         margin-left: 0;
     }
-    /* Long counts wrap inside their chip while the actions keep a stable position. */
+    /* Long counts truncate inside their pill while the actions keep a stable position. */
     .ai-composer-send .ai-token-counter {
         grid-column: 1;
         grid-row: 1;
+        justify-self: start;
         min-width: 0;
+        max-width: 100%;
+        margin-right: 0;
     }
     .ai-composer-send .ai-thinking-control {
         grid-column: 2;
@@ -88,29 +98,20 @@
         justify-self: end;
     }
     .ai-token-pill {
-        gap: .375rem;
-        padding: .375rem .625rem;
-        border: 1px solid var(--ai-line);
-        border-radius: 999px;
-        background: var(--ai-control);
+        padding: 0 .625rem 0 .5rem;
+        font-size: .75rem;
     }
     .ai-token-icon .ai-icon {
         width: .875rem;
         height: .875rem;
     }
     .ai-token-text {
-        flex-wrap: wrap;
         gap: .125rem .25rem;
-        font-family: inherit;
-        font-size: .75rem;
-        line-height: 1.35;
+        line-height: 1;
     }
     .ai-token-in, .ai-token-out {
         white-space: normal;
         overflow-wrap: anywhere;
-    }
-    .ai-thinking-control summary {
-        padding-inline: .25rem;
     }
     .ai-thinking-control summary > span:first-child {
         display: none;
@@ -248,6 +249,10 @@
         max-height: calc(100dvh - 2rem);
         overflow-y: auto;
         z-index: 80;
+    }
+    .ai-thinking-popover::before,
+    .ai-thinking-popover::after {
+        inset: 0;
     }
 }
 
