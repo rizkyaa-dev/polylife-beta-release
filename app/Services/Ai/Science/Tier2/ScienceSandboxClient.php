@@ -63,7 +63,12 @@ final class ScienceSandboxClient
                 $http = $http->withHeaders(['X-Sandbox-Token' => $token]);
             }
 
-            $response = $http->post("{$baseUrl}/execute", $payload);
+            $wirePayload = $payload;
+            if (($wirePayload['inputs'] ?? []) === []) {
+                $wirePayload['inputs'] = (object) [];
+            }
+
+            $response = $http->post("{$baseUrl}/execute", $wirePayload);
         } catch (ConnectionException) {
             return new ScienceExecutionResult(
                 status: 'unsupported',

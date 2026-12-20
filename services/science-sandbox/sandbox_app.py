@@ -44,6 +44,7 @@ OPTIONAL_LIBRARIES = [
 ]
 
 WORKER_BOOTSTRAP = r'''
+import ast
 import base64
 import contextlib
 import io
@@ -93,27 +94,47 @@ def _sanitize_value(value):
         return {str(k): _sanitize_value(v) for k, v in value.items()}
     return str(value)
 
-def _build_namespace(inputs: dict) -> dict:
+_SCIENCE_IMPORTS = (
+    ("numpy", ("np",)),
+    ("scipy", ("scipy",)),
+    ("sympy", ("sp", "sympy")),
+    ("pint", ("pint", "ureg")),
+    ("cvxpy", ("cp",)),
+    ("pandas", ("pd",)),
+    ("statsmodels.api", ("sm",)),
+    ("mpmath", ("mp",)),
+    ("networkx", ("nx",)),
+)
+_DYNAMIC_SCOPE_NAMES = frozenset({"eval", "exec", "globals", "locals", "vars"})
+
+def _referenced_names(code: str) -> set[str] | None:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    if names & _DYNAMIC_SCOPE_NAMES:
+        return {alias for _, aliases in _SCIENCE_IMPORTS for alias in aliases}
+    return names
+
+def _build_namespace(inputs: dict, code: str) -> dict:
     ns: dict = {"inputs": inputs, "math": math}
-    for mod_name, alias in [
-        ("numpy", "np"),
-        ("scipy", "scipy"),
-        ("sympy", "sp"),
-        ("pint", "pint"),
-        ("cvxpy", "cp"),
-        ("pandas", "pd"),
-        ("statsmodels.api", "sm"),
-        ("mpmath", "mp"),
-        ("networkx", "nx"),
-    ]:
+    needed = _referenced_names(code)
+    if needed is None:
+        return ns
+    for mod_name, aliases in _SCIENCE_IMPORTS:
+        if not any(alias in needed for alias in aliases):
+            continue
         try:
-            ns[alias] = __import__(mod_name, fromlist=["*"])
+            mod = __import__(mod_name, fromlist=["*"])
         except Exception:
-            pass
-    if "pint" in ns:
-        ns["ureg"] = ns["pint"].UnitRegistry()
-    if "sp" in ns:
-        ns["sympy"] = ns["sp"]
+            continue
+        primary = aliases[0]
+        ns[primary] = mod
+        if primary == "sp" and "sympy" in needed:
+            ns["sympy"] = mod
+        elif primary == "pint" and "ureg" in needed:
+            ns["ureg"] = mod.UnitRegistry()
     return ns
 
 def main() -> None:
@@ -122,7 +143,7 @@ def main() -> None:
 
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
-    ns = _build_namespace(payload["inputs"])
+    ns = _build_namespace(payload["inputs"], payload["code"])
 
     if payload.get("generate_plots"):
         os.environ.setdefault("MPLBACKEND", "Agg")

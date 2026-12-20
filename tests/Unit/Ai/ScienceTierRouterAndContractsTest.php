@@ -109,6 +109,13 @@ class ScienceTierRouterAndContractsTest extends TestCase
         $this->assertSame('computed', $result->status);
         $this->assertSame('server_sandbox_executed', $result->verificationStatus);
         $this->assertEquals([1.0, 3.0], $result->values['eigenvalues']);
-        Http::assertSent(fn ($req) => $req->hasHeader('X-Sandbox-Token', 'test-secret'));
+        Http::assertSent(fn ($req) => $req->hasHeader('X-Sandbox-Token', 'test-secret')
+            && str_contains($req->body(), '"inputs":{}'));
+
+        $listResult = app(ScienceSandboxClient::class)->execute([
+            'code' => 'result = 1',
+            'inputs' => [1, 2],
+        ]);
+        $this->assertSame('invalid_arguments', $listResult->status);
     }
 }

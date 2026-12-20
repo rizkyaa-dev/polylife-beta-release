@@ -29,6 +29,9 @@ final class ScienceSandboxContract
             throw ValidationException::withMessages(['code' => 'Sandbox Python source exceeds configured byte limit.']);
         }
         $inputs = $data['inputs'] ?? [];
+        if ($inputs !== [] && array_is_list($inputs)) {
+            throw ValidationException::withMessages(['inputs' => 'Sandbox inputs must be a key-value map.']);
+        }
         if (strlen(json_encode($inputs, JSON_THROW_ON_ERROR)) > $maxInput) {
             throw ValidationException::withMessages(['inputs' => 'Sandbox inputs exceed configured byte limit.']);
         }
