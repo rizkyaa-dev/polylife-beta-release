@@ -347,4 +347,104 @@ class OpenAiLlmClientTest extends TestCase
             $this->assertFalse($observedUsage->isComplete);
         }
     }
+
+    public function test_streaming_truncation_logs_reason_and_reports_conservative_usage(): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+
+        $chunks = [
+            "data: ".json_encode(['choices' => [['delta' => ['reasoning_content' => str_repeat('a', 400)], 'finish_reason' => null]]])."\n\n",
+            "data: ".json_encode(['choices' => [['delta' => ['content' => str_repeat('b', 400)], 'finish_reason' => null]]])."\n\n",
+        ];
+
+        $stream = $this->makeArrayStream($chunks);
+        $observedUsage = null;
+        $options = (new \App\Services\Ai\DTOs\LlmRequestOptions)
+            ->withUsageObserver(function (?\App\Services\Ai\DTOs\LlmTokenUsage $usage) use (&$observedUsage): void {
+                $observedUsage = $usage;
+            });
+
+        try {
+            \App\Services\Ai\Providers\ChatCompletionStream::read($stream, $options, 250, 0.0);
+            $this->fail('Expected truncated AiProviderException.');
+        } catch (AiProviderException $exception) {
+            $this->assertSame('provider_response_truncated', $exception->errorCode);
+            $this->assertNotNull($observedUsage);
+            $this->assertSame(250, $observedUsage->promptTokens);
+            $this->assertSame(200, $observedUsage->completionTokens);
+            $this->assertSame(450, $observedUsage->totalTokens);
+            $this->assertFalse($observedUsage->isComplete);
+        }
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')
+            ->once()
+            ->withArgs(fn (string $message, array $context): bool => $message === 'ai.stream.truncated'
+                && ($context['reason'] ?? null) === 'eof_without_done'
+                && ($context['output_bytes'] ?? 0) === 800);
+    }
+
+    public function test_streaming_allows_raw_sse_above_8mb_and_enforces_decoded_output_cap(): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+
+        // > 9 MB of raw SSE keep-alive comments must NOT trigger truncation.
+        $keepAlive = str_repeat(": keep-alive\n", 1024); // ~13 KB each
+        $largeChunks = array_fill(0, 720, $keepAlive);
+        $largeChunks[] = "data: ".json_encode(['choices' => [['delta' => ['content' => 'ok'], 'finish_reason' => 'stop']]])."\n\n";
+        $largeChunks[] = "data: [DONE]\n\n";
+
+        $data = \App\Services\Ai\Providers\ChatCompletionStream::read(
+            $this->makeArrayStream($largeChunks),
+            new \App\Services\Ai\DTOs\LlmRequestOptions,
+            10,
+            0.0
+        );
+        $this->assertSame('ok', $data['choices'][0]['message']['content']);
+
+        // Decoded output > MAX_OUTPUT_BYTES must truncate with output_limit reason.
+        $oversizeChunk = "data: ".json_encode(['choices' => [['delta' => ['content' => str_repeat('x', 1_100_000)], 'finish_reason' => null]]])."\n\n";
+        try {
+            \App\Services\Ai\Providers\ChatCompletionStream::read(
+                $this->makeArrayStream([$oversizeChunk, $oversizeChunk]),
+                new \App\Services\Ai\DTOs\LlmRequestOptions,
+                10,
+                0.0
+            );
+            $this->fail('Expected output_limit truncation.');
+        } catch (AiProviderException $exception) {
+            $this->assertSame('provider_response_truncated', $exception->errorCode);
+        }
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')
+            ->once()
+            ->withArgs(fn (string $message, array $context): bool => $message === 'ai.stream.truncated'
+                && ($context['reason'] ?? null) === 'output_limit');
+    }
+
+    /** @param list<string> $chunks */
+    private function makeArrayStream(array $chunks): \Psr\Http\Message\StreamInterface
+    {
+        return new class($chunks) implements \Psr\Http\Message\StreamInterface
+        {
+            private int $index = 0;
+
+            public function __construct(private array $chunks) {}
+
+            public function __toString(): string { return implode('', $this->chunks); }
+            public function close(): void {}
+            public function detach() { return null; }
+            public function getSize(): ?int { return null; }
+            public function tell(): int { return $this->index; }
+            public function eof(): bool { return $this->index >= count($this->chunks); }
+            public function isSeekable(): bool { return false; }
+            public function seek(int $offset, int $whence = SEEK_SET): void {}
+            public function rewind(): void { $this->index = 0; }
+            public function isWritable(): bool { return false; }
+            public function write(string $string): int { return 0; }
+            public function isReadable(): bool { return true; }
+            public function read(int $length): string { return $this->chunks[$this->index++] ?? ''; }
+            public function getContents(): string { return ''; }
+            public function getMetadata(?string $key = null) { return null; }
+        };
+    }
 }

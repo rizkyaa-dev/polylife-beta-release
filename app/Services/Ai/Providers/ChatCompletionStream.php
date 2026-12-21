@@ -7,11 +7,16 @@ use App\Services\Ai\DTOs\LlmTokenUsage;
 use App\Services\Ai\Exceptions\AiProviderException;
 use App\Services\Ai\Exceptions\AiRunCancelledException;
 use Generator;
+use Illuminate\Support\Facades\Log;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 
 final class ChatCompletionStream
 {
+    public const MAX_RAW_SSE_BYTES = 67_108_864;
+
+    public const MAX_OUTPUT_BYTES = 2_097_152;
+
     public static function read(
         StreamInterface $body,
         LlmRequestOptions $options,
@@ -22,12 +27,20 @@ final class ChatCompletionStream
         $calls = [];
         $finish = null;
         $usage = null;
+        $stats = [
+            'raw_bytes' => 0,
+            'output_bytes' => 0,
+            'started_at' => microtime(true),
+            'finish_reason' => null,
+            'reason' => null,
+        ];
         $options->replyObserver?->__invoke(null);
 
         try {
-            foreach (self::events($body, $options, $guardIntervalSeconds) as $event) {
+            foreach (self::events($body, $options, $stats, $guardIntervalSeconds) as $event) {
                 if ($event === '[DONE]') {
                     if ($finish === null) {
+                        $stats['reason'] = 'missing_finish_reason';
                         throw AiProviderException::truncated();
                     }
                     if ($finish === 'tool_calls' && $calls === []) {
@@ -53,6 +66,7 @@ final class ChatCompletionStream
 
                 $choice = LlmResponseValidator::object($choices[0]);
                 $finish = LlmResponseValidator::optionalText($choice['finish_reason'] ?? null) ?? $finish;
+                $stats['finish_reason'] = $finish;
                 $delta = $choice['delta'] ?? [];
                 if (! is_array($delta)) {
                     throw AiProviderException::invalidResponse();
@@ -62,6 +76,7 @@ final class ChatCompletionStream
                     throw AiProviderException::blockedResponse();
                 }
                 if (in_array($finish, ['insufficient_system_resource', 'aborted'], true)) {
+                    $stats['reason'] = 'finish_reason_'.$finish;
                     throw AiProviderException::truncated();
                 }
 
@@ -69,12 +84,18 @@ final class ChatCompletionStream
                 $reasoning = LlmResponseValidator::optionalText($delta['reasoning_content'] ?? null);
                 if ($text !== null) {
                     $message['content'] .= $text;
+                    $stats['output_bytes'] += strlen($text);
                 }
                 if ($reasoning !== null) {
                     $message['reasoning_content'] .= $reasoning;
+                    $stats['output_bytes'] += strlen($reasoning);
                 }
                 foreach (LlmResponseValidator::list($delta['tool_calls'] ?? []) as $fragment) {
-                    self::mergeToolCall($calls, LlmResponseValidator::object($fragment));
+                    $stats['output_bytes'] += self::mergeToolCall($calls, LlmResponseValidator::object($fragment));
+                }
+                if ($stats['output_bytes'] > self::MAX_OUTPUT_BYTES) {
+                    $stats['reason'] = 'output_limit';
+                    throw AiProviderException::truncated();
                 }
 
                 if ($calls !== [] || $finish === 'tool_calls') {
@@ -84,30 +105,25 @@ final class ChatCompletionStream
                 }
             }
 
+            $stats['reason'] = 'eof_without_done';
             throw AiProviderException::truncated();
         } catch (AiRunCancelledException $exception) {
             $options->replyObserver?->__invoke(null);
-            $cancelledUsage = LlmTokenUsageParser::openAi($usage);
-            if ($cancelledUsage === null) {
-                $outputChars = mb_strlen((string) ($message['content'] ?? ''))
-                    + mb_strlen((string) ($message['reasoning_content'] ?? ''))
-                    + ($calls !== [] ? mb_strlen((string) json_encode($calls, JSON_UNESCAPED_UNICODE)) : 0);
-                $completionTokens = $outputChars > 0 ? max(1, (int) ceil($outputChars / 4)) : 0;
-                $promptTokens = max(0, $estimatedPromptTokens);
-                if ($promptTokens > 0 || $completionTokens > 0) {
-                    $cancelledUsage = new LlmTokenUsage(
-                        promptTokens: $promptTokens,
-                        completionTokens: $completionTokens,
-                        totalTokens: $promptTokens + $completionTokens,
-                        isComplete: false
-                    );
-                }
-            }
-            $options->usageObserver?->__invoke($cancelledUsage);
+            self::recordPartialUsage($options, $usage, $message, $calls, $estimatedPromptTokens);
 
             throw $exception;
         } catch (AiProviderException $exception) {
             $options->replyObserver?->__invoke(null);
+            if ($exception->errorCode === 'provider_response_truncated') {
+                Log::warning('ai.stream.truncated', [
+                    'reason' => $stats['reason'] ?? 'unknown',
+                    'finish_reason' => $stats['finish_reason'],
+                    'raw_bytes' => $stats['raw_bytes'],
+                    'output_bytes' => $stats['output_bytes'],
+                    'duration_ms' => (int) round((microtime(true) - $stats['started_at']) * 1000),
+                ]);
+                self::recordPartialUsage($options, $usage, $message, $calls, $estimatedPromptTokens);
+            }
 
             throw $exception;
         } finally {
@@ -115,7 +131,33 @@ final class ChatCompletionStream
         }
     }
 
-    private static function mergeToolCall(array &$calls, array $fragment): void
+    private static function recordPartialUsage(
+        LlmRequestOptions $options,
+        mixed $usage,
+        array $message,
+        array $calls,
+        int $estimatedPromptTokens
+    ): void {
+        $partialUsage = LlmTokenUsageParser::openAi($usage);
+        if ($partialUsage === null) {
+            $outputChars = mb_strlen((string) ($message['content'] ?? ''))
+                + mb_strlen((string) ($message['reasoning_content'] ?? ''))
+                + ($calls !== [] ? mb_strlen((string) json_encode($calls, JSON_UNESCAPED_UNICODE)) : 0);
+            $completionTokens = $outputChars > 0 ? max(1, (int) ceil($outputChars / 4)) : 0;
+            $promptTokens = max(0, $estimatedPromptTokens);
+            if ($promptTokens > 0 || $completionTokens > 0) {
+                $partialUsage = new LlmTokenUsage(
+                    promptTokens: $promptTokens,
+                    completionTokens: $completionTokens,
+                    totalTokens: $promptTokens + $completionTokens,
+                    isComplete: false
+                );
+            }
+        }
+        $options->usageObserver?->__invoke($partialUsage);
+    }
+
+    private static function mergeToolCall(array &$calls, array $fragment): int
     {
         $index = $fragment['index'] ?? null;
         if (! is_int($index) || $index < 0 || $index >= 64) {
@@ -123,26 +165,36 @@ final class ChatCompletionStream
         }
 
         $call = $calls[$index] ?? ['id' => '', 'function' => ['name' => '', 'arguments' => '']];
+        $addedBytes = 0;
         $id = LlmResponseValidator::optionalText($fragment['id'] ?? null);
         if ($id !== null && $id !== '') {
             if ($call['id'] !== '' && $call['id'] !== $id) {
                 throw AiProviderException::invalidResponse();
             }
             $call['id'] = $id;
+            $addedBytes += strlen($id);
         }
         $function = $fragment['function'] ?? [];
         if (! is_array($function)) {
             throw AiProviderException::invalidResponse();
         }
         foreach (['name', 'arguments'] as $field) {
-            $call['function'][$field] .= LlmResponseValidator::optionalText($function[$field] ?? null) ?? '';
+            $piece = LlmResponseValidator::optionalText($function[$field] ?? null) ?? '';
+            $call['function'][$field] .= $piece;
+            $addedBytes += strlen($piece);
         }
         $calls[$index] = $call;
+
+        return $addedBytes;
     }
 
     /** @return Generator<int, string> */
-    private static function events(StreamInterface $body, LlmRequestOptions $options, float $guardIntervalSeconds = 0.5): Generator
-    {
+    private static function events(
+        StreamInterface $body,
+        LlmRequestOptions $options,
+        array &$stats,
+        float $guardIntervalSeconds = 0.5
+    ): Generator {
         $buffer = '';
         $data = '';
         $bytes = 0;
@@ -169,7 +221,9 @@ final class ChatCompletionStream
             }
 
             $bytes += strlen($chunk);
-            if ($bytes > 8_388_608) {
+            $stats['raw_bytes'] = $bytes;
+            if ($bytes > self::MAX_RAW_SSE_BYTES) {
+                $stats['reason'] = 'raw_sse_byte_limit';
                 throw AiProviderException::truncated();
             }
             $buffer .= $chunk;
