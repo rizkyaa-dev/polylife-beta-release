@@ -10,19 +10,29 @@ plugins {
 }
 
 val keystoreProperties = Properties()
+val signingEnvironment = Properties()
+val signingEnvironmentFile = rootProject.file(".env")
+if (signingEnvironmentFile.exists()) {
+    signingEnvironmentFile.reader(Charsets.UTF_8).use { signingEnvironment.load(it) }
+}
+
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
 
-val releaseStoreFilePath = keystoreProperties.getProperty("storeFile")
-    ?: System.getenv("ANDROID_KEYSTORE_PATH")
-val releaseStorePassword = keystoreProperties.getProperty("storePassword")
-    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
-val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")
-    ?: System.getenv("ANDROID_KEY_ALIAS")
-val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")
-    ?: System.getenv("ANDROID_KEY_PASSWORD")
+val releaseStoreFilePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    ?: signingEnvironment.getProperty("ANDROID_KEYSTORE_PATH")
+    ?: keystoreProperties.getProperty("storeFile")
+val releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    ?: signingEnvironment.getProperty("ANDROID_KEYSTORE_PASSWORD")
+    ?: keystoreProperties.getProperty("storePassword")
+val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    ?: signingEnvironment.getProperty("ANDROID_KEY_ALIAS")
+    ?: keystoreProperties.getProperty("keyAlias")
+val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    ?: signingEnvironment.getProperty("ANDROID_KEY_PASSWORD")
+    ?: keystoreProperties.getProperty("keyPassword")
 
 val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
@@ -82,8 +92,8 @@ gradle.taskGraph.whenReady {
     }
     if (requiresReleaseSigning && !hasReleaseSigning) {
         throw GradleException(
-            "Android release signing is not configured. Create android/key.properties " +
-                "(see key.properties.example) or set ANDROID_KEYSTORE_PATH, " +
+            "Android release signing is not configured. Create android/.env " +
+                "(see .env.example) or set ANDROID_KEYSTORE_PATH, " +
                 "ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD."
         )
     }

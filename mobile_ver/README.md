@@ -2,6 +2,17 @@
 
 Flutter app untuk pengguna mobile PolyLife.
 
+## Build APK rilis (AOT)
+
+Salin `android/.env.example` ke `android/.env`, lalu isi lokasi keystore,
+password, dan alias. Gunakan nilai tanpa tanda kutip dan `/` untuk pemisah path.
+Variabel environment Windows/CI memiliki prioritas di atas `.env`.
+Konfigurasi lama `android/key.properties` tetap didukung sebagai cadangan.
+
+Jalankan `flutter build apk --release`. Hasilnya ada di
+`build/app/outputs/flutter-apk/app-release.apk`.
+Cadangkan file `.jks` dan `android/.env`; keduanya diabaikan Git.
+
 ## Mode aplikasi
 
 - `uiOnly = false` di `lib/core/config/app_mode.dart`:

@@ -355,6 +355,7 @@ class _ActivityDetailScreen extends StatelessWidget {
                       _ActivityImagePanel(
                         imageUrl: imageUrl,
                         placeholder: _PosterPlaceholder(item: item),
+                        isDetail: true,
                       ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
@@ -503,10 +504,12 @@ class _BackButton extends StatelessWidget {
 class _ActivityImagePanel extends ConsumerStatefulWidget {
   final String imageUrl;
   final Widget placeholder;
+  final bool isDetail;
 
   const _ActivityImagePanel({
     required this.imageUrl,
     required this.placeholder,
+    this.isDetail = false,
   });
 
   @override
@@ -518,30 +521,6 @@ class _ActivityImagePanelState extends ConsumerState<_ActivityImagePanel> {
   Future<Uint8List?>? _imageFuture;
   String? _loadedUrl;
   int? _loadedUserId;
-
-  Widget _placeholderPanel(BuildContext context, {bool showLoader = false}) {
-    return SizedBox(
-      height: 214,
-      width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          widget.placeholder,
-          if (showLoader)
-            const Center(
-              child: SizedBox(
-                height: 28,
-                width: 28,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.6,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 
   Future<Uint8List?> _loadImageBytes(String imageUrl, int? userId) async {
     final token = await LocalStorage.getToken();
@@ -568,31 +547,80 @@ class _ActivityImagePanelState extends ConsumerState<_ActivityImagePanel> {
       _imageFuture = _loadImageBytes(widget.imageUrl, userId);
     }
 
-    return FutureBuilder<Uint8List?>(
-      future: _imageFuture,
+    return ActivityPoster(
+      imageFuture: _imageFuture!,
+      placeholder: widget.placeholder,
+      isDetail: widget.isDetail,
+    );
+  }
+}
+
+class ActivityPoster extends StatelessWidget {
+  final Future<Uint8List?> imageFuture;
+  final Widget placeholder;
+  final bool isDetail;
+
+  const ActivityPoster({
+    super.key,
+    required this.imageFuture,
+    required this.placeholder,
+    this.isDetail = false,
+  });
+
+  Widget _placeholderPanel({bool showLoader = false}) {
+    return SizedBox(
+      height: 214,
+      width: double.infinity,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          placeholder,
+          if (showLoader)
+            const Center(
+              child: SizedBox(
+                height: 28,
+                width: 28,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.6,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final poster = FutureBuilder<Uint8List?>(
+      future: imageFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return _placeholderPanel(context, showLoader: true);
+          return _placeholderPanel(showLoader: true);
         }
 
         final bytes = snapshot.data;
         if (bytes == null || bytes.isEmpty) {
-          return _placeholderPanel(context);
+          return _placeholderPanel();
         }
 
         return Image.memory(
           bytes,
           width: double.infinity,
-          fit: BoxFit.fitWidth,
-          alignment: Alignment.topCenter,
+          fit: isDetail ? BoxFit.fitWidth : BoxFit.contain,
+          alignment: isDetail ? Alignment.topCenter : Alignment.center,
           gaplessPlayback: true,
           errorBuilder: (context, error, stackTrace) {
-            debugPrint('Activity image failed: ${widget.imageUrl} ($error)');
-            return _placeholderPanel(context);
+            debugPrint('Activity image failed: $error');
+            return _placeholderPanel();
           },
         );
       },
     );
+
+    // Reserve the same space when offscreen cards reload and decode their images.
+    return isDetail ? poster : AspectRatio(aspectRatio: 4 / 5, child: poster);
   }
 }
 
