@@ -354,19 +354,29 @@ final class AiToolCallDispatcher
                 && (bool) config('services.ai_science_browser_enabled', false)
                 && (bool) config('services.ai_science_dynamic_enabled', false);
 
+            $tier2Error = strtolower((string) ($result['error'] ?? ''));
+            $tier2Exec = is_array($result['execution'] ?? null) ? $result['execution'] : [];
+            $tier2FallbackReason = match (true) {
+                str_contains($tier2Error, 'unreachable') => 'tier2_sandbox_unreachable',
+                (bool) ($tier2Exec['sandbox_busy'] ?? false)
+                    || in_array((int) ($tier2Exec['http_status'] ?? 0), [429, 503], true) => 'tier2_sandbox_busy',
+                ($tier2Exec['sandbox_status'] ?? null) === 'timeout' => 'tier2_sandbox_timeout',
+                default => null,
+            };
+
             if ($selectedTier === ScienceExecutionTier::Tier2Sandbox
                 && ($result['status'] ?? null) === 'unsupported'
-                && str_contains(strtolower((string) ($result['error'] ?? '')), 'unreachable')
+                && $tier2FallbackReason !== null
                 && $canFallbackToClient) {
                 $fallbackPlan = $this->runtime->performModelCall(
                     $toolStep,
                     fn () => $this->clientComputation->plan($scienceRequest, [
                         'status' => 'unsupported',
-                        'model' => 'Tier 2 Python scientific sandbox is temporarily unreachable. Prepare the requested computation directly for the isolated client JavaScript sandbox, or clarify/refuse if unsuitable.',
-                        'capability_gaps' => ['tier2_sandbox_unreachable'],
+                        'model' => 'Tier 2 Python scientific sandbox is temporarily unavailable. Prepare the requested computation directly for the isolated client JavaScript sandbox, or clarify/refuse if unsuitable.',
+                        'capability_gaps' => [$tier2FallbackReason],
                     ], $scienceOptions)
                 );
-                $fallbackPlan['routing_reason'] = 'tier2_sandbox_unreachable';
+                $fallbackPlan['routing_reason'] = $tier2FallbackReason;
                 $result = $fallbackPlan;
                 $this->runtime->ensureRunIsActive($state->run, $state->expectedAttempt);
             }

@@ -126,4 +126,49 @@ class ScienceTierRouterAndContractsTest extends TestCase
         ]);
         $this->assertSame('invalid_arguments', $listResult->status);
     }
+
+    public function test_tier2_sandbox_client_retries_once_on_429_and_surfaces_busy_status(): void
+    {
+        config([
+            'ai_science.tier2.enabled' => true,
+            'ai_science.tier2.url' => 'http://science-sandbox:8090',
+            'ai_science.tier2.token' => 'test-secret',
+            'ai_science.tier2.retry_on_busy' => true,
+            'ai_science.tier2.busy_retry_delay_ms' => 0,
+        ]);
+
+        Http::fake([
+            'http://science-sandbox:8090/execute' => Http::sequence()
+                ->push(['detail' => 'Sandbox is busy; retry shortly.'], 429, ['Retry-After' => '1'])
+                ->push([
+                    'status' => 'computed',
+                    'values' => ['x' => 7],
+                    'units' => [],
+                    'checks' => [],
+                    'artifacts' => [],
+                    'duration_ms' => 12,
+                    'backend_version' => 'python-sandbox-1',
+                ], 200, ['X-Sandbox-Engine' => 'zygote', 'X-Sandbox-Cache' => 'miss'])
+                ->push(['detail' => 'Busy'], 429, ['Retry-After' => '2'])
+                ->push(['detail' => 'Busy'], 429, ['Retry-After' => '2']),
+        ]);
+
+        $recovered = app(ScienceSandboxClient::class)->execute([
+            'code' => 'result = {"values": {"x": 7}}',
+            'inputs' => [],
+        ]);
+        $this->assertSame('computed', $recovered->status);
+        $this->assertSame(7, $recovered->values['x']);
+        $this->assertSame('zygote', $recovered->execution['sandbox_engine']);
+        $this->assertSame('miss', $recovered->execution['sandbox_cache']);
+
+        $busy = app(ScienceSandboxClient::class)->execute([
+            'code' => 'result = {"values": {"x": 7}}',
+            'inputs' => [],
+        ]);
+        $this->assertSame('unsupported', $busy->status);
+        $this->assertSame(429, $busy->execution['http_status']);
+        $this->assertTrue($busy->execution['sandbox_busy']);
+        $this->assertTrue($busy->execution['retryable']);
+    }
 }
