@@ -12,6 +12,7 @@
     $scriptCount = $hasProcess ? \App\Services\Ai\Science\Client\ClientComputationPresenter::count($run->steps) : 0;
 @endphp
 <article class="ai-message ai-message-{{ $message->role }}"
+    @unless ($isUser) data-reply-source="{{ $message->content }}" @endunless
     @if ($message->id ?? null) data-message-id="{{ $message->id }}" @endif
     @if ($message->branch_id ?? null) data-branch-id="{{ $message->branch_id }}" @endif
     @if ($message->created_at ?? null) data-message-time="{{ $message->created_at instanceof \DateTimeInterface ? $message->created_at->toIso8601String() : $message->created_at }}" @endif
@@ -69,15 +70,22 @@ Hasil:
                     </div>
                 </form>
             </div>
-            <div class="ai-message-actions" data-ai-message-actions>
-                <button type="button" class="ai-message-action" data-ai-edit-open aria-label="Edit pesan"><x-ai.icon name="rename" /></button>
+        @endunless
+        @php($copyLabel = $isUser ? 'Salin pesan' : 'Salin jawaban')
+        <div class="ai-message-actions" data-ai-message-actions>
+            <button type="button" class="ai-message-action" data-ai-copy-message aria-label="{{ $copyLabel }}" title="{{ $copyLabel }}">
+                <x-ai.icon name="copy" />
+                <span role="status" class="sr-only"></span>
+            </button>
+            @if ($isUser)
+                <button type="button" class="ai-message-action" data-ai-edit-open aria-label="Edit pesan" title="Edit pesan"><x-ai.icon name="rename" /></button>
                 <div class="ai-version-nav" data-ai-version-nav @if ($revisions->count() <= 1) hidden @endif>
                     <button type="button" data-ai-version-branch="{{ $previousRevision?->branch_id }}" aria-label="Tampilkan versi sebelumnya" @disabled(! $previousRevision)><x-ai.icon name="chevron-left" /></button>
                     <span data-ai-version-counter>{{ $revisions->isEmpty() ? '1 / 1' : ($revisionIndex + 1).' / '.$revisions->count() }}</span>
                     <button type="button" data-ai-version-branch="{{ $nextRevision?->branch_id }}" aria-label="Tampilkan versi berikutnya" @disabled(! $nextRevision)><x-ai.icon name="chevron-right" /></button>
                 </div>
-            </div>
-        @endunless
+            @endif
+        </div>
         @unless ($isUser)
             <div class="ai-proposals" data-message-proposals>
                 @foreach ($message->tool_calls_json ?? [] as $proposal)

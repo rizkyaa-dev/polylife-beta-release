@@ -1,3 +1,4 @@
+import { copyText } from './clipboard.js';
 import { tokenDisplay } from './token-usage.js';
 import { initTokenCost } from './token-cost.js';
 import { initModeControl } from './mode-control.js';
@@ -259,6 +260,7 @@ function initWorkspace(root) {
         if (metadata.branchId) message.dataset.branchId = metadata.branchId;
         if (metadata.preview) message.dataset.aiReplyPreview = '';
         else message.dataset.messageTime = metadata.createdAt ?? new Date().toISOString();
+        if (role === 'assistant' && !metadata.preview) message.dataset.replySource = content;
         if (role === 'assistant' && metadata.run) appendProcess(message, metadata.run);
         proposals.forEach(proposal => message.querySelector('[data-message-proposals]').append(createProposal(root, proposal)));
         list.append(message);
@@ -454,6 +456,30 @@ function initWorkspace(root) {
     initEarlierMessages(root, list, scroller, () => turnNavigator.refresh());
 
     const dialog = root.querySelector('[data-ai-settings]');
+    const backgrounds = root.querySelector('[data-ai-background-options]');
+    if (backgrounds) {
+        const key = 'polylife.ai.background.' + root.dataset.modePreferenceScope;
+        let saved = root.dataset.aiBackground;
+        try {
+            const stored = localStorage.getItem(key);
+            if (['dots', 'grid', 'plain'].includes(stored)) saved = stored;
+        } catch { /* Use the default in restricted browsers. */ }
+        const restoreBackground = () => {
+            root.dataset.aiBackground = saved;
+            backgrounds.querySelector('input[value="' + saved + '"]').checked = true;
+        };
+        restoreBackground();
+        backgrounds.addEventListener('change', event => {
+            root.dataset.aiBackground = event.target.value;
+        });
+        backgrounds.form.addEventListener('submit', () => {
+            saved = root.dataset.aiBackground;
+            try {
+                localStorage.setItem(key, saved);
+            } catch { /* Keep the settings form usable when storage is blocked. */ }
+        });
+        dialog.addEventListener('close', restoreBackground);
+    }
     let opener;
     document.querySelectorAll('[data-ai-settings-open]').forEach(button => {
         button.addEventListener('click', () => {
@@ -616,10 +642,32 @@ function appendProcess(message, run) {
 
 function initMessageInteractions(root, state) {
     const pendingTurns = state.pendingTurns;
+    const copyTimers = new WeakMap();
     root.addEventListener('click', async event => {
+        const copy = event.target.closest('[data-ai-copy-message]');
+        if (copy) {
+            const message = copy.closest('.ai-message');
+            try {
+                await copyText(message.dataset.replySource ?? message.querySelector('[data-message-text]').textContent);
+                copy.dataset.result = 'success';
+                copy.title = 'Pesan tersalin';
+            } catch {
+                copy.dataset.result = 'error';
+                copy.title = 'Gagal menyalin. Pilih teks dan salin secara manual.';
+            }
+            const status = copy.querySelector('[role="status"]');
+            status.textContent = copy.title;
+            clearTimeout(copyTimers.get(copy));
+            copyTimers.set(copy, setTimeout(() => {
+                delete copy.dataset.result;
+                status.textContent = '';
+                copy.title = copy.getAttribute('aria-label');
+            }, 1800));
+            return;
+        }
+
         const message = event.target.closest('.ai-message-user');
         if (!message) return;
-
         if (event.target.closest('[data-ai-edit-open]')) {
             const form = message.querySelector('[data-ai-edit-form]');
             if (state.isBusy(form) || !message.dataset.messageId) return;

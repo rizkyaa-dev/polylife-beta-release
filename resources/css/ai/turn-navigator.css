@@ -63,10 +63,11 @@
     height: 13px;
 }
 
-.ai-turn-pill::before,
-.ai-turn-dot::before {
+.ai-turn-pill::before {
     content: '';
     display: block;
+    width: 5px;
+    height: 16px;
     border-radius: 9999px;
     background: color-mix(in srgb, var(--ai-muted) 38%, transparent);
     transition:
@@ -75,14 +76,16 @@
         box-shadow 180ms ease;
 }
 
-.ai-turn-pill::before {
-    width: 5px;
-    height: 16px;
-}
-
 .ai-turn-dot::before {
-    width: 7px;
-    height: 7px;
+    /* Draw from one radius so fractional zoom can't round the two axes differently. */
+    content: '';
+    position: absolute;
+    inset: 0;
+    color: color-mix(in srgb, var(--ai-muted) 38%, transparent);
+    background:
+        radial-gradient(circle, currentColor 3px, transparent 4px),
+        radial-gradient(circle, var(--dot-halo, transparent) 5.5px, transparent 6.5px);
+    transition: color 150ms ease, transform 150ms ease;
 }
 
 .ai-turn-pill:hover::before,
@@ -93,7 +96,7 @@
 
 .ai-turn-dot:hover::before,
 .ai-turn-dot:focus-visible::before {
-    background: var(--ai-text);
+    color: var(--ai-text);
     transform: scale(1.28);
 }
 
@@ -103,14 +106,14 @@
 }
 
 .ai-turn-dot.is-active::before {
-    background: var(--ai-text);
+    --dot-halo: color-mix(in srgb, var(--ai-brand) 28%, transparent);
+    color: var(--ai-text);
     transform: scale(1.18);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-brand) 28%, transparent);
 }
 
 .ai-turn-dot.is-active:hover::before,
 .ai-turn-dot.is-active:focus-visible::before {
-    background: var(--ai-brand);
+    color: var(--ai-brand);
     transform: scale(1.3);
 }
 

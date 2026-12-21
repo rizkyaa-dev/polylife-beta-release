@@ -21,6 +21,18 @@
                 @endforeach
             </div>
         </fieldset>
+        <fieldset data-ai-background-options>
+            <legend>Latar percakapan</legend>
+            <div class="ai-background-options">
+                @foreach (['dots' => 'Dot Grid', 'grid' => 'Grid', 'plain' => 'Plain'] as $pattern => $label)
+                    <label class="ai-tone-option">
+                        <x-ai.square-radio name="chat_background" :value="$pattern" :checked="$pattern === 'dots'" />
+                        <span class="ai-background-sample" data-pattern="{{ $pattern }}" aria-hidden="true"></span>
+                        <strong>{{ $label }}</strong>
+                    </label>
+                @endforeach
+            </div>
+        </fieldset>
         @include('ai.partials.settings-mode')
         @if ($thinkingSupported)
             @php

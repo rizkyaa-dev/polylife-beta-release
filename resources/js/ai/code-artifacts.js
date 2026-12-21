@@ -1,3 +1,5 @@
+import { copyText } from './clipboard.js';
+
 // Static allowlist of reputable public library, graphics, visualization, UI, and font CDNs.
 // Keep default-src, connect-src, img-src, frame-src, object-src, form-action, and base-uri locked down.
 export const PREVIEW_SCRIPT_CDNS = [
@@ -167,18 +169,7 @@ export function initCodeArtifacts(root) {
 
 async function copyCode(code, button, artifact) {
     try {
-        if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(code);
-        } else {
-            const textarea = document.createElement('textarea');
-            textarea.value = code;
-            textarea.style.position = 'fixed';
-            textarea.style.opacity = '0';
-            document.body.append(textarea);
-            textarea.select();
-            document.execCommand('copy');
-            textarea.remove();
-        }
+        await copyText(code);
 
         temporaryLabel(button, 'Copied');
         announce(artifact, 'Kode berhasil disalin.');

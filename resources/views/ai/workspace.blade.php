@@ -24,6 +24,7 @@
     $effectiveThinkingEffort = $activeThinkingEffort->clampTo($maxAllowedEffort);
 @endphp
 <main class="ai-workspace {{ $hasMessages ? 'has-messages' : '' }}" data-ai-workspace
+    data-ai-background="dots"
     data-ai-response-mode="{{ $defaultMode }}"
     data-ai-thinking-effort="{{ $effectiveThinkingEffort->value }}"
     data-allowed-modes="{{ implode(',', $allowedModes) }}"

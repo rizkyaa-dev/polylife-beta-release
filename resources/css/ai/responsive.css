@@ -277,14 +277,9 @@
         opacity: 0;
         transition: opacity 120ms ease;
     }
-    /* A hidden edit-only toolbar should not reserve an empty row below the bubble. */
-    .ai-message-user .ai-message-body {
-        max-width: min(85%, 36rem, calc(100% - 3rem));
-    }
-    .ai-message-user .ai-message-actions:has(.ai-version-nav[hidden]) {
-        position: absolute;
-        top: 0;
-        right: calc(100% + .25rem);
+    .ai-message-action, .ai-version-nav button {
+        width: 1.875rem;
+        height: 1.875rem;
     }
     .ai-message-user:hover .ai-message-actions, .ai-message-user:focus-within .ai-message-actions {
         opacity: 1;

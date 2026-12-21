@@ -9,6 +9,7 @@ body[data-ai-mode="1"] {
     --ai-brand-subtitle: #615b74;
     --ai-canvas: #fdfbff;
     --ai-grid-color: rgb(129 129 255 / .02);
+    --ai-dot-color: rgb(87 82 153 / .13);
     --ai-grid-size: 4rem;
     --ai-sidebar: #e9edf6;
     --ai-surface: #f9f9fc;
@@ -48,6 +49,7 @@ body[data-ai-mode="1"] {
     --ai-brand-subtitle: #aca4bf;
     --ai-canvas: #121020;
     --ai-grid-color: rgb(129 129 255 / .04);
+    --ai-dot-color: rgb(171 163 255 / .12);
     --ai-sidebar: #151927;
     --ai-surface: #222738;
     --ai-control: #1e2333;

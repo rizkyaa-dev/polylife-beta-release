@@ -132,6 +132,35 @@
     margin-top: .5rem;
 }
 
+.ai-background-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+    gap: .5rem;
+    margin-top: .5rem;
+}
+
+.ai-background-sample {
+    width: 2rem;
+    height: 1.5rem;
+    border-radius: .3rem;
+    background-color: var(--ai-canvas);
+    background-image:
+        linear-gradient(to right, var(--ai-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--ai-line) 1px, transparent 1px);
+    background-size: 8px 8px;
+    background-position: 3px 3px;
+}
+
+.ai-background-sample[data-pattern="plain"] {
+    background-image: none;
+    border: 1px solid var(--ai-line);
+}
+
+.ai-background-sample[data-pattern="dots"] {
+    background-image: radial-gradient(circle, var(--ai-control-line) 1px, transparent 1.4px);
+    background-position: center;
+}
+
 .ai-tone-option {
     display: flex;
     align-items: center;

@@ -440,12 +440,20 @@
 }
 
 .ai-message-actions {
-    min-height: 44px;
     display: flex;
     justify-content: flex-end;
     align-items: center;
     gap: .2rem;
     color: var(--ai-muted);
+}
+
+.ai-message-assistant .ai-message-actions {
+    justify-content: flex-start;
+    margin-top: .25rem;
+}
+
+.ai-message-assistant:is([data-ai-reply-preview], [data-reply-source=""]) .ai-message-actions {
+    display: none;
 }
 
 .ai-message-action, .ai-version-nav button {
@@ -475,7 +483,7 @@
 }
 
 .ai-version-nav span {
-    min-width: 3rem;
+    white-space: nowrap;
     text-align: center;
     color: var(--ai-muted);
     font-size: .75rem;
@@ -484,6 +492,20 @@
 
 .ai-version-nav button:disabled {
     opacity: .35;
+}
+
+[data-ai-copy-message][data-result] .ai-icon {
+    display: none;
+}
+
+[data-ai-copy-message][data-result="success"]::before {
+    content: "✓";
+    color: var(--ai-accent);
+}
+
+[data-ai-copy-message][data-result="error"]::before {
+    content: "!";
+    color: var(--ai-danger);
 }
 
 .ai-message-user .ai-message-body:has(.ai-message-edit-form:not([hidden])) {

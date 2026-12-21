@@ -55,6 +55,9 @@
         @case('more')
             <circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/>
             @break
+        @case('copy')
+            <rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4.5A1.5 1.5 0 0 0 13.5 3h-9A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15H5"/>
+            @break
         @case('rename')
             <path d="m4 20 4.25-1 10.7-10.7a2.1 2.1 0 0 0-3-3L5.25 16 4 20Z"/><path d="m14.5 6.75 3 3"/>
             @break
