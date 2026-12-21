@@ -6,10 +6,13 @@ use App\Models\AiChatRunStep;
 use App\Models\User;
 use App\Models\UserAiAssistant;
 use App\Services\Ai\AiAgentOrchestrator;
+use App\Services\Ai\AiConversationBranchService;
+use App\Services\Ai\AiReplyPreview;
 use App\Services\Ai\Contracts\LlmClientInterface;
 use App\Services\Ai\DTOs\LlmRequestOptions;
 use App\Services\Ai\DTOs\LlmResponse;
 use App\Services\Ai\DTOs\LlmToolCall;
+use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Exceptions\AiProviderException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -224,5 +227,81 @@ class AiCodingDelegationTest extends TestCase
         $this->assertSame('low', $step->private_payload['execution_policy']['thinking_effort']);
         $this->assertSame(360, $step->private_payload['execution_policy']['request_timeout_seconds']);
         $this->assertSame(480, $step->private_payload['execution_policy']['run_timeout_seconds']);
+    }
+
+    public function test_max_effort_caps_coder_to_high_keeps_max_run_budget_and_enables_silent_streaming(): void
+    {
+        $user = User::factory()->create();
+        UserAiAssistant::query()->create([
+            'user_id' => $user->id,
+            'assistant_name' => 'PolyBot',
+            'personality_tone' => 'friendly_peer',
+            'thinking_effort' => 'max',
+        ]);
+        $client = $this->client([
+            $this->delegation(['design_intent' => ['goal' => 'showcase', 'expression' => 'restrained']]),
+            new LlmResponse("```html\n<!doctype html><html><body><h1>Portfolio</h1></body></html>\n```"),
+        ]);
+
+        $turn = app(AiConversationBranchService::class)->beginTurn($user, 'buat HTML standalone portfolio');
+        $turn['run']->update(['stream_reply' => true]);
+        $result = app(AiAgentOrchestrator::class)->processRun($turn['run']->id);
+
+        $this->assertSame(ThinkingEffort::Max, $client->requests[0]['options']->thinkingEffort);
+        $this->assertSame(ThinkingEffort::High, $client->requests[1]['options']->thinkingEffort);
+        $this->assertSame(480, $client->requests[1]['options']->timeoutSeconds);
+        $this->assertEqualsWithDelta(360, $client->requests[1]['options']->deadlineAt - $client->requests[0]['options']->deadlineAt, 1.0);
+        $this->assertNotNull($client->requests[1]['options']->replyObserver);
+        ($client->requests[1]['options']->replyObserver)('```html unvalidated draft');
+        $this->assertNull(AiReplyPreview::read($turn['run']->fresh()));
+
+        $coderPayload = $client->requests[1]['messages'][0]->content;
+        $this->assertStringNotContainsString('"render_verification"', $coderPayload);
+        $this->assertStringNotContainsString('"provenance"', $coderPayload);
+        $this->assertStringNotContainsString('"source_artifact":null', $coderPayload);
+        $this->assertStringNotContainsString('"science_contract":null', $coderPayload);
+
+        $step = $result['run']->steps->firstWhere('tool_name', 'delegate_code_generation');
+        $this->assertSame('high', $step->private_payload['execution_policy']['thinking_effort']);
+        $this->assertSame('max', $step->private_payload['execution_policy']['requested_thinking_effort']);
+        $this->assertSame(480, $step->private_payload['execution_policy']['request_timeout_seconds']);
+        $this->assertSame(960, $step->private_payload['execution_policy']['run_timeout_seconds']);
+    }
+
+    public function test_auto_repair_clamps_max_override_to_high_and_drops_redundant_payload(): void
+    {
+        config(['services.ai_coding_thinking_effort_cap' => 'max']);
+
+        $user = User::factory()->create();
+        UserAiAssistant::query()->create([
+            'user_id' => $user->id,
+            'assistant_name' => 'PolyBot',
+            'personality_tone' => 'friendly_peer',
+            'thinking_effort' => 'max',
+        ]);
+        $original = "```html\n<!doctype html><html><body><section id='about'>Original content</section></body></html>\n```";
+        $this->client([$this->delegation(), new LlmResponse($original)]);
+        $first = app(AiAgentOrchestrator::class)->handle($user, 'buat portfolio');
+
+        $client = $this->client([
+            $this->delegation([
+                'source_message_id' => $first['assistant_message']->id,
+                'design_intent' => ['goal' => 'showcase', 'expression' => 'restrained'],
+            ]),
+            new LlmResponse("```html\n<!doctype html><html><body><a href='#missing'>Work</a><section id='about'>Updated content</section></body></html>\n```"),
+            new LlmResponse("```html\n<!doctype html><html><body><a href='#about'>Work</a><section id='about'>Updated content</section></body></html>\n```"),
+        ]);
+
+        $result = app(AiAgentOrchestrator::class)->handle($user, 'tambah tombol ke bagian about', $first['session']->id);
+
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertSame(ThinkingEffort::Max, $client->requests[1]['options']->thinkingEffort);
+        $this->assertSame(ThinkingEffort::High, $client->requests[2]['options']->thinkingEffort);
+
+        $repairPayload = $client->requests[2]['messages'][0]->content;
+        $this->assertStringContainsString('validation_feedback', $repairPayload);
+        $this->assertStringContainsString('previous_artifact', $repairPayload);
+        $this->assertStringNotContainsString('"design_plan"', $repairPayload);
+        $this->assertStringNotContainsString('"source_artifact"', $repairPayload);
     }
 }

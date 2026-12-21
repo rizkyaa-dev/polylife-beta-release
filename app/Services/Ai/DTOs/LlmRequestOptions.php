@@ -22,6 +22,11 @@ final class LlmRequestOptions
         return new self($this->thinkingEffort, $timeoutSeconds, $this->maxOutputTokens, $deadlineAt, $this->ensureActive, $this->usageObserver, $this->replyObserver);
     }
 
+    public function withThinkingEffort(ThinkingEffort $thinkingEffort): self
+    {
+        return new self($thinkingEffort, $this->timeoutSeconds, $this->maxOutputTokens, $this->deadlineAt, $this->ensureActive, $this->usageObserver, $this->replyObserver);
+    }
+
     public function withGuard(Closure $ensureActive): self
     {
         return new self($this->thinkingEffort, $this->timeoutSeconds, $this->maxOutputTokens, $this->deadlineAt, $ensureActive, $this->usageObserver, $this->replyObserver);

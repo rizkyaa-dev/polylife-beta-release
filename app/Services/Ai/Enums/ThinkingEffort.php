@@ -70,4 +70,10 @@ enum ThinkingEffort: string
         return self::tryFrom((string) config('ai_eco.specialist_thinking_effort', self::Low->value))
             ?? self::Low;
     }
+
+    public static function codingCap(): self
+    {
+        return self::tryFrom((string) config('services.ai_coding_thinking_effort_cap', self::High->value))
+            ?? self::High;
+    }
 }

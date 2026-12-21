@@ -72,6 +72,7 @@ class AiCodingPromptBuilderTest extends TestCase
         $this->assertStringContainsString('Pertahankan fitur', $prompt);
         $this->assertStringContainsString('tanpa fenced block ekstra', $prompt);
         $this->assertStringContainsString('4 backtick', $prompt);
+        $this->assertStringContainsString('jangan menyusun draf kode panjang berulang', $prompt);
     }
 
     public function test_technical_simplicity_does_not_authorize_reducing_ui_quality_or_banning_native_js(): void

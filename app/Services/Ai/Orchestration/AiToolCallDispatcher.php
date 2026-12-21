@@ -19,6 +19,7 @@ use App\Services\Ai\DTOs\LlmMessage;
 use App\Services\Ai\DTOs\LlmToolCall;
 use App\Services\Ai\Eco\EcoContextTools;
 use App\Services\Ai\Eco\EcoToolSelector;
+use App\Services\Ai\Enums\ThinkingEffort;
 use App\Services\Ai\Exceptions\AiActionException;
 use App\Services\Ai\Science\AiScienceDelegation;
 use App\Services\Ai\Science\Client\ClientComputationAgent;
@@ -203,14 +204,23 @@ final class AiToolCallDispatcher
             }
 
             // Promote only validated coding work; anchor to run start so repeated delegations cannot renew indefinitely.
-            $state->deadlineAt = $state->runStartedAt + $this->inferencePolicy->runTimeoutSeconds($state->thinkingEffort, true);
+            $coderEffort = $state->thinkingEffort->clampTo(ThinkingEffort::codingCap());
+            $codingRunTimeout = $this->inferencePolicy->runTimeoutSeconds($state->thinkingEffort, true);
+            $state->deadlineAt = $state->runStartedAt + $codingRunTimeout;
             $this->runtime->heartbeat($state->run, $state->deadlineAt);
 
+            // Stream silently when run streaming is enabled so long coding calls keep the connection alive
+            // and honor mid-generation cancellation/deadline checks without leaking unvalidated code previews.
+            $coderKeepAliveObserver = $state->run->stream_reply
+                ? static function (?string $text): void {}
+                : null;
+
             $coderOptions = $this->runtime->observedOptions(
-                $this->runtime->requestOptions($state->thinkingEffort, $state->deadlineAt, max(0, (int) config('services.ai_coding_output_tokens', 16384)), true),
+                $this->runtime->requestOptions($coderEffort, $state->deadlineAt, max(0, (int) config('services.ai_coding_output_tokens', 16384)), true),
                 $state->run,
                 $toolStep,
-                $state->expectedAttempt
+                $state->expectedAttempt,
+                $coderKeepAliveObserver
             );
 
             // Retain the validated brief privately even when generation fails.
@@ -226,9 +236,10 @@ final class AiToolCallDispatcher
                     'source_message_id' => $sourceId,
                     'science_contract' => $scienceContract,
                     'execution_policy' => [
-                        'thinking_effort' => $state->thinkingEffort->value,
+                        'thinking_effort' => $coderEffort->value,
+                        'requested_thinking_effort' => $state->thinkingEffort->value,
                         'request_timeout_seconds' => $coderOptions->timeoutSeconds,
-                        'run_timeout_seconds' => $this->inferencePolicy->runTimeoutSeconds($state->thinkingEffort, true),
+                        'run_timeout_seconds' => $codingRunTimeout,
                     ],
                 ],
             ]);
