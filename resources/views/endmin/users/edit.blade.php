@@ -18,6 +18,7 @@
         $canEditPassword = !($targetIsSuperAdmin && !$isSelf);
         $canBanTarget = ! $isSelf && ! $targetIsSuperAdmin;
         $selectedTemplateId = old('affiliation_template_id', $user->affiliation_template_id);
+        $usesTemplate = $templates->contains('id', $selectedTemplateId);
         $selectedAffiliationType = old('affiliation_type', $user->affiliation_type);
         $selectedStudentIdType = old('student_id_type', $user->student_id_type);
         $affiliationStatus = old('affiliation_status', $user->affiliation_status ?: 'pending');
@@ -109,25 +110,28 @@
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wide text-indigo-500 dark:text-indigo-300">Afiliasi</p>
                     <h3 class="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">Template dan Identitas</h3>
-                    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Template adalah sumber utama. Nama manual hanya fallback untuk data legacy atau template baru.</p>
+                    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Pilih template atau isi tipe dan nama afiliasi secara manual.</p>
                 </div>
 
                 <div class="mt-5">
                     <label for="affiliation_template_id" class="form-label">Template Afiliasi</label>
-                    <select name="affiliation_template_id" id="affiliation_template_id" class="mt-1 form-input">
-                        <option value="">- Belum memilih template / pakai manual -</option>
+                    <select name="affiliation_template_id" id="affiliation_template_id" class="mt-1 form-input" aria-describedby="template-help">
+                        <option value="">Tanpa template (isi manual)</option>
                         @foreach ($templates as $template)
                             <option value="{{ $template->id }}" @selected((string) $selectedTemplateId === (string) $template->id)>
                                 {{ strtoupper((string) ($template->affiliation_type ?: 'other')) }} - {{ $template->affiliation_name }}
                             </option>
                         @endforeach
                     </select>
+                    <p id="template-help" role="status" class="mt-2 text-sm text-slate-600 dark:text-slate-300" @if (! $usesTemplate) hidden @endif>
+                        Tipe dan nama mengikuti template. Pilih “Tanpa template” untuk mengedit kedua kolom manual.
+                    </p>
                     @error('affiliation_template_id')
                         <p class="mt-1 text-sm text-rose-600 dark:text-rose-300">{{ $message }}</p>
                     @enderror
                 </div>
 
-                <div class="mt-4 grid gap-4 md:grid-cols-2">
+                <fieldset id="manual-affiliation" @disabled($usesTemplate) class="mt-4 grid min-w-0 gap-4 disabled:opacity-60 md:grid-cols-2">
                     <div>
                         <label for="affiliation_type" class="form-label">Tipe Manual</label>
                         <select id="affiliation_type" name="affiliation_type" class="mt-1 form-input">
@@ -156,7 +160,7 @@
                             <p class="mt-1 text-sm text-rose-600 dark:text-rose-300">{{ $message }}</p>
                         @enderror
                     </div>
-                </div>
+                </fieldset>
 
                 <div class="mt-4 grid gap-4 md:grid-cols-3">
                     <div>
@@ -210,7 +214,19 @@
                                     {{ strtoupper((string) $assignment->affiliation_type) }} - {{ $assignment->affiliation_name }}
                                 </span>
                             @empty
-                                <span class="text-sm text-slate-500 dark:text-slate-400">Belum ada assignment aktif.</span>
+                                <p class="text-sm text-slate-600 dark:text-slate-300">
+                                    @if (! $user->isActiveAccount())
+                                        Assignment tidak aktif karena akun admin dinonaktifkan.
+                                    @elseif ($user->affiliation_status === 'rejected')
+                                        Assignment tidak aktif karena afiliasi ditolak. Periksa kembali data afiliasi sebelum memverifikasi.
+                                    @elseif ($user->affiliation_status !== 'verified')
+                                        Status afiliasi yang tersimpan masih Pending. Setelah data sesuai, pilih Verified dan simpan perubahan untuk mengaktifkan assignment.
+                                    @elseif (blank($user->affiliation_name))
+                                        Assignment tidak aktif karena nama afiliasi belum tersedia. Pilih template atau isi nama afiliasi, lalu simpan.
+                                    @else
+                                        Afiliasi sudah terverifikasi, tetapi belum ada assignment aktif yang tercatat. Periksa penugasan admin.
+                                    @endif
+                                </p>
                             @endforelse
                         </div>
                     </div>
@@ -316,3 +332,22 @@
         </form>
     </div>
 @endsection
+
+@push('scripts')
+<script>
+    (() => {
+        const template = document.getElementById('affiliation_template_id');
+        const manual = document.getElementById('manual-affiliation');
+        const help = document.getElementById('template-help');
+        if (!template || !manual || !help) return;
+
+        const syncManualFields = () => {
+            manual.disabled = template.value !== '';
+            help.hidden = !manual.disabled;
+        };
+
+        template.addEventListener('change', syncManualFields);
+        syncManualFields();
+    })();
+</script>
+@endpush

@@ -96,6 +96,26 @@ test('super admin can bind managed user to affiliation template from edit page',
     ]);
 });
 
+test('endmin shows the saved reason for an inactive admin assignment', function ($account, $status, $reason) {
+    $actor = User::factory()->create(['is_admin' => User::ADMIN_LEVEL_SUPER_ADMIN]);
+    $admin = User::factory()->create([
+        'is_admin' => User::ADMIN_LEVEL_ADMIN,
+        'account_status' => $account,
+        'affiliation_status' => $status,
+        'affiliation_name' => 'Kampus Lokal',
+    ]);
+
+    $this->actingAs($actor)->get(route('endmin.users.edit', $admin))
+        ->assertOk()
+        ->assertDontSee('id="manual-affiliation" disabled', false)
+        ->assertSee($reason);
+})->with([
+    ['active', 'pending', 'Status afiliasi yang tersimpan masih Pending'],
+    ['active', 'rejected', 'afiliasi ditolak'],
+    ['banned', 'verified', 'akun admin dinonaktifkan'],
+    ['active', 'verified', 'belum ada assignment aktif yang tercatat'],
+]);
+
 test('managed admin affiliation update refreshes active assignment', function () {
     $actor = User::factory()->create([
         'is_admin' => User::ADMIN_LEVEL_SUPER_ADMIN,
@@ -161,4 +181,10 @@ test('managed admin affiliation update refreshes active assignment', function ()
         'affiliation_name' => 'Universitas Baru Admin',
         'status' => 'active',
     ]);
+
+    $this->get(route('endmin.users.edit', $admin))
+        ->assertOk()
+        ->assertSee('id="manual-affiliation" disabled', false)
+        ->assertSeeInOrder(['Assignment Admin Aktif', 'Universitas Baru Admin'])
+        ->assertDontSee('Status afiliasi yang tersimpan masih Pending');
 });
