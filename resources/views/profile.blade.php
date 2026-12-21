@@ -55,17 +55,14 @@
 
     $aiEntitlement = $user
         ? app(\App\Services\Ai\Subscription\AiEntitlementResolver::class)->summaryFor($user)
-        : ['plan_name' => 'Free', 'source_label' => 'Paket Gratis', 'bypass_limits' => false, 'allowed_modes' => ['eco'], 'max_thinking_effort_label' => 'Low', 'five_hour_token_limit' => null, 'five_hour_tokens_used' => 0, 'five_hour_resets_at' => null, 'weekly_token_limit' => null, 'weekly_tokens_used' => 0, 'weekly_resets_at' => null, 'monthly_token_limit' => 60000, 'monthly_tokens_used' => 0, 'monthly_resets_at' => null, 'ends_at' => null];
+        : ['plan_name' => 'Free', 'source_label' => 'Paket Gratis', 'bypass_limits' => false, 'monthly_token_limit' => 60000, 'ends_at' => null];
     $isUnlimitedAi = (bool) ($aiEntitlement['bypass_limits'] ?? false);
     $fiveHourLimit = $aiEntitlement['five_hour_token_limit'] ?? null;
     $fiveHourUsed = (int) ($aiEntitlement['five_hour_tokens_used'] ?? 0);
-    $fiveHourResetsAt = !empty($aiEntitlement['five_hour_resets_at']) ? \Illuminate\Support\Carbon::parse($aiEntitlement['five_hour_resets_at'])->timezone('Asia/Jakarta') : null;
     $weeklyLimit = $aiEntitlement['weekly_token_limit'] ?? null;
     $weeklyUsed = (int) ($aiEntitlement['weekly_tokens_used'] ?? 0);
-    $weeklyResetsAt = !empty($aiEntitlement['weekly_resets_at']) ? \Illuminate\Support\Carbon::parse($aiEntitlement['weekly_resets_at'])->timezone('Asia/Jakarta') : null;
     $monthlyLimit = $aiEntitlement['monthly_token_limit'] ?? ($aiEntitlement['cycle_token_limit'] ?? null);
     $monthlyUsed = (int) ($aiEntitlement['monthly_tokens_used'] ?? ($aiEntitlement['cycle_tokens_used'] ?? 0));
-    $monthlyResetsAt = !empty($aiEntitlement['monthly_resets_at']) ? \Illuminate\Support\Carbon::parse($aiEntitlement['monthly_resets_at'])->timezone('Asia/Jakarta') : null;
     $aiEndsAt = !empty($aiEntitlement['ends_at']) ? \Illuminate\Support\Carbon::parse($aiEntitlement['ends_at'])->timezone('Asia/Jakarta') : null;
 @endphp
 
@@ -147,7 +144,7 @@
                 ],
                 'langganan' => [
                     'label' => 'Langganan AI',
-                    'desc' => 'Paket, kuota token & upgrade',
+                    'desc' => 'Paket, kuota & upgrade',
                     'icon' => '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />',
                 ],
                 'keamanan' => [
@@ -214,57 +211,47 @@
                     </a>
                 </div>
 
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <div class="rounded-2xl border border-gray-100 bg-gray-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
-                        <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Kuota Pemakaian</p>
-                        @if ($isUnlimitedAi)
-                            <p class="mt-2 text-lg font-bold text-gray-900 dark:text-slate-100">Tanpa batas</p>
-                            <p class="mt-1 text-xs text-gray-500 dark:text-slate-400">Bypass aktif oleh Super Admin</p>
+                <div class="rounded-2xl border border-gray-100 bg-gray-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                    <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Kuota Pemakaian</p>
+                    @if ($isUnlimitedAi)
+                        <p class="mt-2 text-lg font-bold text-gray-900 dark:text-slate-100">Tanpa batas</p>
+                    @else
+                        @php
+                            $activeBuckets = array_filter([
+                                $fiveHourLimit !== null ? ['label' => '5 Jam', 'used' => $fiveHourUsed, 'limit' => $fiveHourLimit, 'barClass' => 'bg-indigo-500', 'resetsAt' => $aiEntitlement['five_hour_resets_at'] ?? null] : null,
+                                $weeklyLimit !== null ? ['label' => 'Mingguan', 'used' => $weeklyUsed, 'limit' => $weeklyLimit, 'barClass' => 'bg-sky-500', 'resetsAt' => $aiEntitlement['weekly_resets_at'] ?? null] : null,
+                                $weeklyLimit === null && $monthlyLimit !== null ? ['label' => 'Bulanan', 'used' => $monthlyUsed, 'limit' => $monthlyLimit, 'barClass' => 'bg-emerald-500', 'resetsAt' => $aiEntitlement['monthly_resets_at'] ?? null] : null,
+                            ]);
+                        @endphp
+                        @if ($activeBuckets === [])
+                            <p class="mt-2 text-lg font-bold text-gray-900 dark:text-slate-100">Aktif</p>
                         @else
-                            @php
-                                $activeBuckets = array_values(array_filter([
-                                    $fiveHourLimit !== null ? ['label' => '5 Jam', 'used' => $fiveHourUsed, 'limit' => $fiveHourLimit, 'resetsAt' => $fiveHourResetsAt, 'barClass' => 'bg-indigo-500', 'format' => 'H:i'] : null,
-                                    $weeklyLimit !== null ? ['label' => 'Mingguan', 'used' => $weeklyUsed, 'limit' => $weeklyLimit, 'resetsAt' => $weeklyResetsAt, 'barClass' => 'bg-sky-500', 'format' => 'd M H:i'] : null,
-                                    $monthlyLimit !== null ? ['label' => 'Bulanan', 'used' => $monthlyUsed, 'limit' => $monthlyLimit, 'resetsAt' => $monthlyResetsAt, 'barClass' => 'bg-emerald-500', 'format' => 'd M H:i'] : null,
-                                ]));
-                            @endphp
-                            @if ($activeBuckets === [])
-                                <p class="mt-2 text-lg font-bold text-gray-900 dark:text-slate-100">Aktif</p>
-                            @else
-                                <div class="mt-2.5 space-y-3">
-                                    @foreach ($activeBuckets as $bucket)
-                                        @php $pct = min(100, (int) round(($bucket['used'] / max(1, $bucket['limit'])) * 100)); @endphp
-                                        <div>
-                                            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
-                                                <span class="font-semibold text-gray-700 dark:text-slate-200">{{ $bucket['label'] }}</span>
-                                                <span class="tabular-nums text-gray-600 dark:text-slate-300">{{ number_format($bucket['used'], 0, ',', '.') }} / {{ number_format($bucket['limit'], 0, ',', '.') }}</span>
-                                            </div>
-                                            <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-slate-700">
-                                                <div class="h-full rounded-full {{ $bucket['barClass'] }}" style="width: {{ $pct }}%"></div>
-                                            </div>
-                                            <p class="mt-1 text-[11px] text-gray-500 dark:text-slate-400">
-                                                Sisa {{ number_format(max(0, $bucket['limit'] - $bucket['used']), 0, ',', '.') }} token
-                                                · {{ $bucket['resetsAt'] ? 'Reset '.$bucket['resetsAt']->format($bucket['format']).' WIB' : 'Mulai saat chat pertama' }}
-                                            </p>
+                            <div class="mt-2.5 space-y-3">
+                                @foreach ($activeBuckets as $bucket)
+                                    @php $pct = max(0, min(100, (int) round(($bucket['used'] / max(1, $bucket['limit'])) * 100))); @endphp
+                                    <div>
+                                        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs">
+                                            <span class="font-semibold text-gray-700 dark:text-slate-200">{{ $bucket['label'] }}</span>
+                                            <span class="tabular-nums text-gray-600 dark:text-slate-300">{{ $pct }}% terpakai</span>
                                         </div>
-                                    @endforeach
-                                </div>
-                            @endif
+                                        <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-slate-700"
+                                             role="progressbar"
+                                             aria-label="Pemakaian kuota {{ $bucket['label'] }}"
+                                             aria-valuenow="{{ $pct }}">
+                                            <div class="h-full rounded-full {{ $bucket['barClass'] }}" style="width: {{ $pct }}%"></div>
+                                        </div>
+                                        <p class="mt-1 text-[11px] text-gray-500 dark:text-slate-400">
+                                            @if ($bucket['resetsAt'])
+                                                Reset {{ \Illuminate\Support\Carbon::parse($bucket['resetsAt'])->timezone('Asia/Jakarta')->format('d M H:i') }} WIB
+                                            @else
+                                                Mulai saat chat pertama
+                                            @endif
+                                        </p>
+                                    </div>
+                                @endforeach
+                            </div>
                         @endif
-                    </div>
-
-                    <div class="rounded-2xl border border-gray-100 bg-gray-50/80 p-4 dark:border-slate-800 dark:bg-slate-800/40">
-                        <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-slate-400">Fitur AI Tersedia</p>
-                        <p class="mt-2 text-sm text-gray-700 dark:text-slate-200">
-                            Mode AI: <strong>{{ collect($aiEntitlement['allowed_modes'])->map(fn ($m) => ucfirst($m))->implode(' & ') }}</strong>
-                        </p>
-                        <p class="mt-1 text-sm text-gray-700 dark:text-slate-200">
-                            Thinking Maksimal: <strong>{{ $aiEntitlement['max_thinking_effort_label'] }}</strong>
-                        </p>
-                        <p class="mt-1 text-xs text-gray-500 dark:text-slate-400">
-                            Bobot token: In {{ rtrim(rtrim(number_format((float) ($aiEntitlement['input_token_weight'] ?? 0.5), 2, ',', ''), '0'), ',') }}&times; · Out {{ rtrim(rtrim(number_format((float) ($aiEntitlement['output_token_weight'] ?? 2.0), 2, ',', ''), '0'), ',') }}&times;
-                        </p>
-                    </div>
+                    @endif
                 </div>
             </section>
         </div>

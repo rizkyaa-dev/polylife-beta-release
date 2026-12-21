@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\AiPlan;
 use App\Models\User;
+use App\Models\UserAiSubscription;
 use App\Models\UserProfileAvatar;
 use Illuminate\Http\UploadedFile;
 use Livewire\Volt\Volt;
@@ -27,6 +29,38 @@ test('legacy profile path redirects to workspace profile', function () {
         ->get('/profile')
         ->assertRedirect(route('profile'));
 });
+
+test('profile displays only the enforced quota periods for each AI plan', function (string $planCode, array $expectedPeriods) {
+    $user = User::factory()->create();
+
+    if ($planCode !== 'free') {
+        UserAiSubscription::query()->create([
+            'user_id' => $user->id,
+            'plan_id' => AiPlan::query()->where('code', $planCode)->firstOrFail()->id,
+            'status' => 'active',
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDays(29),
+            'source' => 'endmin_grant',
+        ]);
+    }
+
+    $response = $this->actingAs($user)->get('/workspace/profile?tab=langganan');
+    $response->assertOk()->assertDontSee('Fitur AI Tersedia');
+
+    foreach (['5 Jam', 'Mingguan', 'Bulanan'] as $period) {
+        $label = 'aria-label="Pemakaian kuota '.$period.'"';
+
+        if (in_array($period, $expectedPeriods, true)) {
+            $response->assertSee($label, false);
+        } else {
+            $response->assertDontSee($label, false);
+        }
+    }
+})->with([
+    'Free' => ['free', ['Bulanan']],
+    'Plus' => ['plus', ['5 Jam', 'Mingguan']],
+    'Pro' => ['pro', ['Mingguan']],
+]);
 
 test('user can submit and cancel affiliation request from profile', function () {
     $user = User::factory()->create([
