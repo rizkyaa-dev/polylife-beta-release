@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import importlib
 import os
+import signal
 import sys
 import unittest
+from unittest.mock import patch
 
 os.environ["SANDBOX_TOKEN"] = "unit-test-secret-token"
 os.environ["SANDBOX_MAX_CONCURRENCY"] = "2"
@@ -92,6 +94,7 @@ class SandboxAppTest(unittest.IsolatedAsyncioTestCase):
             sandbox_app.ExecuteRequest(
                 code=(
                     "import math\n"
+                    "import numpy as np\n"
                     "math.pi = 999.0\n"
                     "np.sin = lambda x: 999.0\n"
                     'result = {"values": {"poisoned": math.pi}}\n'
@@ -106,7 +109,7 @@ class SandboxAppTest(unittest.IsolatedAsyncioTestCase):
         # Next request must observe clean math & numpy
         clean = await sandbox_app.execute(
             sandbox_app.ExecuteRequest(
-                code='result = {"values": {"pi_ok": round(math.pi, 4), "sin0": float(np.sin(0.0))}}'
+                code='import math, numpy as np\nresult = {"values": {"pi_ok": round(math.pi, 4), "sin0": float(np.sin(0.0))}}'
             ),
             Response(),
             x_sandbox_token=tok,
@@ -172,6 +175,24 @@ class SandboxAppTest(unittest.IsolatedAsyncioTestCase):
         codes = [r[0] for r in results]
         self.assertIn(429, codes)
         self.assertIn(200, codes)
+
+    async def test_cache_hit_skips_ast_parse_and_sigxcpu_maps_to_timeout(self) -> None:
+        tok = sandbox_app.SANDBOX_TOKEN
+        req = sandbox_app.ExecuteRequest(code='result = {"values": {"v": 123}}')
+        first = await sandbox_app.execute(req, Response(), x_sandbox_token=tok)
+        self.assertEqual(first["values"]["v"], 123)
+
+        resp = Response()
+        with patch.object(sandbox_app, "_is_cacheable_code", side_effect=AssertionError("AST check should be skipped on cache hit")):
+            second = await sandbox_app.execute(req, resp, x_sandbox_token=tok)
+        self.assertEqual(second["values"]["v"], 123)
+        self.assertEqual(resp.headers["X-Sandbox-Cache"], "hit")
+
+        sigxcpu = getattr(signal, "SIGXCPU", None)
+        if sigxcpu is not None:
+            parsed = sandbox_app._parse_worker_output("", -sigxcpu, "", 2000)
+            self.assertEqual(parsed["status"], "timeout")
+            self.assertIn("CPU time limit", parsed["error"])
 
     async def test_metrics_snapshot_is_low_cardinality(self) -> None:
         tok = sandbox_app.SANDBOX_TOKEN

@@ -109,6 +109,7 @@ services:
       context: services/science-sandbox
       dockerfile: Dockerfile
     image: ${SCIENCE_SANDBOX_IMAGE:-polylife-science-sandbox:latest}
+    init: true
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -118,7 +119,7 @@ services:
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
     mem_limit: ${SCIENCE_SANDBOX_MEM_LIMIT:-768m}
-    cpus: ${SCIENCE_SANDBOX_CPUS:-1.0}
+    cpus: ${SCIENCE_SANDBOX_CPUS:-2.0}
     environment:
       SANDBOX_TOKEN: ${AI_SCIENCE_SANDBOX_TOKEN:-}
       SANDBOX_MAX_TIMEOUT_SECONDS: ${AI_SCIENCE_SANDBOX_TIMEOUT_SECONDS:-30}

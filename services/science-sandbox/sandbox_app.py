@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -844,6 +845,14 @@ class MetricsRegistry:
 
 def _parse_worker_output(raw_stdout: str, returncode: int, raw_stderr: str, duration_ms: int) -> dict[str, Any]:
     if returncode != 0 or not raw_stdout.strip():
+        sigxcpu = getattr(signal, "SIGXCPU", None)
+        if sigxcpu is not None and returncode == -sigxcpu:
+            return {
+                "status": "timeout",
+                "error": "Sandbox worker exceeded CPU time limit.",
+                "duration_ms": duration_ms,
+                "backend_version": BACKEND_VERSION,
+            }
         return {
             "status": "error",
             "error": (raw_stderr.strip() or f"Sandbox worker exited with code {returncode}.")[:1900],
@@ -1288,8 +1297,9 @@ class SandboxRuntime:
     async def run(self, request: ExecuteRequest) -> tuple[dict[str, Any], str, str, int]:
         """Return (response_dict, engine_label, cache_outcome, queue_wait_ms)."""
         started = time.monotonic()
-        cacheable = self.cache.enabled and _is_cacheable_code(request.code)
-        key = _cache_key(request.code, request.inputs, request.generate_plots) if cacheable else None
+        # Only deterministic keys are ever inserted into cache / _in_flight, so checking
+        # the SHA-256 key first avoids running ast.parse() on hot cache hits and coalesced waiters.
+        key = _cache_key(request.code, request.inputs, request.generate_plots) if self.cache.enabled else None
 
         if key is not None:
             cached = self.cache.get(key)
@@ -1304,8 +1314,9 @@ class SandboxRuntime:
                 out["duration_ms"] = int((time.monotonic() - started) * 1000)
                 return (out, "cache", "coalesced", 0)
 
+        cacheable = key is not None and _is_cacheable_code(request.code)
         cache_outcome = "miss" if cacheable else "bypass_nondeterministic"
-        if key is not None:
+        if cacheable and key is not None:
             task = asyncio.create_task(self._admit_and_execute(request, key))
             self._in_flight[key] = task
 
@@ -1458,7 +1469,7 @@ async def execute(
     if len(request.code.encode("utf-8")) > MAX_SOURCE_BYTES:
         runtime.metrics.inc_rejected(413)
         raise HTTPException(status_code=413, detail="Code exceeds byte limit.")
-    if len(json.dumps(request.inputs).encode("utf-8")) > MAX_INPUT_BYTES:
+    if request.inputs and len(json.dumps(request.inputs).encode("utf-8")) > MAX_INPUT_BYTES:
         runtime.metrics.inc_rejected(413)
         raise HTTPException(status_code=413, detail="Inputs exceed byte limit.")
 
