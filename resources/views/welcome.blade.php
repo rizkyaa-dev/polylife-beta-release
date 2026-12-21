@@ -78,10 +78,12 @@
                                 @endif
                             @endauth
                         @endif
-                        <a href="{{ route('guest.home') }}"
-                            class="px-5 py-3 rounded-[18px] border-2 border-[#2B2250] bg-[#B5F1FF] text-[#2B2250] text-sm font-semibold uppercase tracking-wide shadow-[6px_6px_0_0_#2B2250] transition hover:-translate-y-0.5 hover:-translate-x-0.5 hover:shadow-[8px_8px_0_0_#2B2250]">
-                            Mode tamu
-                        </a>
+                        @if (config('app.guest_mode_enabled'))
+                            <a href="{{ route('guest.home') }}"
+                                class="px-5 py-3 rounded-[18px] border-2 border-[#2B2250] bg-[#B5F1FF] text-[#2B2250] text-sm font-semibold uppercase tracking-wide shadow-[6px_6px_0_0_#2B2250] transition hover:-translate-y-0.5 hover:-translate-x-0.5 hover:shadow-[8px_8px_0_0_#2B2250]">
+                                Mode tamu
+                            </a>
+                        @endif
                     </div>
                 </div>
             </div>

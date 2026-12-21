@@ -163,7 +163,7 @@ Route::prefix('workspace')->middleware(['auth', 'active-account', 'workspace-acc
 Route::get('ai/workspace', fn () => redirect()->route('ai.workspace'))
     ->middleware(['auth', 'active-account', 'workspace-access', 'verified', 'prevent-back-history']);
 
-Route::prefix('guest')->name('guest.')->group(function () {
+Route::prefix('guest')->name('guest.')->middleware('guest-mode')->group(function () {
     Route::get('/', [GuestDashboardController::class, 'index'])->name('home');
     Route::get('/keuangan', [GuestWorkspaceController::class, 'keuangan'])->name('keuangan.index');
     Route::get('/keuangan/statistik', [GuestWorkspaceController::class, 'keuanganStatistik'])->name('keuangan.statistik');

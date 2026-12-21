@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\AdminMiddleware;
 use App\Http\Middleware\EnsureApiUserIsActive;
+use App\Http\Middleware\EnsureGuestModeEnabled;
 use App\Http\Middleware\EnsureWebUserIsActive;
 use App\Http\Middleware\PreventBackHistory;
 use App\Http\Middleware\PreventDuplicateWrite;
@@ -36,6 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'super-admin' => SuperAdminMiddleware::class,
             'workspace-access' => WorkspaceAccessMiddleware::class,
             'active-account' => EnsureWebUserIsActive::class,
+            'guest-mode' => EnsureGuestModeEnabled::class,
             'prevent-back-history' => PreventBackHistory::class,
             'prevent-duplicate-write' => PreventDuplicateWrite::class,
             'api-active' => EnsureApiUserIsActive::class,

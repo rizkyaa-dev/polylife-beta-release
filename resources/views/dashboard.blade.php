@@ -44,10 +44,12 @@
                         @endif
                     @endauth
                 @endif
-                <a href="{{ route('guest.home') }}"
-                    class="px-5 py-3 rounded-sm border-4 border-slate-900 bg-slate-900 text-violet-100 text-sm font-black shadow-[6px_6px_0_0_rgba(15,23,42,0.9)] hover:-translate-y-1 transition">
-                    Mode tamu
-                </a>
+                @if (config('app.guest_mode_enabled'))
+                    <a href="{{ route('guest.home') }}"
+                        class="px-5 py-3 rounded-sm border-4 border-slate-900 bg-slate-900 text-violet-100 text-sm font-black shadow-[6px_6px_0_0_rgba(15,23,42,0.9)] hover:-translate-y-1 transition">
+                        Mode tamu
+                    </a>
+                @endif
             </div>
         </div>
 

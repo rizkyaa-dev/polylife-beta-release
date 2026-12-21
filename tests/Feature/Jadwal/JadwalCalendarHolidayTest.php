@@ -27,6 +27,8 @@ test('jadwal calendar renders national holiday reason with visible rose styling'
 });
 
 test('guest can view jadwal calendar with visible holiday reason', function () {
+    config(['app.guest_mode_enabled' => true]);
+
     $response = $this->get(route('guest.jadwal.index', [
         'tanggal' => '2026-08-17',
         'bulan' => '2026-08',

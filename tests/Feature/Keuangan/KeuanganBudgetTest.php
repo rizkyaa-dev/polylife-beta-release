@@ -179,6 +179,8 @@ test('budget evaluation service calculates progress and health status accurately
 });
 
 test('guest can access guest keuangan anggaran page', function () {
+    config(['app.guest_mode_enabled' => true]);
+
     $response = $this->get(route('guest.keuangan.anggaran'));
 
     $response->assertOk();

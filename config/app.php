@@ -125,4 +125,6 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    'guest_mode_enabled' => (bool) env('GUEST_MODE_ENABLED', false),
+
 ];

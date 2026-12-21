@@ -84,6 +84,8 @@ test('keuangan statistik adjusts projection label for past completed years', fun
 });
 
 test('guest keuangan statistik calculates initial balance and metrics properly', function () {
+    config(['app.guest_mode_enabled' => true]);
+
     $response = $this->get(route('guest.keuangan.statistik', ['tahun' => 2026]));
 
     $response->assertOk();
