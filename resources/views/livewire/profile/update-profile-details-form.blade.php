@@ -1,8 +1,10 @@
 <?php
 
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 use Livewire\Volt\Component;
 use Livewire\WithFileUploads;
 use App\Services\ProfileAvatarService;
@@ -11,6 +13,7 @@ new class extends Component
 {
     use WithFileUploads;
 
+    public string $name = '';
     public string $display_name = '';
     public string $bio = '';
     public string $phone = '';
@@ -24,13 +27,19 @@ new class extends Component
     public bool $auto_national_holidays = true;
     public ?string $avatarUrl = null;
     public bool $remove_avatar = false;
+    #[Locked]
     public string $context = 'workspace';
     public $avatar = null;
 
     public function mount(string $context = 'workspace'): void
     {
         $this->context = $context === 'admin' ? 'admin' : 'workspace';
-        $profile = Auth::user()->profile;
+        $user = Auth::user();
+        if ($this->context === 'admin') {
+            abort_unless($user?->canAccessAdminPanel(), 403);
+            $this->name = $user->name;
+        }
+        $profile = $user->profile;
 
         $this->display_name = (string) ($profile?->display_name ?? '');
         $this->bio = (string) ($profile?->bio ?? '');
@@ -57,7 +66,17 @@ new class extends Component
 
     public function updateProfileDetails(): void
     {
+        $user = Auth::user();
+        $isAdminProfile = $this->context === 'admin';
+        if ($isAdminProfile) {
+            abort_unless($user?->canAccessAdminPanel(), 403);
+            $this->name = Str::trim($this->name);
+        }
+
         $validated = $this->validate([
+            'name' => $isAdminProfile
+                ? ['required', 'string', 'max:255', 'not_regex:/[<>\p{Cc}]/u']
+                : ['exclude'],
             'display_name' => ['nullable', 'string', 'max:100'],
             'bio' => ['nullable', 'string', 'max:500'],
             'phone' => ['nullable', 'string', 'max:30'],
@@ -71,9 +90,12 @@ new class extends Component
             'off_days' => ['nullable', 'array'],
             'off_days.*' => ['integer', 'min:0', 'max:6'],
             'auto_national_holidays' => ['required', 'boolean'],
+        ], [
+            'name.required' => 'Nama wajib diisi.',
+            'name.max' => 'Nama maksimal 255 karakter.',
+            'name.not_regex' => 'Nama tidak boleh memuat tanda <, >, atau karakter kontrol.',
         ]);
 
-        $user = Auth::user();
         $profile = $user->profile()->firstOrNew(['user_id' => $user->id]);
         $avatarService = app(ProfileAvatarService::class);
 
@@ -85,7 +107,7 @@ new class extends Component
         }
 
         $preferences = $profile->preferences ?? [];
-        if ($this->context !== 'admin') {
+        if (! $isAdminProfile) {
             $preferences = array_merge($preferences, [
                 'off_days' => array_map('intval', $this->off_days),
                 'auto_national_holidays' => $this->auto_national_holidays,
@@ -105,7 +127,15 @@ new class extends Component
             'preferences' => $preferences,
         ]);
 
-        $profile->save();
+        if ($isAdminProfile && $user->name !== $validated['name']) {
+            DB::transaction(function () use ($user, $profile, $validated) {
+                $user->name = $validated['name'];
+                $user->save();
+                $profile->save();
+            });
+        } else {
+            $profile->save();
+        }
 
         $this->reset('avatar');
         $this->remove_avatar = false;
@@ -163,7 +193,7 @@ new class extends Component
         </h2>
         <p class="text-sm text-gray-500 dark:text-slate-400">
             {{ $context === 'admin'
-                ? 'Data ini hanya mengatur tampilan profil admin dan preferensi panel.'
+                ? 'Ubah nama akun, foto profil, dan preferensi panel admin.'
                 : 'Data ini tidak mempengaruhi login. Gunakan untuk foto profil, nama tampilan, dan preferensi antarmuka.' }}
         </p>
     </header>
@@ -213,9 +243,20 @@ new class extends Component
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            @if ($context === 'admin')
+                <div>
+                    <x-input-label for="admin_name" value="Nama" />
+                    <x-text-input wire:model="name" id="admin_name" type="text" class="mt-1 block w-full" maxlength="255" autocomplete="name" required />
+                    <x-input-error class="mt-2" :messages="$errors->get('name')" />
+                </div>
+            @endif
+
             <div>
                 <x-input-label for="display_name" value="Nama tampilan" />
                 <x-text-input wire:model="display_name" id="display_name" type="text" class="mt-1 block w-full" maxlength="100" autocomplete="nickname" />
+                @if ($context === 'admin')
+                    <p class="mt-1 text-xs text-gray-500 dark:text-slate-400">Kosongkan untuk memakai nama akun di panel admin.</p>
+                @endif
                 <x-input-error class="mt-2" :messages="$errors->get('display_name')" />
             </div>
 
