@@ -183,7 +183,7 @@
                                 @if ($user->isSuperAdmin())
                                     <span class="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-100">Super Admin</span>
                                 @elseif ($user->isAdminOnly())
-                                    <span class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold" style="background-color:#dbeafe;color:#1d4ed8;">Admin</span>
+                                    <span class="inline-flex items-center rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-100">Admin</span>
                                 @else
                                     <span class="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-200">Pengguna</span>
                                 @endif
