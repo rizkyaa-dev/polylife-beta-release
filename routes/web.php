@@ -143,6 +143,7 @@ Route::prefix('workspace')->middleware(['auth', 'active-account', 'workspace-acc
     Route::patch('ai/settings/thinking', [AiWorkspaceController::class, 'updateThinking'])->middleware('throttle:ai-thinking-sync')->name('ai.settings.thinking.update');
     Route::post('ai/chat', [AiChatController::class, 'sendMessage'])->middleware([...$userWriteMiddleware, 'throttle:ai-chat'])->name('ai.chat');
     Route::get('ai/runs/{run}', [AiRunStatusController::class, 'runStatus'])->whereNumber('run')->middleware('throttle:120,1,ai-web-read')->name('ai.runs.show');
+    Route::get('ai/runs/{run}/events', [AiRunStatusController::class, 'events'])->whereNumber('run')->middleware('throttle:120,1,ai-web-read')->name('ai.runs.events');
     Route::post('ai/science/{execution}/claim', [AiScienceExecutionController::class, 'claim'])->whereNumber('execution')->middleware('throttle:60,1')->name('ai.science.claim');
     Route::post('ai/science/{execution}/submit', [AiScienceExecutionController::class, 'submit'])->whereNumber('execution')->middleware('throttle:60,1')->name('ai.science.submit');
     Route::post('ai/runs/{run}/cancel', [AiChatController::class, 'cancelRun'])->whereNumber('run')->middleware($userWriteMiddleware)->name('ai.runs.cancel');

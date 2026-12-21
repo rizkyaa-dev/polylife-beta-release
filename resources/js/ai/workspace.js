@@ -13,6 +13,7 @@ import { runWhenPageIsActive } from '../support/page-activation';
 import { PendingAiTurn, isDefinitiveFailure } from './turn-recovery';
 import { PendingAiTurns } from './pending-turns.js';
 import { observeAiRun } from './run-observer';
+import { replyAnimator } from './run-stream.js';
 import { ScienceCoordinator } from './science/coordinator.js';
 import { renderMessageMath } from './math-renderer.js';
 import { requestClientApproval } from './science/client/approval.js';
@@ -273,12 +274,25 @@ function initWorkspace(root) {
     };
 
     let replyPreview = null;
+    const animatePreview = replyAnimator(text => {
+        if (!replyPreview) {
+            removeThinking();
+            replyPreview = appendMessage('assistant', text, [], null, { preview: true });
+        } else {
+            replyPreview.querySelector('[data-message-text]').textContent = text;
+            scroller.refresh();
+        }
+    });
     const clearReplyPreview = () => {
+        animatePreview.clear();
         replyPreview?.remove();
         replyPreview = null;
     };
-    const onComposerRunStatus = data => {
+    const onComposerRunStatus = async data => {
         onRunStatus(data);
+        if (data.status === 'success' && (data.run_id ?? data.run?.id) === pendingTurns.activeRunId) {
+            await animatePreview.finish(data.reply);
+        }
         if (data.status !== 'running' || data.run_id !== pendingTurns.activeRunId) {
             clearReplyPreview();
             return;
@@ -292,17 +306,7 @@ function initWorkspace(root) {
             return;
         }
 
-        if (!replyPreview) {
-            removeThinking();
-            replyPreview = appendMessage('assistant', data.partial_reply, [], null, { preview: true });
-            return;
-        }
-
-        const text = replyPreview.querySelector('[data-message-text]');
-        if (text.textContent !== data.partial_reply) {
-            text.textContent = data.partial_reply;
-            scroller.refresh();
-        }
+        animatePreview.update(data.partial_reply);
     };
 
     form.addEventListener('submit', async event => {
@@ -398,11 +402,51 @@ function initWorkspace(root) {
         }
     });
 
+    function beginEdit(message, prompt) {
+        // Keep the original nodes, including drafts and proposal state, until the new branch succeeds.
+        const previous = document.createDocumentFragment();
+        const oldScroll = messages.scrollTop;
+        while (message.nextElementSibling) previous.append(message.nextElementSibling);
+        previous.prepend(message);
+        const revised = appendMessage('user', prompt);
+        showThinking();
+        scrollToLatest();
+        return {
+            complete(data) {
+                const user = data.user_message;
+                setMessageIdentity(revised, user.id);
+                revised.dataset.branchId = user.branch_id;
+                const nav = revised.querySelector('[data-ai-version-nav]');
+                nav.hidden = user.revision_count <= 1;
+                nav.querySelector('[data-ai-version-counter]').textContent = user.revision_index + ' / ' + user.revision_count;
+                const index = user.revision_index - 1;
+                nav.querySelectorAll('[data-ai-version-branch]').forEach((button, i) => {
+                    const branch = user.versions[index + (i === 0 ? -1 : 1)]?.branch_id;
+                    button.dataset.aiVersionBranch = branch ?? '';
+                    button.disabled = !branch;
+                });
+                removeThinking();
+                appendMessage('assistant', data.reply, data.proposals ?? [], data.reply_html ?? null, {
+                    id: data.assistant_message.id, branchId: data.active_branch_id, run: data.run,
+                });
+            },
+            restore() {
+                clearReplyPreview();
+                removeThinking();
+                revised.remove();
+                scroller.preservePosition(() => list.append(previous));
+                messages.scrollTop = oldScroll;
+                turnNavigator.refresh();
+            },
+        };
+    }
+
     initMessageInteractions(root, {
         isBusy: owner => busy || stopping || pendingTurns.isBlocked(owner),
         setBusy: value => { busy = value; resize(); },
         refresh: resize,
-        onRunStatus,
+        onRunStatus: onComposerRunStatus,
+        beginEdit,
         pendingTurns,
         thinking,
         getSessionId: () => sessionId,
@@ -593,10 +637,18 @@ function initMessageInteractions(root, state) {
         }
     });
 
+    root.addEventListener('input', event => {
+        if (event.target.matches('[data-ai-edit-input]')) resizeEditInput(event.target);
+    });
     root.addEventListener('keydown', event => {
-        if (event.key !== 'Escape') return;
+        if (event.isComposing) return;
         const form = event.target.closest('[data-ai-edit-form]');
-        if (form) {
+        if (!form) return;
+        if (event.key === 'Enter' && !event.shiftKey && event.target.matches('[data-ai-edit-input]')
+            && window.matchMedia('(pointer: fine)').matches) {
+            event.preventDefault();
+            if (!event.repeat && event.target.value.trim()) form.requestSubmit();
+        } else if (event.key === 'Escape') {
             event.preventDefault();
             setEditMode(form.closest('.ai-message-user'), false);
         }
@@ -624,11 +676,13 @@ function initMessageInteractions(root, state) {
         form.setAttribute('aria-busy', 'true');
         form.querySelectorAll('button, textarea').forEach(control => { control.disabled = true; });
         error.hidden = true;
+        const edit = state.beginEdit(message, prompt);
         try {
             state.thinking?.markSubmitted();
             const url = root.dataset.editUrlTemplate.replace('__MESSAGE__', message.dataset.messageId);
             const accepted = await turn.reconcile(payload => sendJson(url, 'PATCH', {
                 message: payload.message, request_id: payload.request_id,
+                stream_reply: true,
                 ...(payload.response_mode ? { response_mode: payload.response_mode } : {}),
                 ...(payload.thinking_effort ? { thinking_effort: payload.thinking_effort } : {}),
                 science_client: typeof Worker === 'function' && Boolean(globalThis.crypto?.randomUUID),
@@ -636,11 +690,10 @@ function initMessageInteractions(root, state) {
             state.thinking?.confirmSubmitted(turn.thinkingEffort);
             state.refresh();
             const data = await waitForRun(root, accepted.run_id, state.onRunStatus);
-            const workspaceUrl = new URL(root.dataset.workspaceUrl);
-            workspaceUrl.searchParams.set('session', data.session_id);
-            window.location.assign(workspaceUrl);
+            edit.complete(data);
             pendingTurns.delete(form);
         } catch (exception) {
+            edit.restore();
             if (exception?.code === 'thinking_effort_not_allowed') {
                 state.thinking?.rejectEntitlement(exception.message);
             } else {
@@ -651,12 +704,19 @@ function initMessageInteractions(root, state) {
                 error.textContent = `${exception.message} Draft edit tetap tersedia.`;
                 error.hidden = false;
             }
-            state.setBusy(false);
             form.setAttribute('aria-busy', 'false');
             form.querySelectorAll('button, textarea').forEach(control => { control.disabled = false; });
             input.focus();
+        } finally {
+            state.setBusy(false);
         }
     });
+}
+
+function resizeEditInput(input) {
+    input.style.height = 'auto';
+    input.style.height = input.scrollHeight + 'px';
+    input.form.querySelector('[data-ai-edit-save]').disabled = !input.value.trim();
 }
 
 function setEditMode(message, editing, preserveDraft = false) {
@@ -669,6 +729,7 @@ function setEditMode(message, editing, preserveDraft = false) {
     form.hidden = !editing;
     actions.hidden = editing;
     if (editing) {
+        resizeEditInput(input);
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
     } else {
@@ -733,13 +794,17 @@ async function waitForRun(root, runId, onStatus = () => {}) {
     const science = new ScienceCoordinator({ tier1Enabled: root.dataset.scienceTier1Enabled === 'true',
         autoExecute: root.dataset.scienceClientAutoExecute === 'true',
         requestApproval: (claim, signal) => requestClientApproval(root, claim, signal) });
-    const dispose = () => science.dispose();
+    const connection = new AbortController();
+    const dispose = () => {
+        connection.abort();
+        science.dispose();
+    };
     // Release browser compute on the server acknowledgement, not the next poll.
     const cancelled = event => { if (event.detail?.runId === runId) dispose(); };
     root.addEventListener('ai:run-cancelled', cancelled);
     globalThis.addEventListener('pagehide', dispose, { once: true });
     try {
-        return await observeAiRun(url, { onStatus, onProgress: data => {
+        return await observeAiRun(url, { signal: connection.signal, onStatus, onProgress: data => {
             science.observe(data.science_execution);
             const activeStep = data.steps?.at(-1);
             const mark = root.querySelector('[data-ai-thinking-indicator] .ai-message-mark');

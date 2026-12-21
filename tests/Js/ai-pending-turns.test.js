@@ -28,6 +28,7 @@ function editHarness({ outcome = 'cancelled', acceptanceFailure = false } = {}) 
         querySelectorAll: () => [],
         setAttribute() {},
     };
+    Object.assign(input, { style: {}, form });
     const root = {
         dataset: { editUrlTemplate: '/messages/__MESSAGE__', cancelRunUrlTemplate: '/runs/__RUN__/cancel', workspaceUrl: 'http://localhost/ai' },
         addEventListener(type, listener) { const items = handlers.get(type) ?? []; items.push(listener); handlers.set(type, items); },
@@ -54,6 +55,7 @@ function editHarness({ outcome = 'cancelled', acceptanceFailure = false } = {}) 
         window: { location: { assign() {} } },
     });
     const state = {
+        beginEdit: () => ({ complete() {}, restore() {} }),
         pendingTurns,
         isBusy: owner => context.busy || context.stopping || pendingTurns.isBlocked(owner),
         setBusy: value => { context.busy = value; },

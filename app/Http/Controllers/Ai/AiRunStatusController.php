@@ -13,6 +13,7 @@ use App\Services\Ai\Science\Client\ClientComputationPresenter;
 use App\Services\Ai\Science\ScienceExecutionBroker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AiRunStatusController extends Controller
 {
@@ -23,10 +24,81 @@ class AiRunStatusController extends Controller
         private readonly ScienceExecutionBroker $scienceBroker
     ) {}
 
+    public function events(Request $request, int $run): StreamedResponse
+    {
+        return $this->streamRun($request, $run, false);
+    }
+
+    public function mobileEvents(Request $request, int $run): StreamedResponse
+    {
+        return $this->streamRun($request, $run, true);
+    }
+
+    private function streamRun(Request $request, int $run, bool $mobile): StreamedResponse
+    {
+        // Authorize before committing headers. Reconnect with a fresh snapshot, never replay a turn.
+        $current = $this->ownedRunWithCurrentStatus($request, $run);
+
+        return response()->stream(function () use ($request, $run, $mobile, $current): void {
+            // Keep the single-threaded development server available for Stop and science receipts.
+            $until = microtime(true) + (PHP_SAPI === 'cli-server' ? 1 : 12);
+            $refreshAt = 0;
+            $previous = '';
+            do {
+                $now = microtime(true);
+                $preview = $previous;
+                if ($now < $refreshAt && $current->stream_reply) {
+                    $preview = AiReplyPreview::read($current) ?? '';
+                }
+                if ($now >= $refreshAt || ($previous !== '' && $preview === '')) {
+                    if ($refreshAt !== 0) {
+                        $current = $this->ownedRunWithCurrentStatus($request, $run);
+                    }
+                    $response = $mobile ? $this->mobileStatus($request, $current) : $this->webStatus($current);
+                    $data = $response->getData(true);
+                    $preview = $data['partial_reply'] ?? '';
+                    // The preview cache key changes when the worker claims the first attempt.
+                    $refreshAt = $now + ($current->attempts === 0 ? 0.3 : 1);
+                } elseif ($preview !== $previous) {
+                    $data = str_starts_with($preview, $previous)
+                        ? ['delta' => substr($preview, strlen($previous))]
+                        : ['partial_reply' => $preview];
+                } else {
+                    $data = null;
+                }
+                if ($data !== null) {
+                    $previous = $preview;
+                    $this->emitEvent($data);
+                    if (($data['status'] ?? 'running') !== 'running' || connection_aborted()) {
+                        return;
+                    }
+                }
+                usleep(120_000);
+            } while (microtime(true) < $until && ! connection_aborted());
+            $this->emitEvent(['reconnect' => true]);
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=UTF-8',
+            'Cache-Control' => 'private, no-store, no-transform',
+            'X-Accel-Buffering' => 'no',
+        ]);
+    }
+
+    private function emitEvent(array $data): void
+    {
+        echo 'data: '.json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)."\n\n";
+        if (! app()->runningUnitTests() && ob_get_level() > 0 && (ob_get_status()['flags'] & PHP_OUTPUT_HANDLER_FLUSHABLE)) {
+            ob_flush();
+        }
+        flush();
+    }
+
     public function runStatus(Request $request, int $run): JsonResponse
     {
-        $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
+        return $this->webStatus($this->ownedRunWithCurrentStatus($request, $run));
+    }
 
+    private function webStatus(AiChatRun $chatRun): JsonResponse
+    {
         if ($chatRun->status === 'completed') {
             return response()->json($this->responseFactory->completed($chatRun));
         }
@@ -76,7 +148,11 @@ class AiRunStatusController extends Controller
 
     public function mobileRunStatus(Request $request, int $run): JsonResponse
     {
-        $chatRun = $this->ownedRunWithCurrentStatus($request, $run);
+        return $this->mobileStatus($request, $this->ownedRunWithCurrentStatus($request, $run));
+    }
+
+    private function mobileStatus(Request $request, AiChatRun $chatRun): JsonResponse
+    {
         $includeProcess = self::requestIncludes($request, 'process');
 
         if ($chatRun->status === 'completed') {

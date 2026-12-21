@@ -39,8 +39,12 @@ function editHarness(status) {
     const requests = [];
     const observations = [];
     const navigations = [];
+    const completions = [];
+    let restored = false;
     const pendingTurns = new PendingAiTurns();
     const context = vm.createContext({
+        beginEdit: () => ({ complete: data => completions.push(data), restore() { restored = true; } }),
+        thinking: null, AbortController,
         root, input: null, pendingTurns, tokenDisplay, PendingAiTurn, isDefinitiveFailure, URL,
         busy: false, stopping: false, sessionId: 3, resize() {},
         addEventListener() {}, removeEventListener() {},
@@ -60,10 +64,10 @@ function editHarness(status) {
     vm.runInContext(interactions + '\n' + tokenCounter + '\n' + observation, context);
     // Use the production callback and editor state wiring, not a test-only callback.
     const callback = source.slice(source.indexOf('    const tokenCounter = initTokenCounter('), source.indexOf('    let sessionId ='));
-    vm.runInContext(callback, context);
+    vm.runInContext(callback + '\nconst onComposerRunStatus = onRunStatus;', context);
     vm.runInContext('tokenCounter.update({ prompt: 100, completion: 10, total: 110, status: "complete" }, { prompt: 100, completion: 10, total: 110, status: "complete" });\n' + editorSetup, context);
     return {
-        input, error, counter, controls, requests, observations, navigations, pendingTurns,
+        input, error, counter, controls, requests, observations, navigations, pendingTurns, completions, get restored() { return restored; },
         submit: () => handlers.get('submit')({ target: { closest: () => form }, preventDefault() {} }),
     };
 }
@@ -81,16 +85,19 @@ for (const status of ['failed', 'cancelled']) {
         assert.equal(ui.requests.length, 1);
         assert.deepEqual(ui.observations, ['/runs/7', '/runs/7']);
         assert.equal(ui.navigations.length, 0);
+        assert.equal(ui.restored, true);
         assert.equal(ui.input.value, 'Revisi pertanyaan');
         assert.equal(ui.pendingTurns.activeRunId, null);
         assert.equal(ui.error.hidden, status === 'cancelled');
     });
 }
 
-test('successful edit updates usage before navigating to its session', async () => {
+test('successful edit updates usage and completes in place', async () => {
     const ui = editHarness('success');
     await ui.submit();
     assert.equal(ui.controls.get('[data-ai-token-detail-total]').textContent, '220');
     assert.equal(ui.controls.get('[data-ai-token-session-total]').textContent, '330 tok');
-    assert.deepEqual(ui.navigations, ['http://localhost/ai?session=3']);
+    assert.deepEqual(ui.navigations, []);
+    assert.equal(ui.completions[0].session_id, 3);
+    assert.equal(ui.restored, false);
 });

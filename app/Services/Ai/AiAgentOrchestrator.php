@@ -85,10 +85,10 @@ class AiAgentOrchestrator
     }
 
     /** @return array{session: AiChatSession, branch: AiChatBranch, user_message: AiChatMessage, run: AiChatRun} */
-    public function enqueueEdit(User $user, int $messageId, string $userPrompt, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, ?ThinkingEffort $thinkingEffort = null): array
+    public function enqueueEdit(User $user, int $messageId, string $userPrompt, ?string $requestId = null, bool $scienceClient = false, ResponseMode $responseMode = ResponseMode::Default, ?ThinkingEffort $thinkingEffort = null, bool $streamReply = false): array
     {
         $message = $this->ownedMessage($user, $messageId);
-        $turn = $this->branchService->beginTurn($user, $userPrompt, $message->session_id, $message->id, $requestId, $scienceClient, $responseMode);
+        $turn = $this->branchService->beginTurn($user, $userPrompt, $message->session_id, $message->id, $requestId, $scienceClient, $responseMode, $streamReply);
         if ($turn['is_new'] ?? true) {
             $this->persistThinkingEffort($user, $thinkingEffort);
             $this->dispatchTurn($turn['run'], $user);

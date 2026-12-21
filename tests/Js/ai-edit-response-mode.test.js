@@ -19,7 +19,7 @@ function editHarness(mode, failFirst = false) {
         dataset: {aiResponseMode: mode, editUrlTemplate: '/ai/messages/__MESSAGE__', workspaceUrl: 'http://localhost/ai'},
         addEventListener: (name, handler) => listeners.set(name, handler),
     };
-    const state = {pendingTurns: new PendingAiTurns(), isBusy: () => false, setBusy() {}, refresh() {}, onRunStatus() {}};
+    const state = {beginEdit: () => ({complete() {}, restore() {}}), pendingTurns: new PendingAiTurns(), isBusy: () => false, setBusy() {}, refresh() {}, onRunStatus() {}};
     const source = readFileSync(new URL('../../resources/js/ai/workspace.js', import.meta.url), 'utf8');
     const fn = source.slice(source.indexOf('function initMessageInteractions('), source.indexOf('\nfunction setEditMode('));
     const context = vm.createContext({

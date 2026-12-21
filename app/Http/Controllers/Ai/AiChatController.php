@@ -149,6 +149,7 @@ class AiChatController extends Controller
             'message' => ['required', 'string', 'max:'.AiMessageLimits::MAX_CHARACTERS],
             'request_id' => ['nullable', 'uuid'],
             'science_client' => ['sometimes', 'boolean'],
+            'stream_reply' => ['sometimes', 'boolean'],
             'response_mode' => ['sometimes', Rule::enum(ResponseMode::class)],
             'thinking_effort' => ['sometimes', 'nullable', Rule::enum(ThinkingEffort::class)],
         ]);
@@ -173,7 +174,8 @@ class AiChatController extends Controller
                     $validated['request_id'] ?? null,
                     (bool) ($validated['science_client'] ?? false),
                     $responseMode,
-                    thinkingEffort: $thinkingEffort
+                    thinkingEffort: $thinkingEffort,
+                    streamReply: (bool) ($validated['stream_reply'] ?? false)
                 )
             ), 202);
         } catch (\App\Services\Ai\Exceptions\AiEntitlementException $exception) {
@@ -321,6 +323,7 @@ class AiChatController extends Controller
     {
         return [
             'status' => 'accepted',
+            'stream_available' => (bool) $result['run']->stream_reply,
             'run_id' => $result['run']->id,
             'session_id' => $result['session']->id,
             'active_branch_id' => $result['branch']->id,

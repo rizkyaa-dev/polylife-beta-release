@@ -42,7 +42,7 @@ final class AiReplyPreview
 
             Cache::put($key, $preview, 120);
             $published = $preview;
-            $nextUpdateAt = $now + 0.5;
+            $nextUpdateAt = $now + 0.12;
         };
     }
 

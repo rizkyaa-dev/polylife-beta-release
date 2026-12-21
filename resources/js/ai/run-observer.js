@@ -1,5 +1,6 @@
 import { getJson } from './transport.js';
 import { terminalRunError } from './turn-recovery.js';
+import { runEvents } from './run-stream.js';
 
 /** Observing a run can fail without failing or cancelling that run. */
 export async function observeAiRun(url, {
@@ -11,8 +12,34 @@ export async function observeAiRun(url, {
     onProgress = () => {},
     onStatus = () => {},
     timeoutMs = 1_020_000,
+    stream = read === getJson ? runEvents : null,
+    signal,
 } = {}) {
     const startedAt = now();
+    while (stream && !hidden() && !signal?.aborted && now() - startedAt < timeoutMs) {
+        let terminal;
+        try {
+            const timeout = AbortSignal.timeout(16_000);
+            const connection = signal ? AbortSignal.any([signal, timeout]) : timeout;
+            for await (const data of stream(url, connection)) {
+                if (data.status !== 'running') {
+                    terminal = data;
+                    break;
+                }
+                onStatus(data);
+                onProgress(data);
+            }
+        } catch {
+            // Older servers, buffering proxies and lost connections fall back to the same run.
+            break;
+        }
+        if (!terminal) continue;
+        await onStatus(terminal);
+        if (terminal.status === 'success') return terminal;
+        if (terminal.status === 'failed') throw terminalRunError(terminal.message || 'Proses AI gagal diselesaikan.');
+        if (terminal.status === 'cancelled') throw terminalRunError(terminal.message || 'Proses AI dihentikan.', true);
+        break;
+    }
     let failures = 0;
     while (now() - startedAt < timeoutMs) {
         let data;
@@ -26,7 +53,7 @@ export async function observeAiRun(url, {
             data = undefined;
             if (++failures >= 3) throw error;
         }
-        if (data) onStatus(data);
+        if (data) await onStatus(data);
         if (data?.status === 'success') return data;
         if (data?.status === 'failed') throw terminalRunError(data.message || 'Proses AI gagal diselesaikan.');
         if (data?.status === 'cancelled') throw terminalRunError(data.message || 'Proses AI dihentikan.', true);

@@ -110,6 +110,48 @@ void main() {
     }
   });
 
+  test(
+    'SSE joins split UTF-8, replaces previews and preserves final data',
+    () async {
+      final bytes = utf8.encode(
+        'data: {"status":"running","partial_reply":"Halo"}\n\n'
+        'data: {"delta":" 🌏"}\n\n'
+        'data: {"partial_reply":"Revisi"}\n\n'
+        'data: {"status":"success","reply":"Final"}\n\n',
+      );
+      final events = await AiChatService.decodeRunEvents(
+        Stream.fromIterable(bytes.map((b) => [b])),
+      ).toList();
+      expect(events[1]['partial_reply'], 'Halo 🌏');
+      expect(events[2]['partial_reply'], 'Revisi');
+      expect(events.last['reply'], 'Final');
+    },
+  );
+
+  test('interrupted SSE continues the same run without resubmitting', () async {
+    final paths = <String>[];
+    final events = await http.runWithClient(
+      () => AiChatService().watchRun(12, stream: true).toList(),
+      () => MockClient((request) async {
+        expect(request.method, 'GET');
+        paths.add(request.url.path);
+        if (paths.length == 1) {
+          expect(request.headers['Accept'], 'text/event-stream');
+          expect(request.headers['Authorization'], isNotEmpty);
+          return http.Response(
+            'data: {"status":"running","partial_reply":"He"}\n\n',
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          );
+        }
+        return http.Response('{"status":"success","reply":"Hello"}', 200);
+      }),
+    );
+    expect(paths, ['/api/v1/ai/runs/12/events', '/api/v1/ai/runs/12']);
+    expect(events.first['partial_reply'], 'He');
+    expect(events.last['reply'], 'Hello');
+  });
+
   test('retries a timed-out submission with the same request ID', () async {
     final payloads = <Map<String, dynamic>>[];
     final accepted = await http.runWithClient(

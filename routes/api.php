@@ -70,6 +70,7 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
                 Route::get('sessions', [AiConversationController::class, 'index'])->name('sessions.index');
                 Route::get('sessions/{session}', [AiConversationController::class, 'show'])->whereNumber('session')->name('sessions.show');
                 Route::get('runs/{run}', [AiRunStatusController::class, 'mobileRunStatus'])->whereNumber('run')->name('runs.show');
+                Route::get('runs/{run}/events', [AiRunStatusController::class, 'mobileEvents'])->whereNumber('run')->name('runs.events');
             });
 
             Route::patch('assistant-settings', [AiAssistantSettingsController::class, 'update'])

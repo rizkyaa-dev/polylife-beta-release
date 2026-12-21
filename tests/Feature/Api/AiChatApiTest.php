@@ -25,6 +25,7 @@ test('mobile ai endpoints require a valid mobile token', function () {
     $this->getJson('/api/v1/ai/sessions/1')->assertUnauthorized();
     $this->postJson('/api/v1/ai/chat')->assertUnauthorized();
     $this->getJson('/api/v1/ai/runs/1')->assertUnauthorized();
+    $this->getJson('/api/v1/ai/runs/1/events')->assertUnauthorized();
 
     $token = User::factory()->create()->createToken('other', ['other'], now()->addDay())->plainTextToken;
     $this->withToken($token)->getJson('/api/v1/ai/sessions')->assertUnauthorized();
@@ -61,6 +62,14 @@ test('a mobile turn is queued once and its reply is available in the session his
     ]);
 
     (new ProcessAiChatRun($runId))->handle(app(AiAgentOrchestrator::class));
+
+    $events = $this->get('/api/v1/ai/runs/'.$runId.'/events?include=process')
+        ->assertOk()->assertHeader('X-Accel-Buffering', 'no')->streamedContent();
+    expect($events)->toStartWith('data: ')->toEndWith("\n\n");
+    $event = json_decode(substr($events, 6), true, flags: JSON_THROW_ON_ERROR);
+    expect($event['reply'])->toBe('Halo dari PolyBot.')
+        ->and($event['status'])->toBe('success')
+        ->and($event)->toHaveKey('process')->not->toHaveKey('reply_html');
 
     $this->getJson('/api/v1/ai/runs/'.$runId)->assertOk()->assertExactJson([
         'status' => 'success', 'run_id' => $runId, 'reply' => 'Halo dari PolyBot.',
@@ -131,10 +140,42 @@ test('a running mobile stream returns a transient preview only to its owner', fu
     $this->getJson($url)->assertAccepted()->assertJsonPath('partial_reply', "Ini jawaban.\n");
     Auth::forgetGuards();
     $this->withToken(aiMobileToken(User::factory()->create()))->getJson($url)->assertNotFound();
+    $this->getJson($url.'/events')->assertNotFound();
 
     $preview(null);
     Auth::forgetGuards();
     $this->withToken($ownerToken)->getJson($url)->assertAccepted()->assertJsonMissingPath('partial_reply');
+});
+
+test('web events send incremental text and finish with the same rendered message as polling', function () {
+    Queue::fake();
+    $client = new MockLlmClient;
+    $client->queueResponse(new LlmResponse(content: 'Halo 🌏', toolCalls: []));
+    $this->app->instance(LlmClientInterface::class, $client);
+    $accepted = $this->actingAs(User::factory()->create())->postJson(route('ai.chat'), [
+        'message' => 'Halo', 'request_id' => (string) Str::uuid(), 'stream_reply' => true,
+    ])->assertAccepted()->assertJsonPath('stream_available', true);
+    $run = AiChatRun::findOrFail($accepted->json('run_id'));
+    AiReplyPreview::observer($run, $run->attempts)('Halo');
+    // Advance the simulated worker after each preview read, in the same in-memory database.
+    Illuminate\Support\Facades\Event::listen(Illuminate\Cache\Events\CacheHit::class, function ($event) use ($run) {
+        if (!str_ends_with($event->key, ':reply-preview')) {
+            return;
+        }
+        if ($event->value === 'Halo') {
+            AiReplyPreview::observer($run, $run->attempts)('Halo 🌏');
+        } else {
+            Illuminate\Support\Facades\Cache::forget($event->key);
+            (new ProcessAiChatRun($run->id))->handle(app(AiAgentOrchestrator::class));
+        }
+    });
+    $response = $this->get(route('ai.runs.events', $run))->assertOk();
+    $events = collect(explode("\n\n", trim($response->streamedContent())))
+        ->map(fn ($line) => json_decode(substr($line, 6), true, flags: JSON_THROW_ON_ERROR));
+    expect($events->first()['partial_reply'])->toBe('Halo')
+        ->and($events[1]['delta'])->toBe(' 🌏')
+        ->and($events->last()['status'])->toBe('success')
+        ->and($events->last()['reply_html'])->toBe($this->getJson(route('ai.runs.show', $run))->json('reply_html'));
 });
 
 test('web chat can opt in and keeps streaming previews private and out of cache', function () {
@@ -152,7 +193,11 @@ test('web chat can opt in and keeps streaming previews private and out of cache'
     $url = route('ai.runs.show', $run->id);
     $response = $this->getJson($url)->assertAccepted()->assertJsonPath('partial_reply', 'Jawaban sedang ditulis');
     expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+    $this->postJson(route('ai.runs.cancel', $run))->assertOk();
+    $events = $this->get($url.'/events')->assertOk()->streamedContent();
+    expect(json_decode(substr($events, 6), true)['status'])->toBe('cancelled');
     $this->actingAs(User::factory()->create())->getJson($url)->assertNotFound();
+    $this->getJson($url.'/events')->assertNotFound();
 });
 
 test('reply preview preserves inline backticks, hides fenced blocks by default, and streams fences when allowed', function () {

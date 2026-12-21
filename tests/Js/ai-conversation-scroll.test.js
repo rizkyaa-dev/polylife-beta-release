@@ -243,10 +243,14 @@ function workspaceHarness(t, responseMode = 'default') {
     const source = readFileSync(new URL('../../resources/js/ai/workspace.js', import.meta.url), 'utf8');
     const workspace = source.slice(source.indexOf('function initWorkspace('), source.indexOf('\nfunction appendProcess('));
     const context = vm.createContext({
+        createTurnNavigator: () => ({ refresh() {} }), triggerComposerIntroGlow() {},
+        replyAnimator: render => ({ update: render, clear() {} }),
         root, createConversationScroller, PendingAiTurn, PendingAiTurns, isDefinitiveFailure, URL,
         document: { querySelectorAll: () => [] },
         window: { matchMedia: () => ({ matches: false }), history: { replaceState() {} } },
-        initHistory: () => ({ update() {} }), initThinkingControl() {}, initSettingsEffortSlider() {}, initModeControl,
+        initHistory: () => ({ update() {} }), initThinkingControl: () => ({
+            getValue: () => null, markSubmitted() {}, confirmSubmitted() {}, restorePending() {},
+        }), initSettingsEffortSlider() {}, initModeControl,
         initTokenCounter: () => ({ update() {}, updateDraft() {} }), renderMessageMath: async () => {},
         initMessageInteractions() {}, initEarlierMessages() {}, initProposals() {}, initCodeArtifacts() {}, appendProcess() {},
         createRequestId: () => 'scroll-test', setMessageIdentity() {},

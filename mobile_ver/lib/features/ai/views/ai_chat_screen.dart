@@ -29,6 +29,8 @@ class _AiChatScreenState extends State<AiChatScreen>
   final _focus = FocusNode();
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  Timer? _previewTimer;
+  String? _previewTarget;
   final _stageKey = GlobalKey();
   final Map<int, GlobalKey> _turnKeys = {};
   final Set<int> _expandedProcessKeys = {};
@@ -72,6 +74,7 @@ class _AiChatScreenState extends State<AiChatScreen>
 
   @override
   void dispose() {
+    _previewTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _thinkingSync.removeListener(_handleThinkingSyncUpdate);
     unawaited(_thinkingSync.flushOnDispose());
@@ -90,9 +93,9 @@ class _AiChatScreenState extends State<AiChatScreen>
     if (nextError == _lastThinkingError) return;
     _lastThinkingError = nextError;
     if (!mounted || nextError == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(nextError)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(nextError)));
   }
 
   Future<void> _loadInitialWorkspace() async {
@@ -221,6 +224,32 @@ class _AiChatScreenState extends State<AiChatScreen>
     return turns;
   }
 
+  void _showPreview(String? target, {bool animate = true}) {
+    if (target == _previewTarget) return;
+    _previewTarget = target;
+    _previewTimer?.cancel();
+    if (target == null || !animate || MediaQuery.disableAnimationsOf(context)) {
+      _partialReplyNotifier.value = target;
+      return;
+    }
+    var shown = _partialReplyNotifier.value ?? '';
+    if (!target.startsWith(shown)) shown = '';
+    var remaining = target.substring(shown.length).characters;
+    void advance() {
+      final follow = _nearEnd && !_autoFollowPaused;
+      final count = (remaining.length / 3).ceil();
+      shown += remaining.take(count).toString();
+      remaining = remaining.skip(count);
+      _partialReplyNotifier.value = shown;
+      if (follow) _scrollToEnd();
+      if (remaining.isNotEmpty) {
+        _previewTimer = Timer(const Duration(milliseconds: 24), advance);
+      }
+    }
+
+    advance();
+  }
+
   Future<void> _send() async {
     final prompt = _input.text.trim();
     if (prompt.isEmpty || _sending || _loading || _deletingSession) return;
@@ -239,11 +268,7 @@ class _AiChatScreenState extends State<AiChatScreen>
       _error = null;
       _errorNeedsUpgrade = false;
       _messages.add(
-        AiChatMessage(
-          role: 'user',
-          content: prompt,
-          createdAt: DateTime.now(),
-        ),
+        AiChatMessage(role: 'user', content: prompt, createdAt: DateTime.now()),
       );
     });
     _scrollToEnd();
@@ -265,21 +290,11 @@ class _AiChatScreenState extends State<AiChatScreen>
         throw Exception('AI tidak mengembalikan status proses.');
       }
       Map<String, dynamic> result = const {};
-      var transientErrors = 0;
-      for (var attempt = 0; attempt < 360; attempt++) {
-        final delayMs = attempt < 15 ? 1000 : 1500;
-        await Future<void>.delayed(Duration(milliseconds: delayMs));
-        if (!mounted) return;
-        try {
-          result = await _service.run(runId);
-          transientErrors = 0;
-        } catch (error) {
-          transientErrors++;
-          if (transientErrors >= 3) {
-            rethrow;
-          }
-          continue;
-        }
+      await for (final status in _service.watchRun(
+        runId,
+        stream: accepted['stream_available'] == true,
+      )) {
+        result = status;
         if (!mounted) return;
         if (result['status'] == 'success') break;
         if (result['status'] == 'failed' || result['status'] == 'cancelled') {
@@ -295,22 +310,37 @@ class _AiChatScreenState extends State<AiChatScreen>
             ? partial
             : null;
         final processChanged = liveProcess != _liveProcessNotifier.value;
-        final previewChanged = preview != _partialReplyNotifier.value;
+        final previewChanged = preview != _previewTarget;
         if (processChanged || previewChanged) {
           final follow = _nearEnd && !_autoFollowPaused;
           _liveProcessNotifier.value = liveProcess;
-          _partialReplyNotifier.value = preview;
-          if (follow) _scrollToEnd();
+          final animate =
+              accepted['stream_available'] == true && partial == preview;
+          _showPreview(preview, animate: animate);
+          if (follow && (!previewChanged || !animate)) _scrollToEnd();
         }
       }
+      if (!mounted) return;
       if (result['status'] != 'success') {
         throw Exception('Respons AI belum selesai. Coba buka percakapan lagi.');
       }
-      if (!mounted) return;
+      final reply = result['reply'];
+      if (accepted['stream_available'] == true &&
+          _previewTarget == null &&
+          reply is String &&
+          reply.isNotEmpty &&
+          reply.length < 2000 &&
+          !reply.contains('```') &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        _showPreview(reply);
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        if (!mounted) return;
+      }
       final follow = _nearEnd && !_autoFollowPaused;
       final finalProcess =
-          AiRunProcess.tryParse(result['process']) ?? _liveProcessNotifier.value;
-      _partialReplyNotifier.value = null;
+          AiRunProcess.tryParse(result['process']) ??
+          _liveProcessNotifier.value;
+      _showPreview(null);
       _liveProcessNotifier.value = null;
       setState(() {
         final replyIndex = _messages.length;
@@ -349,7 +379,7 @@ class _AiChatScreenState extends State<AiChatScreen>
       });
     } finally {
       if (mounted && _sending) {
-        _partialReplyNotifier.value = null;
+        _showPreview(null);
         _liveProcessNotifier.value = null;
         setState(() {
           _sending = false;
@@ -561,8 +591,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                                     valueListenable: _partialReplyNotifier,
                                     builder: (_, partial, _) =>
                                         ValueListenableBuilder<AiRunProcess?>(
-                                          valueListenable:
-                                              _liveProcessNotifier,
+                                          valueListenable: _liveProcessNotifier,
                                           builder: (_, liveProcess, _) =>
                                               AiChatReply(
                                                 text: partial,
@@ -596,8 +625,8 @@ class _AiChatScreenState extends State<AiChatScreen>
                                   text: message.content,
                                   process: message.process,
                                   assistantName: _assistantName,
-                                  processInitiallyExpanded:
-                                      _expandedProcessKeys.contains(index),
+                                  processInitiallyExpanded: _expandedProcessKeys
+                                      .contains(index),
                                   onProcessExpandedChanged: (expanded) {
                                     setState(() {
                                       if (expanded) {

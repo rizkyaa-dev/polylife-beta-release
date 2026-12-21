@@ -59,12 +59,13 @@ Hasil:
             <div class="ai-user-message-content" data-ai-user-content>
                 <div class="ai-message-text" data-message-text>{{ $message->content }}</div>
                 <form class="ai-message-edit-form" data-ai-edit-form hidden>
-                    <label class="sr-only" for="ai-edit-{{ $message->id ?? 'template' }}">Edit pesan</label>
-                    <textarea id="ai-edit-{{ $message->id ?? 'template' }}" maxlength="{{ \App\Services\Ai\AiMessageLimits::MAX_CHARACTERS }}" rows="2" data-ai-edit-input>{{ $message->content }}</textarea>
+                    <label for="ai-edit-{{ $message->id ?? 'template' }}"><x-ai.icon name="rename" /> Edit pesan</label>
+                    <textarea id="ai-edit-{{ $message->id ?? 'template' }}" maxlength="{{ \App\Services\Ai\AiMessageLimits::MAX_CHARACTERS }}" rows="1" required data-ai-edit-input>{{ $message->content }}</textarea>
                     <p class="ai-message-edit-error" data-ai-edit-error hidden role="alert"></p>
                     <div class="ai-message-edit-actions">
+                        <span class="ai-edit-hint">Shift + Enter untuk baris baru</span>
                         <button type="button" class="ai-button ai-button-quiet" data-ai-edit-cancel>Batal</button>
-                        <button type="submit" class="ai-button ai-button-primary" data-ai-edit-save>Simpan & kirim ulang</button>
+                        <button type="submit" class="ai-button ai-button-primary" data-ai-edit-save>Kirim ulang <x-ai.icon name="send" /></button>
                     </div>
                 </form>
             </div>
