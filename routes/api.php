@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\MidtransWebhookController;
 use App\Http\Controllers\Api\CatatanController;
 use App\Http\Controllers\Api\JadwalController;
 use App\Http\Controllers\Api\KeuanganController;
+use App\Http\Controllers\Api\MobilePushDeviceController;
 use App\Http\Controllers\Api\PengumumanController;
 use App\Http\Controllers\Api\ProfileAvatarController;
 use App\Http\Controllers\Api\ProfileController;
@@ -43,6 +44,8 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
         Route::get('auth/me', [AuthController::class, 'me'])->name('api.v1.auth.me');
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('api.v1.auth.logout');
         Route::post('auth/logout-all', [AuthController::class, 'logoutAll'])->name('api.v1.auth.logout-all');
+        Route::put('push/device', MobilePushDeviceController::class)
+            ->middleware('throttle:30,1')->name('api.v1.push.device');
         Route::patch('profile', [ProfileController::class, 'update'])->middleware($userWriteMiddleware)->name('api.v1.profile.update');
         Route::patch('profile/password', [ProfileController::class, 'updatePassword'])->middleware($userWriteMiddleware)->name('api.v1.profile.password.update');
         Route::delete('profile/account', [ProfileController::class, 'deleteAccount'])->middleware($userWriteMiddleware)->name('api.v1.profile.account.destroy');

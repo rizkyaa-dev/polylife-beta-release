@@ -46,5 +46,9 @@ class DispatchAffiliationBroadcastPushJob implements ShouldQueue
         }
 
         $service->dispatchForBroadcast($broadcast);
+
+        if (config('services.fcm.project_id')) {
+            SendCampusAnnouncementPush::dispatch($broadcast->id)->afterCommit();
+        }
     }
 }
