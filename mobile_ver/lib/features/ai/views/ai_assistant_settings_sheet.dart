@@ -314,7 +314,7 @@ class _AiAssistantSettingsSheetState extends State<AiAssistantSettingsSheet> {
                   enabled: !_saving,
                   minLines: 3,
                   maxLines: 5,
-                  maxLength: 1000,
+                  maxLength: 2500,
                   decoration: _decoration(
                     context,
                     hint: 'Misalnya, jawab singkat dalam bahasa Indonesia.',

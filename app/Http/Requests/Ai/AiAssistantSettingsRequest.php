@@ -19,7 +19,7 @@ final class AiAssistantSettingsRequest extends FormRequest
             'assistant_name' => [...$presence, 'string', 'max:50'],
             'personality_tone' => [...$presence, 'in:friendly_peer,casual,formal,strict_coach'],
             'thinking_effort' => [...$presence, Rule::enum(ThinkingEffort::class)],
-            'custom_instructions' => ['nullable', 'string', 'max:1000'],
+            'custom_instructions' => ['nullable', 'string', 'max:2500'],
         ];
     }
 

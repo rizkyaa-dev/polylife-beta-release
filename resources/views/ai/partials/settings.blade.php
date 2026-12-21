@@ -62,7 +62,7 @@
             <input type="hidden" name="thinking_effort" value="{{ $activeThinkingEffort->value }}">
         @endif
         <label for="ai-instructions">Instruksi tambahan <span>(opsional)</span></label>
-        <textarea id="ai-instructions" name="custom_instructions" rows="3" maxlength="1000" placeholder="Misalnya, jawab singkat dan gunakan bahasa Indonesia.">{{ old('custom_instructions', $assistant->custom_instructions) }}</textarea>
+        <textarea id="ai-instructions" name="custom_instructions" rows="3" maxlength="2500" placeholder="Misalnya, jawab singkat dan gunakan bahasa Indonesia.">{{ old('custom_instructions', $assistant->custom_instructions) }}</textarea>
         <div class="ai-settings-actions">
             <button type="button" class="ai-button ai-button-quiet" data-ai-settings-close>Batal</button>
             <button type="submit" class="ai-button ai-button-primary">Simpan pengaturan</button>

@@ -168,4 +168,20 @@ class MobileAiAssistantSettingsTest extends TestCase
             'thinking_effort' => 'max',
         ]);
     }
+
+    public function test_custom_instructions_allows_up_to_2500_characters_and_rejects_above(): void
+    {
+        $user = User::factory()->create();
+        $token = $user->createToken('mobile-test', [AuthController::MOBILE_API_ABILITY], now()->addHour())->plainTextToken;
+        $update = route('api.v1.ai.assistant-settings.update');
+
+        $validInstructions = str_repeat('a', 2500);
+        $this->withToken($token)->patchJson($update, [
+            'custom_instructions' => $validInstructions,
+        ])->assertOk()->assertJsonPath('custom_instructions', $validInstructions);
+
+        $this->withToken($token)->patchJson($update, [
+            'custom_instructions' => str_repeat('a', 2501),
+        ])->assertUnprocessable()->assertJsonValidationErrors('custom_instructions');
+    }
 }
