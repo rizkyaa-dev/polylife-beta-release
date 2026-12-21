@@ -98,7 +98,7 @@ final class AiScienceDelegation
         $tier2Enabled = (bool) config('ai_science.tier2.enabled', false);
         $tier0Enabled = (bool) config('ai_science.tier0.enabled', false);
         $routing = $tier2Enabled
-            ? "\n[SCIENCE COMPUTATION POLICY]\nAll requested numerical calculations must use delegate_science_problem. Server scientific sandbox is available for symbolic, numeric, optimization, and dimensional problems; client scripts remain available when appropriate.\n"
+            ? "\n[SCIENCE COMPUTATION POLICY]\nAll requested numerical calculations must use delegate_science_problem. Pass python_code (with optional variables) for symbolic, numeric, optimization, and dimensional problems in the server scientific sandbox; client scripts remain available only as fallback.\n"
             : "\n[LOCAL-ONLY COMPUTATION POLICY]\nAll requested numerical calculations, including simple arithmetic, must use delegate_science_problem and run only in an isolated sandbox. Do not calculate answers yourself. If computation is unavailable, refuses, times out or lacks data, explain that no calculation occurred; do not invent values. Explain concepts without a tool when no calculation is requested. Direct clarification of missing data is allowed without computation. Preserve requested output names in the brief. Route separate software deliverables under the rules below.\n";
         if ($tier0Enabled) {
             $routing .= "For direct scalar arithmetic, physical formulas, or unit conversions, supply `expression` (and optional `variables`/`target_unit`) for fast Tier 0 evaluation.\n";
@@ -107,7 +107,7 @@ final class AiScienceDelegation
             ? "\nClient scripts execute automatically under application policy without a confirmation click. Do not ask the user to approve, click run or execute code themselves. After successful receipt, answer concisely. Do not describe a planner proposal as completed execution. If computation fails, report that failure rather than implying the user forgot to click.\n"
             : "\nClient scripts require a per-program confirmation in the application. Do not claim execution before receipt.\n";
 
-        return $routing."\n".ScienceTaskPolicy::mainInstruction()."\n".<<<'PROMPT'
+        return $routing."\n".ScienceTaskPolicy::mainInstruction($tier0Enabled, $tier2Enabled)."\n".<<<'PROMPT'
 [SCIENCE DELEGATION]
 For scientific modeling or nontrivial numerical calculations, call delegate_science_problem. Concepts alone do not require delegation.
 For complex multi-part questions, actively seek useful partial computations and requested parametric/symbolic formulations instead of an all-or-nothing refusal; do not silently simplify a mandatory full/nonideal model or promise unsupported solvers merely after data is supplied.
@@ -120,7 +120,10 @@ PROMPT."\n".$this->evidenceRules()."\n".$this->presentationInstruction();
     {
         [$routing, $execution] = $this->routingPolicy(compact: false);
 
-        return "\n[SCIENCE DELEGATION]\n{$routing}\n{$execution}\n".ScienceTaskPolicy::mainInstruction()."\n".<<<'PROMPT'
+        return "\n[SCIENCE DELEGATION]\n{$routing}\n{$execution}\n".ScienceTaskPolicy::mainInstruction(
+            (bool) config('ai_science.tier0.enabled', false),
+            (bool) config('ai_science.tier2.enabled', false),
+        )."\n".<<<'PROMPT'
 Run scientific simulations through delegate_science_problem. Only delegate coding afterwards for a separately requested software artifact; pass science_step_id when a reusable scientific contract is available. General software/UI and elementary utility calculator apps (BMI, loan, conversion, tips) go directly to delegate_code_generation. Each delegation must be the only call in its response.
 Seek independent partial computations and requested parametric/symbolic formulations when numeric properties are missing. Do not silently simplify a full/nonideal model or promise unsupported solvers. Distinguish missing values from definitions/units/conditions and use facts already supplied. Never claim computed/verified answers without executed result. Never claim independent verification of client-reported values. Preserve actual partial scope.
 PROMPT;
@@ -173,13 +176,13 @@ PROMPT;
         $tier0Enabled = (bool) config('ai_science.tier0.enabled', false);
         $routing = $tier2Enabled
             ? ($compact
-                ? 'Numerical/symbolic calculations use delegate_science_problem. Do not call for concepts, capability questions, commentary, or already-computed results unless asked to compute or recompute.'
-                : 'Numerical/symbolic calculations require delegate_science_problem. Concepts alone need no tool.')
+                ? 'Numerical/symbolic calculations use delegate_science_problem (alone, never parallel). Pass python_code assigning result={"values":{...}} (or def compute(inputs)) for >=2 outputs or symbolic/ODE/LP/stats/graph work. Do not call for concepts, capability questions, commentary, or already-computed results unless asked to compute or recompute.'
+                : 'Numerical/symbolic calculations require delegate_science_problem (alone, never parallel). Pass python_code assigning result={"values":{...}} (or def compute(inputs)) for >=2 outputs or symbolic/ODE/LP/stats/graph work. Concepts alone need no tool.')
             : ($compact
                 ? 'All requested numerical answers require delegate_science_problem through isolated sandbox computation. Do not substitute manual calculations. Do not call for concepts, capability questions, clarification, commentary, or already-computed results unless the user explicitly asks to compute or recompute.'
                 : 'All requested numerical answers, including arithmetic, require delegate_science_problem through isolated sandbox computation. Do not substitute manual calculations. Concepts and clarification need no computation.');
         if ($tier0Enabled) {
-            $routing .= ' Use expression/target_unit for direct formulas or unit conversions.';
+            $routing .= ' Use expression/target_unit only for a single scalar formula or unit conversion (no = or ;).';
         }
 
         $execution = config('services.ai_science_client_auto_execute', true)
@@ -216,17 +219,40 @@ PROMPT;
                     : 'Empty [] unless the user explicitly supplied exact output keys. Nonempty keys must occur verbatim in the original problem; never invent output names.',
             ],
         ];
-        if ((bool) config('ai_science.tier0.enabled', false)) {
-            $properties['expression'] = $field(['type' => 'string', 'minLength' => 1, 'maxLength' => 512],
-                'Optional direct mathematical/unit expression (e.g. "0.5 * 2 kg * (10 m/s)^2 to kJ") for fast Tier 0 evaluation.');
-            $properties['variables'] = $field(['type' => 'object'], 'Optional variable bindings for Tier 0 expression evaluation.');
-            $properties['target_unit'] = $field(['type' => 'string', 'maxLength' => 64], 'Optional target unit for Tier 0 conversion.');
+        $tier0Enabled = (bool) config('ai_science.tier0.enabled', false);
+        $tier2Enabled = (bool) config('ai_science.tier2.enabled', false);
+
+        if ($tier0Enabled) {
+            $properties['expression'] = [
+                'type' => 'string', 'minLength' => 1, 'maxLength' => 512,
+                'description' => $compact
+                    ? 'Single scalar/unit expression only (no = or ;), e.g. "0.5 * 2 kg * (10 m/s)^2".'
+                    : 'Optional single mathematical/unit expression (no = or ;, e.g. "0.5 * 2 kg * (10 m/s)^2 to kJ") for fast Tier 0 evaluation.',
+            ];
+            $properties['target_unit'] = [
+                'type' => 'string', 'maxLength' => 64,
+                'description' => $compact
+                    ? 'Single target unit matching expression dimension; omit if dimensionless.'
+                    : 'Optional single target unit matching expression dimension for Tier 0 conversion; omit if dimensionless.',
+            ];
         }
-        if ((bool) config('ai_science.tier2.enabled', false)) {
-            $properties['python_code'] = $field(['type' => 'string', 'maxLength' => 32000],
-                'Optional Python scientific script defining compute(inputs) or result for isolated Tier 2 sandbox (NumPy/SciPy/SymPy/Pint/CVXPY).');
+        if ($tier2Enabled) {
+            $properties['python_code'] = [
+                'type' => 'string', 'maxLength' => 32000,
+                'description' => $compact
+                    ? 'Python script (preloaded: np, scipy, sp, pint/ureg, cp, pd, sm, mp, nx). Assign result={"values":{...}} or def compute(inputs): return {"values":{...}}.'
+                    : 'Optional Python scientific script (preloaded: np, scipy, sp, pint/ureg, cp, pd, sm, mp, nx) defining compute(inputs) or assigning result={"values":{...}} for isolated Tier 2 sandbox.',
+            ];
             $properties['tier_hint'] = $field(['type' => 'string', 'enum' => ['auto', 'expression', 'light', 'heavy']],
                 'Optional execution tier hint.');
+        }
+        if ($tier0Enabled || $tier2Enabled) {
+            $properties['variables'] = [
+                'type' => 'object',
+                'description' => $compact
+                    ? 'Optional key->value map for Tier 0 variables or Tier 2 inputs.'
+                    : 'Optional variable bindings passed to Tier 0 expression evaluation or as inputs in Tier 2 Python sandbox.',
+            ];
         }
 
         return [

@@ -342,10 +342,34 @@ final class AiToolCallDispatcher
                     'status' => 'unsupported',
                     'result' => null,
                     'model_verification' => 'unverified',
-                    'model' => 'No compatible scientific execution tier is enabled for this request; no server fallback is permitted.',
+                    'model' => $this->tier2Sandbox->isEnabled() && trim((string) ($scienceRequest['python_code'] ?? '')) === ''
+                        ? 'No compatible execution tier matched this brief. Supply python_code for the Tier 2 sandbox'.($this->tier0Runner->isEnabled() ? ' or expression for fast Tier 0 evaluation.' : '.')
+                        : 'No compatible scientific execution tier is enabled for this request; no server fallback is permitted.',
                 ],
             };
             $this->runtime->ensureRunIsActive($state->run, $state->expectedAttempt);
+
+            $canFallbackToClient = (bool) config('ai_science.routing.fallback_to_client_script', true)
+                && (bool) $state->run->science_client
+                && (bool) config('services.ai_science_browser_enabled', false)
+                && (bool) config('services.ai_science_dynamic_enabled', false);
+
+            if ($selectedTier === ScienceExecutionTier::Tier2Sandbox
+                && ($result['status'] ?? null) === 'unsupported'
+                && str_contains(strtolower((string) ($result['error'] ?? '')), 'unreachable')
+                && $canFallbackToClient) {
+                $fallbackPlan = $this->runtime->performModelCall(
+                    $toolStep,
+                    fn () => $this->clientComputation->plan($scienceRequest, [
+                        'status' => 'unsupported',
+                        'model' => 'Tier 2 Python scientific sandbox is temporarily unreachable. Prepare the requested computation directly for the isolated client JavaScript sandbox, or clarify/refuse if unsuitable.',
+                        'capability_gaps' => ['tier2_sandbox_unreachable'],
+                    ], $scienceOptions)
+                );
+                $fallbackPlan['routing_reason'] = 'tier2_sandbox_unreachable';
+                $result = $fallbackPlan;
+                $this->runtime->ensureRunIsActive($state->run, $state->expectedAttempt);
+            }
 
             if ($state->run->science_client && $result['status'] === 'ready') {
                 $this->scienceBroker->suspend(

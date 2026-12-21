@@ -423,4 +423,66 @@ class AiClientComputationTest extends TestCase
         $this->assertStringContainsString('client-reported only', $second['context']);
         $this->assertStringContainsString('3', $second['context']);
     }
+
+    public function test_tier2_unreachable_falls_back_to_client_script_when_browser_available(): void
+    {
+        Queue::fake();
+        \Illuminate\Support\Facades\Http::fake([
+            'http://science-sandbox:8090/execute' => fn () => throw new \Illuminate\Http\Client\ConnectionException('Connection refused'),
+        ]);
+        config([
+            'services.ai_science_browser_enabled' => true,
+            'services.ai_science_dynamic_enabled' => true,
+            'ai_science.tier0.enabled' => false,
+            'ai_science.tier1.enabled' => false,
+            'ai_science.tier2.enabled' => true,
+            'ai_science.tier2.url' => 'http://science-sandbox:8090',
+            'ai_science.tier2.token' => 'test-secret',
+            'ai_science.routing.fallback_to_client_script' => true,
+            'services.ai_queue_connection' => 'database',
+        ]);
+
+        $user = User::factory()->create(['account_status' => 'active', 'role' => 'user', 'email_verified_at' => now()]);
+        UserAiAssistant::create(['user_id' => $user->id, 'assistant_name' => 'Test', 'personality_tone' => 'friendly_peer', 'thinking_effort' => 'low']);
+
+        $client = new class implements LlmClientInterface
+        {
+            public array $requests = [];
+
+            public function chat(array $messages, array $tools = [], ?string $systemInstruction = null, ?LlmRequestOptions $options = null): LlmResponse
+            {
+                $this->requests[] = compact('messages', 'tools', 'systemInstruction');
+                if (count($this->requests) === 1) {
+                    return new LlmResponse(null, [new LlmToolCall('t2_call', 'delegate_science_problem', [
+                        'problem' => 'Compute 2 + 2.',
+                        'python_code' => 'result = {"values": {"value": 4}}',
+                    ])], usage: new LlmTokenUsage(50, 10, 60));
+                }
+
+                return new LlmResponse(json_encode([
+                    'status' => 'ready',
+                    'task_label' => 'Menghitung penjumlahan',
+                    'model' => 'Simple arithmetic fallback.',
+                    'assumptions' => [],
+                    'units' => [],
+                    'program' => [
+                        'source' => 'function compute(i){return {values:{value:2+2},checks:[{name:"ok",passed:true}]}}',
+                        'inputs' => [],
+                        'checks' => ['ok'],
+                    ],
+                ]), usage: new LlmTokenUsage(80, 20, 100));
+            }
+        };
+        $this->app->instance(LlmClientInterface::class, $client);
+
+        $orchestrator = app(AiAgentOrchestrator::class);
+        $turn = $orchestrator->enqueue($user, 'Hitung 2 + 2.', requestId: (string) Str::uuid(), scienceClient: true, responseMode: ResponseMode::Eco);
+        $processed = $orchestrator->processRun($turn['run']->id);
+
+        $this->assertSame('awaiting_science', $processed['phase']);
+        $this->assertCount(2, $client->requests);
+        $ticket = AiScienceExecution::firstOrFail();
+        $this->assertSame('tier2_sandbox_unreachable', $ticket->private_payload['plan']['routing_reason']);
+        $this->assertSame('client_script', $ticket->private_payload['plan']['execution_mode']);
+    }
 }

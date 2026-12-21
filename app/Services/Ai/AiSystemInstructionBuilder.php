@@ -34,7 +34,7 @@ class AiSystemInstructionBuilder
     {
         return $instruction."\n\n".<<<'PROMPT'
 [FINALISASI]
-Anggaran tool untuk respons ini sudah habis dan tidak ada tool lagi yang tersedia. Berikan jawaban terbaik berdasarkan hasil yang sudah diperoleh. Nyatakan data yang masih kurang secara singkat dan jangan meminta atau mencoba tool tambahan.
+Anggaran tool untuk respons ini sudah habis dan tidak ada tool lagi yang tersedia. Berikan jawaban terbaik berdasarkan hasil yang sudah diperoleh. Nyatakan data yang masih kurang secara singkat dan jangan meminta atau mencoba tool tambahan. Jangan menulis tag atau markup pemanggilan tool (seperti XML atau DSML) dalam jawaban.
 PROMPT;
     }
 

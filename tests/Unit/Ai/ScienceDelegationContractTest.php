@@ -59,14 +59,21 @@ class ScienceDelegationContractTest extends TestCase
 
     public function test_both_modes_publish_the_same_brief_ownership_contract(): void
     {
-        $delegation = new AiScienceDelegation;
-        foreach ([$delegation->instruction(), $delegation->ecoInstruction()] as $instruction) {
-            $this->assertSame(1, substr_count($instruction, '[SCOPE-ONLY SCIENCE BRIEF]'));
-            $this->assertStringContainsString('the science agent derives equations', $instruction);
-            $this->assertStringContainsString('never force a script count', $instruction);
+        $origTier0 = config('ai_science.tier0.enabled');
+        $origTier2 = config('ai_science.tier2.enabled');
+        config(['ai_science.tier0.enabled' => false, 'ai_science.tier2.enabled' => false]);
+        try {
+            $delegation = new AiScienceDelegation;
+            foreach ([$delegation->instruction(), $delegation->ecoInstruction()] as $instruction) {
+                $this->assertSame(1, substr_count($instruction, '[SCOPE-ONLY SCIENCE BRIEF]'));
+                $this->assertStringContainsString('the science agent derives equations', $instruction);
+                $this->assertStringContainsString('never force a script count', $instruction);
+            }
+            $schema = $delegation->declaration()['parameters'];
+            $this->assertStringContainsString('never invent output names', $schema['properties']['output_names']['description']);
+        } finally {
+            config(['ai_science.tier0.enabled' => $origTier0, 'ai_science.tier2.enabled' => $origTier2]);
         }
-        $schema = $delegation->declaration()['parameters'];
-        $this->assertStringContainsString('never invent output names', $schema['properties']['output_names']['description']);
     }
 
     public function test_follow_up_keeps_output_names_from_authenticated_prior_user_messages(): void
@@ -150,6 +157,51 @@ class ScienceDelegationContractTest extends TestCase
             $this->assertStringContainsString('already-computed results', $tier2Compact);
         } finally {
             config(['ai_science.tier2.enabled' => $originalTier2]);
+        }
+    }
+
+    public function test_enabled_server_tiers_expose_variables_and_align_execution_instructions(): void
+    {
+        $delegation = new AiScienceDelegation;
+        $origTier0 = config('ai_science.tier0.enabled');
+        $origTier2 = config('ai_science.tier2.enabled');
+
+        try {
+            config(['ai_science.tier0.enabled' => false, 'ai_science.tier2.enabled' => true]);
+            foreach ([$delegation->declaration()['parameters']['properties'], $delegation->compactDeclaration()['parameters']['properties']] as $props) {
+                $this->assertArrayHasKey('python_code', $props);
+                $this->assertArrayHasKey('tier_hint', $props);
+                $this->assertArrayHasKey('variables', $props);
+                $this->assertArrayNotHasKey('expression', $props);
+                $this->assertArrayNotHasKey('target_unit', $props);
+            }
+            foreach ([$delegation->instruction(), $delegation->ecoInstruction()] as $instruction) {
+                $this->assertStringContainsString('[SCIENCE EXECUTION BRIEF]', $instruction);
+                $this->assertStringContainsString('python_code', $instruction);
+                $this->assertStringNotContainsString('Do not prescribe a derived model', $instruction);
+            }
+
+            config(['ai_science.tier0.enabled' => true, 'ai_science.tier2.enabled' => false]);
+            $tier0Props = $delegation->declaration()['parameters']['properties'];
+            $this->assertArrayHasKey('expression', $tier0Props);
+            $this->assertArrayHasKey('target_unit', $tier0Props);
+            $this->assertArrayHasKey('variables', $tier0Props);
+            $this->assertArrayNotHasKey('python_code', $tier0Props);
+            $this->assertStringContainsString('supply expression', $delegation->instruction());
+
+            config(['ai_science.tier0.enabled' => true, 'ai_science.tier2.enabled' => true]);
+            $bothProps = $delegation->declaration()['parameters']['properties'];
+            foreach (['expression', 'target_unit', 'python_code', 'tier_hint', 'variables'] as $key) {
+                $this->assertArrayHasKey($key, $bothProps);
+            }
+            $compactBothProps = $delegation->compactDeclaration()['parameters']['properties'];
+            $this->assertStringContainsString('result=', $compactBothProps['python_code']['description']);
+            $this->assertStringContainsString('compute(inputs)', $compactBothProps['python_code']['description']);
+            $this->assertStringContainsString('no = or ;', $compactBothProps['expression']['description']);
+            $this->assertNotEmpty($compactBothProps['target_unit']['description'] ?? null);
+            $this->assertNotEmpty($compactBothProps['variables']['description'] ?? null);
+        } finally {
+            config(['ai_science.tier0.enabled' => $origTier0, 'ai_science.tier2.enabled' => $origTier2]);
         }
     }
 }

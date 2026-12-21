@@ -80,7 +80,7 @@ class ConversationContextAssembler
         $used = 0;
         foreach ($messages->reverse() as $message) {
             $role = $message->role === 'assistant' ? 'Asisten' : 'Pengguna';
-            $excerpt = mb_substr(trim((string) $message->content), 0, 1200);
+            $excerpt = mb_substr(trim(\App\Services\Ai\Support\DsmlSanitizer::strip((string) $message->content)), 0, 1200);
             $line = "[{$role}] {$excerpt}";
             if ($used + mb_strlen($line) > $digestBudget) {
                 break;
@@ -100,7 +100,9 @@ class ConversationContextAssembler
     {
         return new LlmMessage(
             role: $message->role,
-            content: $message->content,
+            content: $message->role === 'assistant'
+                ? \App\Services\Ai\Support\DsmlSanitizer::strip($message->content)
+                : $message->content,
             reasoningContent: $message->reasoning_content
         );
     }
@@ -113,7 +115,9 @@ class ConversationContextAssembler
 
     private function toBudgetedLlmMessage(AiChatMessage $message, int $recentBudget): LlmMessage
     {
-        $content = (string) $message->content;
+        $content = $message->role === 'assistant'
+            ? \App\Services\Ai\Support\DsmlSanitizer::strip((string) $message->content)
+            : (string) $message->content;
         $reasoning = (string) $message->reasoning_content;
 
         if (mb_strlen($content) >= $recentBudget) {
@@ -128,7 +132,7 @@ class ConversationContextAssembler
 
         return new LlmMessage(
             role: $message->role,
-            content: $message->content,
+            content: $content,
             reasoningContent: $reasoning === '' ? null : mb_substr($reasoning, 0, $remaining)
         );
     }

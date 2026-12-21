@@ -37,6 +37,8 @@ Thumbs.db
 
 /coverage
 /.scannerwork
+/services/science-sandbox/.venv/
+/services/science-sandbox/__pycache__/
 
 Homestead.json
 Homestead.yaml

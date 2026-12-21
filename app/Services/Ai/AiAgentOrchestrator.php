@@ -232,7 +232,14 @@ class AiAgentOrchestrator
                         continue;
                     }
 
-                    $finalReply = (string) ($response->content ?? 'Maaf, saya tidak memiliki jawaban saat ini.');
+                    $cleanedContent = \App\Services\Ai\Support\DsmlSanitizer::strip($response->content);
+                    if (\App\Services\Ai\Support\DsmlSanitizer::contains($response->content) && $cleanedContent === '') {
+                        $finalReply = 'Maaf, pemanggilan alat bantu tidak dapat diproses pada respons ini. Silakan coba kirim ulang permintaan.';
+                        $finalReasoningContent = $response->reasoningContent;
+                        break;
+                    }
+
+                    $finalReply = $cleanedContent !== '' ? $cleanedContent : ($response->content ?? 'Maaf, saya tidak memiliki jawaban saat ini.');
                     $finalReasoningContent = $response->reasoningContent;
                     break;
                 }
@@ -351,12 +358,19 @@ class AiAgentOrchestrator
         }
 
         if (! $finalResponse->hasToolCalls() && filled($finalResponse->content)) {
+            $cleanedFinal = \App\Services\Ai\Support\DsmlSanitizer::strip($finalResponse->content);
+            if ($cleanedFinal === '') {
+                return [
+                    'Saya belum dapat menyelesaikan permintaan ini dari hasil yang tersedia. Silakan lengkapi detail yang diperlukan dan coba kembali.',
+                    null,
+                ];
+            }
             if ($state->mustEnforceCodeBoundary()
-                && $this->codingDelegation->containsImplementation($finalResponse->content, $state->scienceAnswerOnly === true)) {
+                && $this->codingDelegation->containsImplementation($cleanedFinal, $state->scienceAnswerOnly === true)) {
                 throw AiProviderException::invalidCodingResponse();
             }
 
-            return [(string) $finalResponse->content, $finalResponse->reasoningContent];
+            return [$cleanedFinal, $finalResponse->reasoningContent];
         }
 
         return [

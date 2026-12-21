@@ -154,8 +154,13 @@ def main() -> None:
             exec(compile(payload["code"], "<polylife_sandbox>", "exec"), ns, ns)
             if "compute" in ns and callable(ns["compute"]):
                 raw = ns["compute"](payload["inputs"])
+                used_stdout_fallback = False
             elif "result" in ns:
                 raw = ns["result"]
+                used_stdout_fallback = False
+            elif stdout_buf.getvalue().strip():
+                raw = None
+                used_stdout_fallback = True
             else:
                 raise ValueError("Code must define compute(inputs) or assign result.")
 
@@ -174,7 +179,11 @@ def main() -> None:
                         })
                 plt.close("all")
 
-        if isinstance(raw, dict) and "values" in raw:
+        if used_stdout_fallback:
+            values = {"stdout": stdout_buf.getvalue().strip()[:16000]}
+            units = {}
+            checks = [{"name": "stdout_fallback", "passed": True, "residual": 0.0}]
+        elif isinstance(raw, dict) and "values" in raw:
             values = _sanitize_value(raw.get("values", {}))
             units = _sanitize_value(raw.get("units", {}))
             checks = _sanitize_value(raw.get("checks", []))
@@ -275,6 +284,8 @@ def execute(
         "OMP_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1",
     }
+    if os.name == "nt" and "SYSTEMROOT" in os.environ:
+        scrubbed_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
 
     with tempfile.TemporaryDirectory(prefix="polylife_sci_") as cwd:
         try:

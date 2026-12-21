@@ -57,7 +57,15 @@ class ScienceTierRouterAndContractsTest extends TestCase
         );
         $this->assertSame(
             ScienceExecutionTier::Tier2Sandbox,
+            $router->select(['problem' => 'Mobile heavy solve', 'tier_hint' => 'heavy', 'python_code' => 'result = 1'], hasClientRunner: true)
+        );
+        $this->assertSame(
+            ScienceExecutionTier::ClientScript,
             $router->select(['problem' => 'Mobile heavy solve', 'tier_hint' => 'heavy'], hasClientRunner: true)
+        );
+        $this->assertSame(
+            ScienceExecutionTier::Unsupported,
+            $router->select(['problem' => 'No client runner and no python_code'], hasClientRunner: false)
         );
     }
 

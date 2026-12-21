@@ -35,11 +35,11 @@ final class AiToolSelectionService
     /** @var array<string, list<string>> */
     private const KEYWORDS = [
         'schedule' => ['jadwal', 'agenda', 'kegiatan', 'slot', 'bentrok', 'waktu kosong', 'free time', 'besok', 'lusa'],
-        'tasks' => ['tugas', 'todo', 'to-do', 'deadline', 'pekerjaan', 'prioritas', 'belajar'],
-        'finance' => ['keuangan', 'uang', 'transaksi', 'pengeluaran', 'pemasukan', 'anggaran', 'budget', 'rupiah', 'rp'],
+        'tasks' => ['tugas', 'todo', 'to-do', 'deadline', 'pekerjaan', 'prioritas', 'rencana belajar', 'jadwal belajar'],
+        'finance' => ['keuangan', 'uang', 'transaksi', 'pengeluaran', 'pemasukan', 'anggaran', 'budget', 'rupiah'],
         'notes' => ['catatan', 'note', 'ringkasan materi'],
         'courses' => ['mata kuliah', 'matkul', 'course', 'dosen', 'sks', 'kelas kuliah'],
-        'academic' => ['ipk', 'ips', 'nilai', 'akademik', 'semester'],
+        'academic' => ['ipk', 'ips', 'nilai kuliah', 'nilai akhir', 'nilai akademik', 'skala nilai', 'transkrip', 'akademik', 'semester'],
         'announcements' => ['pengumuman', 'announcement', 'kampus terbaru'],
         'reminders' => ['reminder', 'pengingat', 'ingatkan', 'tunda pengingat', 'snooze'],
         'overview' => ['workspace', 'overview workspace', 'review mingguan', 'weekly review', 'ekspor', 'export', 'duplikat data'],
@@ -54,20 +54,13 @@ final class AiToolSelectionService
     public function declarations(string $prompt, array $history): array
     {
         $recentContext = collect($history)->reverse()->take(4)->pluck('content')->filter()->reverse()->implode(' ');
-        $text = Str::lower(Str::squish($recentContext.' '.$prompt));
-        $domains = collect(self::KEYWORDS)
-            ->filter(fn (array $keywords): bool => collect($keywords)->contains(fn (string $keyword): bool => str_contains($text, $keyword)))
-            ->keys();
-        if (preg_match('/\b[a-z]{2,}[- ]?\d{2,}\b/u', $text) === 1) {
-            $domains->push('courses');
-        }
-        $domains = $domains->unique()->values();
+        $domains = $this->resolveDomains(Str::lower(Str::squish($recentContext.' '.$prompt)));
 
-        if ($domains->isEmpty()) {
+        if ($domains === []) {
             return $this->registry->getDeclarations();
         }
 
-        $names = $domains->flatMap(fn (string $domain): array => self::DOMAIN_TOOLS[$domain])->unique()->values()->all();
+        $names = collect($domains)->flatMap(fn (string $domain): array => self::DOMAIN_TOOLS[$domain])->unique()->values()->all();
 
         return $this->registry->getDeclarations($names);
     }
@@ -82,14 +75,26 @@ final class AiToolSelectionService
     public function matchingDomains(string $prompt, array $history): array
     {
         $recent = collect($history)->where('role', 'user')->reverse()->take(2)->pluck('content')->implode(' ');
-        $text = Str::lower(Str::squish($recent.' '.$prompt));
-        $domains = collect(self::KEYWORDS)->filter(fn (array $words): bool => collect($words)
-            ->contains(fn (string $word): bool => str_contains($text, $word)))->keys();
-        if (preg_match('/\b[a-z]{2,}[- ]?\d{2,}\b/u', $text) === 1) {
+
+        return $this->resolveDomains(Str::lower(Str::squish($recent.' '.$prompt)));
+    }
+
+    /** @return list<string> */
+    private function resolveDomains(string $text): array
+    {
+        $domains = collect(self::KEYWORDS)
+            ->filter(fn (array $keywords): bool => collect($keywords)->contains(fn (string $keyword): bool => $this->matchesKeyword($text, $keyword)))
+            ->keys();
+        if (preg_match('/(?<![\p{L}\p{N}_])(?:[a-z]{2,4}[- ]\d{2,4}|[a-z]{3,4}\d{3,4})(?![\p{L}\p{N}_])/iu', $text) === 1) {
             $domains->push('courses');
         }
 
         return $domains->unique()->values()->all();
+    }
+
+    private function matchesKeyword(string $text, string $keyword): bool
+    {
+        return preg_match('/(?<![\p{L}\p{N}_])'.preg_quote($keyword, '/').'(?![\p{L}\p{N}_])/iu', $text) === 1;
     }
 
     /** @param list<string> $domains */

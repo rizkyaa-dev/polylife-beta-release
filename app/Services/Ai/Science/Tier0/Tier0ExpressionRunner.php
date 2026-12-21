@@ -70,11 +70,16 @@ final class Tier0ExpressionRunner
                 ],
             );
         } catch (InvalidArgumentException $error) {
+            $message = $error->getMessage();
+            if ((bool) config('ai_science.tier2.enabled', false)) {
+                $message .= ' Hint: Tier 0 supports only a single scalar/unit expression (no = or ;); use python_code for multi-step, symbolic, or dimensionless-to-unit calculations.';
+            }
+
             return new ScienceExecutionResult(
                 status: 'invalid_arguments',
                 tier: ScienceExecutionTier::Tier0Expression,
                 verificationStatus: 'none',
-                error: $error->getMessage(),
+                error: $message,
                 execution: ['requested_runner' => 'server_tier0'],
             );
         }

@@ -84,8 +84,11 @@ final class EcoContextAssembler
         }
 
         $includeReasoning = $policy->instructionProfile !== EcoContextPolicy::COMPACT_INSTRUCTIONS;
+        $content = $message->role === 'assistant'
+            ? \App\Services\Ai\Support\DsmlSanitizer::strip($message->content)
+            : $message->content;
 
-        return new LlmMessage($message->role, $message->content, reasoningContent: $includeReasoning ? $message->reasoning_content : null);
+        return new LlmMessage($message->role, $content, reasoningContent: $includeReasoning ? $message->reasoning_content : null);
     }
 
     private function length(Collection $messages, EcoContextPolicy $policy): int

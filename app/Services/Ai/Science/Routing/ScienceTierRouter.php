@@ -30,7 +30,7 @@ final class ScienceTierRouter
             return ScienceExecutionTier::Tier0Expression;
         }
 
-        if ($this->tier2->isEnabled() && ($hasPythonCode || ! $hasClientRunner || ($request['tier_hint'] ?? null) === 'heavy')) {
+        if ($this->tier2->isEnabled() && $hasPythonCode) {
             return ScienceExecutionTier::Tier2Sandbox;
         }
 
@@ -43,10 +43,6 @@ final class ScienceTierRouter
             && config('services.ai_science_browser_enabled', false)
             && config('services.ai_science_dynamic_enabled', false)) {
             return ScienceExecutionTier::ClientScript;
-        }
-
-        if ($this->tier2->isEnabled()) {
-            return ScienceExecutionTier::Tier2Sandbox;
         }
 
         return ScienceExecutionTier::Unsupported;
