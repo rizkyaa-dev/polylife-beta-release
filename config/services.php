@@ -90,6 +90,7 @@ return [
     'ai_context_token_budget' => (int) env('AI_CONTEXT_TOKEN_BUDGET', 24000),
     'ai_max_tool_calls_per_response' => (int) env('AI_MAX_TOOL_CALLS_PER_RESPONSE', 8),
     'ai_max_tool_calls_per_run' => (int) env('AI_MAX_TOOL_CALLS_PER_RUN', 16),
+    'ai_coding_delegation_enabled' => (bool) env('AI_CODING_DELEGATION_ENABLED', false),
     'ai_coding_output_tokens' => (int) env('AI_CODING_OUTPUT_TOKENS', 16384),
     'ai_coding_thinking_effort_cap' => env('AI_CODING_THINKING_EFFORT_CAP', 'high'),
     'ai_science_syntax_node_binary' => env('AI_SCIENCE_SYNTAX_NODE_BINARY', 'node'),

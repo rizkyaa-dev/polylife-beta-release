@@ -67,7 +67,9 @@ final class AiTurnPreparer
 
         $isExplicitEco = $run->response_mode === ResponseMode::Eco->value;
         $isCompactEco = $ecoPolicy !== null && $ecoPolicy->instructionProfile === EcoContextPolicy::COMPACT_INSTRUCTIONS;
-        $codingDelegationEnabled = ! $isExplicitEco && ! $isCompactEco;
+        $codingDelegationEnabled = (bool) config('services.ai_coding_delegation_enabled', false)
+            && ! $isExplicitEco
+            && ! $isCompactEco;
 
         $systemInstruction = $this->buildBaseSystemInstruction(
             $user,
@@ -208,13 +210,17 @@ final class AiTurnPreparer
     ): string {
         if ($ecoPolicy === null) {
             return $this->instructionBuilder->build($user, $assistant)
-                .$this->codingDelegation->instruction()
+                .($codingDelegationEnabled
+                    ? $this->codingDelegation->instruction()
+                    : $this->codingDelegation->disabledInstruction())
                 .$this->scienceDelegation->instruction();
         }
 
         $delegationInstructions = $codingDelegationEnabled
             ? $this->codingDelegation->ecoInstruction().$this->scienceDelegation->ecoInstruction()
-            : $this->codingDelegation->compactEcoInstruction().$this->scienceDelegation->compactEcoInstruction();
+            : ($isCompactEco
+                ? $this->codingDelegation->compactEcoInstruction().$this->scienceDelegation->compactEcoInstruction()
+                : $this->codingDelegation->disabledInstruction().$this->scienceDelegation->ecoInstruction());
 
         return $this->instructionBuilder->buildEco(
             $user,
@@ -259,7 +265,7 @@ final class AiTurnPreparer
             $messageHistory[] = new LlmMessage(role: 'user', content: $userPrompt);
             $tools = [
                 ...$this->toolSelection->declarations($userPrompt, $messageHistory),
-                $this->codingDelegation->declaration(),
+                ...($codingDelegationEnabled ? [$this->codingDelegation->declaration()] : []),
                 $this->scienceDelegation->declaration(),
             ];
 

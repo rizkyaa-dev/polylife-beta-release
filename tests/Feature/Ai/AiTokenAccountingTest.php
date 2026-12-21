@@ -40,6 +40,8 @@ class AiTokenAccountingTest extends TestCase
 
     public function test_coding_repair_accounts_for_both_artifacts_and_the_routing_call(): void
     {
+        config(['services.ai_coding_delegation_enabled' => true]);
+
         $usage = new LlmTokenUsage(100, 10, 110);
         $this->responses([
             new LlmResponse(null, [new LlmToolCall('coder', 'delegate_code_generation', [
@@ -232,6 +234,8 @@ class AiTokenAccountingTest extends TestCase
 
     public function test_orchestrator_accumulates_token_usage_for_subagent_delegation(): void
     {
+        config(['services.ai_coding_delegation_enabled' => true]);
+
         $user = User::factory()->create(['email_verified_at' => now(), 'account_status' => 'active']);
 
         $responses = [

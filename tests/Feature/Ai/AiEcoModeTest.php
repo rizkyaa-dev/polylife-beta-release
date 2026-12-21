@@ -44,7 +44,7 @@ class AiEcoModeTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['ai_eco.enabled' => true, 'services.ai_queue_connection' => 'sync']);
+        config(['ai_eco.enabled' => true, 'services.ai_queue_connection' => 'sync', 'services.ai_coding_delegation_enabled' => true]);
     }
 
     private function client(array $responses): object

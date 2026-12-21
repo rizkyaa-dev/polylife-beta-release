@@ -170,7 +170,9 @@ final class AiToolCallDispatcher
         if (! $state->codingDelegationEnabled) {
             return AiToolCallOutcome::toolResult([
                 'status' => 'action_rejected',
-                'message' => 'Agen coding tidak aktif pada Mode Eco. Tulis atau revisi kode secara langsung pada jawaban Anda tanpa memanggil delegate_code_generation.',
+                'message' => $state->isCompactEco
+                    ? 'Agen coding tidak aktif pada Mode Eco. Tulis atau revisi kode secara langsung pada jawaban Anda tanpa memanggil delegate_code_generation.'
+                    : 'Agen coding sedang dinonaktifkan. Tulis atau revisi kode secara langsung pada jawaban Anda tanpa memanggil delegate_code_generation.',
             ]);
         }
 

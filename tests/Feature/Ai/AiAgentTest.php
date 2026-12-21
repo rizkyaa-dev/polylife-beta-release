@@ -941,6 +941,8 @@ class AiAgentTest extends TestCase
 
     public function test_coding_request_is_planned_then_delegated_with_isolated_context(): void
     {
+        config(['services.ai_coding_delegation_enabled' => true]);
+
         $user = User::factory()->create(['email_verified_at' => now(), 'account_status' => 'active']);
         UserAiAssistant::create([
             'user_id' => $user->id,

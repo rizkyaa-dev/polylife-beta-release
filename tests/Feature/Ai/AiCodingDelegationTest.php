@@ -21,6 +21,12 @@ class AiCodingDelegationTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['services.ai_coding_delegation_enabled' => true]);
+    }
+
     private function client(array $responses): object
     {
         $client = new class($responses) implements LlmClientInterface
@@ -303,5 +309,35 @@ class AiCodingDelegationTest extends TestCase
         $this->assertStringContainsString('previous_artifact', $repairPayload);
         $this->assertStringNotContainsString('"design_plan"', $repairPayload);
         $this->assertStringNotContainsString('"source_artifact"', $repairPayload);
+    }
+
+    public function test_default_mode_disables_coding_delegation_when_flag_is_off(): void
+    {
+        config(['services.ai_coding_delegation_enabled' => false]);
+
+        $client = $this->client([
+            new LlmResponse("```html\n<!doctype html><html><body><h1>Direct</h1></body></html>\n```"),
+        ]);
+        $result = app(AiAgentOrchestrator::class)->handle(User::factory()->create(), 'bikinin web porto dong');
+
+        $this->assertSame('completed', $result['run']->status);
+        $this->assertCount(1, $client->requests);
+        $this->assertNotContains('delegate_code_generation', array_column($client->requests[0]['tools'], 'name'));
+        $this->assertStringContainsString('[CODING LANGSUNG]', $client->requests[0]['systemInstruction']);
+        $this->assertStringNotContainsString('[DELEGASI CODING WAJIB]', $client->requests[0]['systemInstruction']);
+        $this->assertStringContainsString('<h1>Direct</h1>', $result['reply']);
+
+        // A hallucinated tool call while disabled must be rejected cleanly with neutral wording.
+        $hallucinated = $this->client([
+            $this->delegation(),
+            new LlmResponse("```html\n<html><body>Fallback</body></html>\n```"),
+        ]);
+        $fallback = app(AiAgentOrchestrator::class)->handle(User::factory()->create(), 'bikinin web porto lagi');
+
+        $this->assertSame('completed', $fallback['run']->status);
+        $toolMessage = collect($hallucinated->requests[1]['messages'])->firstWhere('role', 'tool');
+        $this->assertSame('action_rejected', $toolMessage->toolResult['result']['status']);
+        $this->assertStringContainsString('Agen coding sedang dinonaktifkan', $toolMessage->toolResult['result']['message']);
+        $this->assertStringNotContainsString('Mode Eco', $toolMessage->toolResult['result']['message']);
     }
 }

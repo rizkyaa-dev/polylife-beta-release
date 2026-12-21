@@ -32,6 +32,12 @@ class AiEcoEfficiencyTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['services.ai_coding_delegation_enabled' => true]);
+    }
+
     private function runFixture(User $user, string $prompt, ResponseMode $mode, array $responses, bool $legacy = false, bool $scienceClient = false): array
     {
         $client = new class($responses) extends DeepSeekLlmClient implements LlmClientInterface

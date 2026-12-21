@@ -54,6 +54,14 @@ Agen coding dinonaktifkan pada Mode Eco. Untuk membuat, mengubah, debug, atau re
 PROMPT;
     }
 
+    public function disabledInstruction(): string
+    {
+        return <<<'PROMPT'
+[CODING LANGSUNG]
+Agen coding sedang dinonaktifkan. Untuk membuat, mengubah, debug, atau refactor kode atau artefak perangkat lunak yang diminta pengguna, tulis kode lengkap secara langsung pada jawaban Anda tanpa memanggil delegate_code_generation. Skrip untuk menghitung atau menyimulasikan hasil numerik tetap ditangani delegate_science_problem. Jika merevisi artefak lama pada cabang ini yang belum dimuat utuh, panggil recall_conversation terlebih dahulu agar sumber asli terbaca.
+PROMPT;
+    }
+
     public function containsImplementation(?string $content, bool $scienceAnswerOnly = false): bool
     {
         $dataFormats = ['text', 'txt', 'plaintext', 'markdown', 'md', 'log', 'json', 'yaml'];

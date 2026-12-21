@@ -24,6 +24,12 @@ class AiScienceDelegationTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['services.ai_coding_delegation_enabled' => true]);
+    }
+
     private function enableTier0(): void
     {
         config([
