@@ -427,6 +427,9 @@
 }
 
 .ai-user-message-content {
+    width: fit-content;
+    max-width: 100%;
+    margin-inline-start: auto;
     background: var(--ai-selected);
     padding: .7rem 1rem;
     border-radius: 1rem 1rem .35rem 1rem;
@@ -489,6 +492,7 @@
 }
 
 .ai-user-message-content:has(.ai-message-edit-form:not([hidden])) {
+    width: 100%;
     padding: 0;
     background: transparent;
 }
