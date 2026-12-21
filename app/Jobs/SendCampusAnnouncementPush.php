@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\AffiliationBroadcast;
 use App\Models\User;
+use App\Support\Security\BroadcastMediaPath;
 use Google\Auth\ApplicationDefaultCredentials;
 use Google\Auth\HttpHandler\HttpHandlerFactory;
 use GuzzleHttp\Client;
@@ -12,6 +13,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 
 class SendCampusAnnouncementPush implements ShouldQueue
 {
@@ -44,6 +46,19 @@ class SendCampusAnnouncementPush implements ShouldQueue
         if ($devices->isEmpty()) {
             return;
         }
+        $body = trim(preg_replace('/\s+/u', ' ', $broadcast->body));
+        $notification = [
+            'title' => trim($broadcast->title) ?: 'Pengumuman Kampus',
+            'body' => mb_substr($body, 0, 100).(mb_strlen($body) > 100 ? '…' : ''),
+        ];
+        $path = BroadcastMediaPath::canonicalizeStoredPath($broadcast->image_path);
+        if ($path !== null) {
+            $notification['image'] = URL::temporarySignedRoute(
+                'broadcast-images.push', now()->addDay(),
+                ['broadcast' => $broadcast->id, 'path' => $path],
+            );
+        }
+
         $rows = $devices->take(8);
         $accessToken = null;
         $users = User::query()->whereKey($rows->pluck('user_id')->unique()->all())->get()->keyBy('id');
@@ -62,11 +77,11 @@ class SendCampusAnnouncementPush implements ShouldQueue
                 ->post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($project).'/messages:send', [
                     'message' => [
                         'fid' => decrypt($device->installation_id),
-                        'notification' => [
-                            'title' => 'Pengumuman Kampus',
-                            'body' => 'Buka PolyLife untuk melihat pengumuman terbaru.',
+                        'notification' => $notification,
+                        'data' => [
+                            'type' => 'campus_announcement',
+                            'broadcast_id' => (string) $broadcast->id,
                         ],
-                        'data' => ['type' => 'campus_announcement'],
                         'android' => [
                             'priority' => 'HIGH',
                             'ttl' => '86400s',

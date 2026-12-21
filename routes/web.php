@@ -49,6 +49,10 @@ Route::get('/ai/science/client-worker.js', AiScienceWorkerBootstrapController::c
 Route::get('/ai/code-preview', AiCodePreviewController::class)
     ->name('ai.code-preview');
 
+Route::get('media/push/{broadcast}/{path}', [BroadcastImageController::class, 'push'])
+    ->whereNumber('broadcast')->where('path', '.*')
+    ->middleware('signed')->name('broadcast-images.push');
+
 Route::get('media/broadcasts/{path}', BroadcastImageController::class)
     ->where('path', '.*')
     ->name('broadcast-images.show');

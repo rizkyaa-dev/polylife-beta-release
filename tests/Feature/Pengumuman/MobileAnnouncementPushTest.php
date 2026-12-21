@@ -6,6 +6,7 @@ use App\Models\AffiliationBroadcast;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 test('mobile push registration rotates the token and is removed on logout', function () {
     $user = User::factory()->create();
@@ -24,7 +25,9 @@ test('mobile push registration rotates the token and is removed on logout', func
     $this->assertDatabaseCount('mobile_push_devices', 0);
 });
 
-test('only eligible campus devices receive a notification and unregistered devices are removed', function () {
+test('only eligible campus devices receive a notification and unregistered devices are removed', function (bool $withImage) {
+    Storage::fake('public');
+    Storage::disk('public')->put('broadcasts/poster.jpg', 'poster');
     config(['services.fcm.project_id' => 'test-project']);
     Http::preventStrayRequests();
     $url = 'https://fcm.googleapis.com/v1/projects/test-project/messages:send';
@@ -54,7 +57,8 @@ test('only eligible campus devices receive a notification and unregistered devic
     $broadcast = AffiliationBroadcast::query()->create([
         'created_by' => $campusUser->id,
         'title' => 'Campus A only',
-        'body' => 'Private announcement text',
+        'body' => "Info\n   ".str_repeat('a', 110),
+        'image_path' => $withImage ? 'broadcasts/poster.jpg' : null,
         'target_mode' => 'affiliation',
         'status' => 'published',
         'published_at' => now(),
@@ -74,7 +78,18 @@ test('only eligible campus devices receive a notification and unregistered devic
     Http::assertSent(fn ($request) => $request->url() === $url
         && $request['message']['fid'] === 'campus-a-device'
         && $request['message']['data']['type'] === 'campus_announcement'
-        && $request['message']['notification']['title'] !== $broadcast->title);
+        && $request['message']['data']['broadcast_id'] === (string) $broadcast->id
+        && $request['message']['notification']['title'] === $broadcast->title
+        && $request['message']['notification']['body'] === 'Info '.str_repeat('a', 95).'…');
+    $image = Http::recorded()->first()[0]['message']['notification']['image'] ?? null;
+    if ($withImage) {
+        $this->get($image)->assertOk()->assertStreamedContent('poster');
+        $this->get(strtok($image, '?'))->assertForbidden();
+        $this->travel(25)->hours();
+        $this->get($image)->assertForbidden();
+    } else {
+        expect($image)->toBeNull();
+    }
     $this->assertDatabaseMissing('mobile_push_devices', ['installation_hash' => hash('sha256', 'campus-a-device')]);
     $this->assertDatabaseHas('mobile_push_devices', ['installation_hash' => hash('sha256', 'campus-b-device')]);
-});
+})->with([true, false]);

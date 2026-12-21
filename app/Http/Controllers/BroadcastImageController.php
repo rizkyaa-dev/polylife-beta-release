@@ -22,6 +22,21 @@ class BroadcastImageController extends Controller
     ) {
     }
 
+    // Android fetches notification artwork without a PolyLife session.
+    public function push(int $broadcast, string $path): StreamedResponse
+    {
+        $item = AffiliationBroadcast::query()->published()->where('send_push', true)->findOrFail($broadcast);
+        abort_unless(BroadcastMediaPath::canonicalizeStoredPath($item->image_path) === $path, 404);
+
+        $resolved = $this->broadcastImageService->resolveDiskAndPath($path);
+        abort_if($resolved === null, 404);
+
+        return Storage::disk($resolved['disk'])->response($resolved['path'], null, [
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function __invoke(Request $request, string $path): StreamedResponse|Response
     {
         $canonicalPath = BroadcastMediaPath::canonicalizeForRequest($path);
