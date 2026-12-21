@@ -12,7 +12,7 @@ class UpdateProfileRequest extends FormRequest
         $this->merge([
             'display_name' => $this->nullableTrimmedString('display_name'),
             'bio' => $this->nullableTrimmedString('bio'),
-            'phone' => $this->nullableTrimmedString('phone'),
+            ...($this->has('phone') ? ['phone' => $this->nullableTrimmedString('phone')] : []),
             'location' => $this->nullableTrimmedString('location'),
             'timezone' => $this->nullableTrimmedString('timezone'),
         ]);

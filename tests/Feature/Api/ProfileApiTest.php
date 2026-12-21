@@ -24,17 +24,46 @@ test('mobile user can update profile details', function () {
     ])
         ->assertOk()
         ->assertJsonPath('data.user.profile.display_name', 'Nama Mobile')
+        ->assertJsonPath('data.user.profile.phone', '08123456789')
+        ->assertJsonPath('data.user.profile.date_of_birth', '2001-05-10')
+        ->assertJsonMissingPath('data.user.profile.phone_encrypted')
+        ->assertJsonMissingPath('data.user.profile.birth_month_day_encrypted')
         ->assertJsonPath('data.user.profile.theme_preference', 'dark');
 
     $this->assertDatabaseHas('user_profiles', [
         'user_id' => $user->id,
         'display_name' => 'Nama Mobile',
         'bio' => 'Bio dari Flutter',
-        'phone' => '08123456789',
+        'phone' => null,
+        'date_of_birth' => null,
+        'birth_year' => 2001,
         'location' => 'Jakarta',
         'theme_preference' => 'dark',
         'timezone' => 'Asia/Jakarta',
         'locale' => 'id',
+    ]);
+});
+
+test('mobile profile keeps omitted private fields and clears explicitly empty ones', function () {
+    $user = User::factory()->create();
+    $user->profile()->create(['phone' => '+62 81000', 'date_of_birth' => '2000-02-29']);
+    $this->withToken(mobileApiToken($user));
+    $url = route('api.v1.profile.update');
+
+    $this->patchJson($url, ['theme_preference' => 'dark'])
+        ->assertOk()
+        ->assertJsonPath('data.user.profile.phone', '+62 81000')
+        ->assertJsonPath('data.user.profile.date_of_birth', '2000-02-29');
+
+    $this->patchJson($url, ['theme_preference' => 'dark', 'phone' => '', 'date_of_birth' => null])
+        ->assertOk()
+        ->assertJsonPath('data.user.profile.phone', null)
+        ->assertJsonPath('data.user.profile.date_of_birth', null);
+    $this->assertDatabaseHas('user_profiles', [
+        'user_id' => $user->id,
+        'phone_encrypted' => null,
+        'birth_month_day_encrypted' => null,
+        'birth_year' => null,
     ]);
 });
 

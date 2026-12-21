@@ -30,8 +30,7 @@ class ProfileController extends Controller
         $profile->fill([
             'display_name' => $validated['display_name'] ?? null,
             'bio' => $validated['bio'] ?? null,
-            'phone' => $validated['phone'] ?? null,
-            'date_of_birth' => $validated['date_of_birth'] ?? null,
+            ...$request->safe()->only(['phone', 'date_of_birth']),
             'gender' => $validated['gender'] ?? null,
             'location' => $validated['location'] ?? null,
             'theme_preference' => $validated['theme_preference'],
