@@ -10,6 +10,10 @@ plugins {
 }
 
 val keystoreProperties = Properties()
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val signingEnvironment = Properties()
 val signingEnvironmentFile = rootProject.file(".env")
 if (signingEnvironmentFile.exists()) {

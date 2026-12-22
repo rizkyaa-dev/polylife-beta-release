@@ -183,3 +183,16 @@ final pengumumanProvider =
 
       return PengumumanNotifier(userId: scope?.$1);
     });
+
+final announcementDetailProvider = FutureProvider.autoDispose
+    .family<Pengumuman?, int>((ref, id) async {
+      final user = ref.watch(userProvider);
+      if (id <= 0 || user == null) return null;
+      final response = await ApiClient.get('/pengumuman/$id');
+      if (response.statusCode == 403 || response.statusCode == 404) return null;
+      if (response.statusCode != 200) {
+        throw Exception('Gagal memuat pengumuman');
+      }
+      final item = Pengumuman.fromJson(jsonDecode(response.body)['data']);
+      return item.id == id ? item : null;
+    });

@@ -89,6 +89,33 @@ void main() {
         .setMockMethodCallHandler(secureStorageChannel, null);
   });
 
+  test('notification loads full detail by ID and clears it on logout', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(userProvider.notifier).state = _makeUser(
+      id: 1,
+      affiliationName: 'Kampus A',
+    );
+    final provider = announcementDetailProvider(42);
+    await http.runWithClient(() async {
+      final sub = container.listen(provider, (_, _) {});
+      addTearDown(sub.close);
+      final item = await container.read(provider.future);
+      expect(item?.id, 42);
+      expect(item?.body, 'Isi lengkap');
+      container.read(userProvider.notifier).state = null;
+      expect(await container.read(provider.future), isNull);
+    }, () => MockClient((request) async {
+      expect(request.url.path, endsWith('/pengumuman/42'));
+      return http.Response(
+        jsonEncode({
+          'data': {'id': 42, 'title': 'Jadwal', 'body': 'Isi lengkap'},
+        }),
+        200,
+      );
+    }));
+  });
+
   test(
     'V-LAT-12: pengumumanProvider clears on logout, bypasses 20s cache on user switch, and ignores stale in-flight responses',
     () async {

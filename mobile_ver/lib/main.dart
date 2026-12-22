@@ -1,5 +1,7 @@
 import 'dart:async' show unawaited;
 
+import 'package:firebase_messaging/firebase_messaging.dart'
+    show RemoteNotification;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -19,6 +21,9 @@ import 'features/ai/views/ai_chat_screen.dart';
 import 'features/ai/views/ai_settings_screen.dart';
 import 'features/catatan/views/catatan_list_screen.dart';
 import 'features/pengumuman/views/pengumuman_list_screen.dart';
+import 'features/pengumuman/views/announcement_from_push.dart';
+import 'features/pengumuman/providers/pengumuman_provider.dart';
+import 'features/pengumuman/services/campus_push.dart';
 import 'features/keuangan/views/keuangan_screen.dart';
 import 'features/keuangan/views/keuangan_statistics_screen.dart';
 import 'features/keuangan/views/keuangan_budget_screen.dart';
@@ -59,6 +64,9 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
   late final ProviderSubscription<bool> _authSubscription;
   late final ProviderSubscription<bool> _authLoadingSubscription;
   late final GoRouter _router;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  CampusPush? _campusPush;
+  String? _pendingCampusRoute;
 
   @override
   void initState() {
@@ -69,13 +77,88 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
 
     _authSubscription = ref.listenManual<bool>(authProvider, (previous, next) {
       _routerRefreshNotifier.refresh();
+      _updateCampusPushSession();
     });
     _authLoadingSubscription = ref.listenManual<bool>(authLoadingProvider, (
       previous,
       next,
     ) {
       _routerRefreshNotifier.refresh();
+      _updateCampusPushSession();
     });
+    if (!AppMode.uiOnly) {
+      _campusPush = CampusPush(
+        onOpened: (id) {
+          _pendingCampusRoute = _campusRoute(id);
+          _updateCampusPushSession();
+        },
+        onForeground: _showCampusAnnouncement,
+      );
+      _updateCampusPushSession();
+      unawaited(_campusPush!.initialize());
+    }
+  }
+
+  void _updateCampusPushSession() {
+    final push = _campusPush;
+    if (!mounted || push == null) return;
+    final loggedIn = ref.read(authProvider) && !ref.read(authLoadingProvider);
+    push.setUser(loggedIn ? ref.read(userProvider)?.id : null);
+    final route = _pendingCampusRoute;
+    if (loggedIn && route != null) {
+      _pendingCampusRoute = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ref.read(authProvider)) {
+          _router.go(route);
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
+  String _campusRoute(int? id) =>
+      id == null ? '/pengumuman' : '/pengumuman/$id';
+
+  void _showCampusAnnouncement(int? id, RemoteNotification? notification) {
+    if (!mounted || !ref.read(authProvider)) return;
+    unawaited(
+      ref
+          .read(pengumumanProvider.notifier)
+          .fetchPengumuman(showLoader: false, force: true),
+    );
+    _messenger.currentState?.showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            if (notification?.android?.imageUrl case final String url)
+              Image.network(
+                url,
+                width: 60,
+                height: 60,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(
+                  [
+                    notification?.title ?? 'Pengumuman Kampus',
+                    if (notification?.body case final String body) body,
+                  ].join('\n'),
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'Lihat',
+          onPressed: () => _router.go(_campusRoute(id)),
+        ),
+      ),
+    );
   }
 
   GoRouter _buildRouter() {
@@ -165,6 +248,14 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
             GoRoute(
               path: '/pengumuman',
               builder: (context, state) => const PengumumanListScreen(),
+              routes: [
+                GoRoute(
+                  path: ':id',
+                  builder: (context, state) => AnnouncementFromPush(
+                    id: int.tryParse(state.pathParameters['id']!) ?? 0,
+                  ),
+                ),
+              ],
             ),
             GoRoute(
               path: '/profile',
@@ -196,6 +287,8 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     final userId = ref.read(userProvider)?.id ?? 0;
     if (userId > 0) {
       unawaited(const SyncService().syncNow(userId));
+      final push = _campusPush;
+      if (push != null) unawaited(push.refresh());
     }
   }
 
@@ -204,6 +297,7 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _authSubscription.close();
     _authLoadingSubscription.close();
+    _campusPush?.dispose();
     _router.dispose();
     _routerRefreshNotifier.dispose();
     super.dispose();
@@ -227,6 +321,7 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
 
     return MaterialApp.router(
       title: 'PolyLife',
+      scaffoldMessengerKey: _messenger,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,

@@ -109,7 +109,7 @@ class PengumumanListScreen extends ConsumerWidget {
 void _openActivityDetail(BuildContext context, Pengumuman item) {
   Navigator.of(
     context,
-  ).push(MaterialPageRoute(builder: (_) => _ActivityDetailScreen(item: item)));
+  ).push(MaterialPageRoute(builder: (_) => ActivityDetailScreen(item: item)));
 }
 
 class _HeaderRow extends StatelessWidget {
@@ -296,10 +296,10 @@ class _ActivityCard extends StatelessWidget {
   }
 }
 
-class _ActivityDetailScreen extends StatelessWidget {
+class ActivityDetailScreen extends StatelessWidget {
   final Pengumuman item;
 
-  const _ActivityDetailScreen({required this.item});
+  const ActivityDetailScreen({super.key, required this.item});
 
   @override
   Widget build(BuildContext context) {

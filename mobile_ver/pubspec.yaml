@@ -55,6 +55,8 @@ dependencies:
   printing: 5.14.3
   web: 1.1.1
   flutter_math_fork: 0.7.4
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
 
 dev_dependencies:
   flutter_test:

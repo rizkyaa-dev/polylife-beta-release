@@ -13,6 +13,24 @@ Jalankan `flutter build apk --release`. Hasilnya ada di
 `build/app/outputs/flutter-apk/app-release.apk`.
 Cadangkan file `.jks` dan `android/.env`; keduanya diabaikan Git.
 
+## Push pengumuman kampus (Android)
+
+- Daftarkan paket `site.polylife.app` ke Firebase, lalu simpan
+  `google-services.json` di `android/app/` sebelum build APK.
+- Di server Laravel, terapkan migrasi dan isi `FIREBASE_PROJECT_ID` dengan ID
+  proyek yang sama. Sediakan Application Default Credentials dengan izin
+  mengirim FCM. Jika memakai file service account, simpan di luar Git dan
+  pasang file secara read-only pada worker antrean default. Arahkan
+  `GOOGLE_APPLICATION_CREDENTIALS` ke path yang bisa dibaca worker.
+- Login di APK baru, izinkan notifikasi, tekan Home, lalu terbitkan pengumuman
+  ke akun uji dengan opsi kirim push aktif. Ketuk push untuk membuka detail pengumuman.
+  Judul dan 100 karakter pertama pesan bisa terlihat di layar kunci.
+  Jika ada gambar, Android dapat mengunduhnya melalui tautan bertanda tangan
+  yang berlaku 24 jam. Pastikan APP_URL worker memakai URL HTTPS publik.
+  Ulangi dengan akun dari kampus lain untuk mengecek pembatasan penerima.
+
+Reminder To-Do dan Jadwal tetap dijadwalkan di perangkat.
+
 ## Mode aplikasi
 
 - `uiOnly = false` di `lib/core/config/app_mode.dart`:
