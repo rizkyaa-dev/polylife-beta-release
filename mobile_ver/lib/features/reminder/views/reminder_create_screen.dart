@@ -7,6 +7,7 @@ import 'package:mobile_ver/features/ai/widgets/ai_app_bar_action.dart';
 import 'package:mobile_ver/features/reminder/models/reminder_target_option.dart';
 import 'package:mobile_ver/features/reminder/providers/reminder_list_provider.dart';
 import 'package:mobile_ver/features/reminder/providers/upcoming_reminder_provider.dart';
+import 'package:mobile_ver/features/reminder/widgets/reminder_components.dart';
 
 class ReminderCreateScreen extends ConsumerStatefulWidget {
   const ReminderCreateScreen({super.key});
@@ -211,7 +212,7 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                   const _CreateReminderHeroCard(),
                   if (_errorMessage != null) ...[
                     const SizedBox(height: 14),
-                    _CreateErrorBanner(message: _errorMessage!),
+                    ReminderErrorBanner(message: _errorMessage!),
                   ],
                   const SizedBox(height: 16),
                   _SectionCard(
@@ -260,12 +261,12 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                           DropdownButtonFormField<int>(
                             key: ValueKey('${target.key}:$selectedOptionId'),
                             initialValue: selectedOptionId,
-                            dropdownColor: Colors.white,
-                            icon: const Icon(
+                            dropdownColor: context.appSurface,
+                            icon: Icon(
                               Icons.keyboard_arrow_down_rounded,
-                              color: Color(0xFF6B7280),
+                              color: context.appMuted,
                             ),
-                            decoration: _inputDecoration(),
+                            decoration: _inputDecoration(context),
                             items: [
                               for (final option in target.options)
                                 DropdownMenuItem<int>(
@@ -277,7 +278,7 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w600,
-                                      color: const Color(0xFF221D33),
+                                      color: context.appText,
                                     ),
                                   ),
                                 ),
@@ -297,11 +298,9 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                               vertical: 16,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF9FAFB),
+                              color: context.appSurfaceAlt,
                               borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: const Color(0xFFE5E7EB),
-                              ),
+                              border: Border.all(color: context.appBorder),
                             ),
                             child: Row(
                               children: [
@@ -309,12 +308,12 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                                   height: 36,
                                   width: 36,
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFEAE8FF),
+                                    color: context.appPrimarySoft,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
-                                  child: const Icon(
+                                  child: Icon(
                                     Icons.event_outlined,
-                                    color: Color(0xFF4E44F2),
+                                    color: context.appOnPrimarySoft,
                                     size: 20,
                                   ),
                                 ),
@@ -332,7 +331,7 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                                         style: GoogleFonts.plusJakartaSans(
                                           fontSize: 15,
                                           fontWeight: FontWeight.w800,
-                                          color: const Color(0xFF221D33),
+                                          color: context.appText,
                                         ),
                                       ),
                                       const SizedBox(height: 2),
@@ -341,15 +340,15 @@ class _ReminderCreateScreenState extends ConsumerState<ReminderCreateScreen> {
                                         style: GoogleFonts.plusJakartaSans(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w600,
-                                          color: const Color(0xFF7C829C),
+                                          color: context.appMuted,
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
-                                const Icon(
+                                Icon(
                                   Icons.chevron_right_rounded,
-                                  color: Color(0xFF9CA3AF),
+                                  color: context.appMuted,
                                 ),
                               ],
                             ),
@@ -379,7 +378,7 @@ class _TargetSelectorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected ? const Color(0xFFF5F3FF) : const Color(0xFFF9FAFB),
+      color: selected ? context.appPrimarySoft : context.appSurfaceAlt,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -389,11 +388,9 @@ class _TargetSelectorCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: selected
-                  ? const Color(0xFFC7C2FF)
-                  : const Color(0xFFE5E7EB),
+              color: selected ? context.appPrimary : context.appBorder,
             ),
-            boxShadow: selected
+            boxShadow: selected && !context.isDarkMode
                 ? const [
                     BoxShadow(
                       color: Color(0x124E44F2),
@@ -412,19 +409,19 @@ class _TargetSelectorCard extends StatelessWidget {
                 width: 24,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: selected ? const Color(0xFFEAE8FF) : Colors.white,
+                  color: selected ? context.appPrimarySoft : context.appSurface,
                   border: Border.all(
                     color: selected
-                        ? const Color(0xFF4E44F2)
-                        : const Color(0xFF9CA3AF),
+                        ? context.appOnPrimarySoft
+                        : context.appMuted,
                     width: 1.5,
                   ),
                 ),
                 child: selected
-                    ? const Center(
+                    ? Center(
                         child: CircleAvatar(
                           radius: 4,
-                          backgroundColor: Color(0xFF4E44F2),
+                          backgroundColor: context.appOnPrimarySoft,
                         ),
                       )
                     : null,
@@ -442,7 +439,7 @@ class _TargetSelectorCard extends StatelessWidget {
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: const Color(0xFF221D33),
+                              color: context.appText,
                             ),
                           ),
                         ),
@@ -453,7 +450,7 @@ class _TargetSelectorCard extends StatelessWidget {
                               vertical: 5,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEAE8FF),
+                              color: context.appPrimarySoft,
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
@@ -461,7 +458,7 @@ class _TargetSelectorCard extends StatelessWidget {
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
-                                color: const Color(0xFF4E44F2),
+                                color: context.appOnPrimarySoft,
                               ),
                             ),
                           ),
@@ -473,7 +470,7 @@ class _TargetSelectorCard extends StatelessWidget {
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         height: 1.35,
-                        color: const Color(0xFF7C829C),
+                        color: context.appMuted,
                       ),
                     ),
                   ],
@@ -494,18 +491,7 @@ class _CreateReminderHeroCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFE8E5F5)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x100F172A),
-            blurRadius: 16,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: reminderCardDecoration(context),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -534,7 +520,7 @@ class _CreateReminderHeroCard extends StatelessWidget {
                 Text(
                   'PENGINGAT BARU',
                   style: GoogleFonts.plusJakartaSans(
-                    color: const Color(0xFF5A50E8),
+                    color: context.appOnPrimarySoft,
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.55,
@@ -547,7 +533,7 @@ class _CreateReminderHeroCard extends StatelessWidget {
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                     height: 1.4,
-                    color: const Color(0xFF6F7690),
+                    color: context.appMuted,
                   ),
                 ),
               ],
@@ -568,18 +554,7 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFE8E5F5)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x100F172A),
-            blurRadius: 16,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: reminderCardDecoration(context),
       child: child,
     );
   }
@@ -595,7 +570,7 @@ class _SectionLabel extends StatelessWidget {
     return Text(
       text,
       style: GoogleFonts.plusJakartaSans(
-        color: const Color(0xFF6B7280),
+        color: context.appMuted,
         fontSize: 12,
         fontWeight: FontWeight.w800,
         letterSpacing: 0.5,
@@ -620,7 +595,7 @@ class _SelectionHeader extends StatelessWidget {
           style: GoogleFonts.plusJakartaSans(
             fontSize: 15,
             fontWeight: FontWeight.w800,
-            color: const Color(0xFF221D33),
+            color: context.appText,
           ),
         ),
         if (subtitle.trim().isNotEmpty) ...[
@@ -631,7 +606,7 @@ class _SelectionHeader extends StatelessWidget {
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
               height: 1.35,
-              color: const Color(0xFF7C829C),
+              color: context.appMuted,
             ),
           ),
         ],
@@ -661,8 +636,9 @@ class _CreateReminderFooter extends StatelessWidget {
         top: false,
         minimum: const EdgeInsets.only(bottom: 10),
         child: Material(
-          color: Colors.white,
+          color: context.appSurface,
           elevation: 18,
+          surfaceTintColor: Colors.transparent,
           shadowColor: const Color(0x220F172A),
           borderRadius: BorderRadius.circular(24),
           child: Padding(
@@ -681,7 +657,7 @@ class _CreateReminderFooter extends StatelessWidget {
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: const Color(0xFF221D33),
+                              color: context.appText,
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -692,7 +668,7 @@ class _CreateReminderFooter extends StatelessWidget {
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
-                              color: const Color(0xFF7C829C),
+                              color: context.appMuted,
                             ),
                           ),
                         ],
@@ -764,9 +740,9 @@ class _EmptyTargetPanel extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.appSurface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
+        border: Border.all(color: context.appBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -776,7 +752,7 @@ class _EmptyTargetPanel extends StatelessWidget {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 14,
               fontWeight: FontWeight.w800,
-              color: const Color(0xFF221D33),
+              color: context.appText,
             ),
           ),
           const SizedBox(height: 6),
@@ -786,7 +762,7 @@ class _EmptyTargetPanel extends StatelessWidget {
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
               height: 1.35,
-              color: const Color(0xFF7C829C),
+              color: context.appMuted,
             ),
           ),
         ],
@@ -795,49 +771,22 @@ class _EmptyTargetPanel extends StatelessWidget {
   }
 }
 
-class _CreateErrorBanner extends StatelessWidget {
-  final String message;
-
-  const _CreateErrorBanner({required this.message});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF1F2),
-        border: Border.all(color: const Color(0xFFFDA4AF)),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        message,
-        style: GoogleFonts.plusJakartaSans(
-          color: const Color(0xFFBE123C),
-          fontWeight: FontWeight.w700,
-          fontSize: 12.5,
-        ),
-      ),
-    );
-  }
-}
-
-InputDecoration _inputDecoration() {
+InputDecoration _inputDecoration(BuildContext context) {
   return InputDecoration(
     filled: true,
-    fillColor: const Color(0xFFF9FAFB),
+    fillColor: context.appSurfaceAlt,
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
     border: OutlineInputBorder(
       borderRadius: BorderRadius.circular(18),
-      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+      borderSide: BorderSide(color: context.appBorder),
     ),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(18),
-      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+      borderSide: BorderSide(color: context.appBorder),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(18),
-      borderSide: const BorderSide(color: Color(0xFFC7C2FF), width: 1.4),
+      borderSide: BorderSide(color: context.appPrimary, width: 1.4),
     ),
   );
 }

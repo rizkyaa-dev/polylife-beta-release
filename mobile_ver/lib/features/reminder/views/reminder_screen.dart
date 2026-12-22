@@ -8,6 +8,7 @@ import 'package:mobile_ver/features/ai/widgets/ai_app_bar_action.dart';
 import 'package:mobile_ver/features/reminder/models/reminder_list_item.dart';
 import 'package:mobile_ver/features/reminder/providers/reminder_list_provider.dart';
 import 'package:mobile_ver/features/reminder/providers/upcoming_reminder_provider.dart';
+import 'package:mobile_ver/features/reminder/widgets/reminder_components.dart';
 
 class ReminderScreen extends ConsumerWidget {
   const ReminderScreen({super.key});
@@ -47,7 +48,7 @@ class ReminderScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
             if (state.errorMessage != null) ...[
-              _ReminderErrorBanner(message: state.errorMessage!),
+              ReminderErrorBanner(message: state.errorMessage!),
               const SizedBox(height: 12),
             ],
             if (state.isLoading && state.items.isEmpty)
@@ -137,9 +138,9 @@ class ReminderScreen extends ConsumerWidget {
         .testNotification();
     if (!context.mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _rescheduleNotifications(
@@ -151,9 +152,9 @@ class ReminderScreen extends ConsumerWidget {
         .rescheduleNotifications();
     if (!context.mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -174,18 +175,7 @@ class _ReminderHeroCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFE8E5F5)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x100F172A),
-            blurRadius: 16,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: reminderCardDecoration(context),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxWidth < 420;
@@ -196,7 +186,7 @@ class _ReminderHeroCard extends StatelessWidget {
               Text(
                 'REMINDER CERDAS',
                 style: GoogleFonts.plusJakartaSans(
-                  color: const Color(0xFF5A50E8),
+                  color: context.appOnPrimarySoft,
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.6,
@@ -206,7 +196,7 @@ class _ReminderHeroCard extends StatelessWidget {
               Text(
                 'Aktifkan pengingat untuk to-do, tugas, jadwal, atau kegiatan supaya tenggatmu aman.',
                 style: GoogleFonts.plusJakartaSans(
-                  color: const Color(0xFF81869C),
+                  color: context.appMuted,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                   height: 1.35,
@@ -263,16 +253,21 @@ class _ReminderDebugActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final style = OutlinedButton.styleFrom(
+      foregroundColor: context.appOnPrimarySoft,
+    );
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
         OutlinedButton.icon(
+          style: style,
           onPressed: onTestNotification,
           icon: const Icon(Icons.notifications_active_outlined, size: 16),
           label: const Text('Tes Notif'),
         ),
         OutlinedButton.icon(
+          style: style,
           onPressed: onReschedule,
           icon: const Icon(Icons.schedule_outlined, size: 16),
           label: const Text('Jadwalkan Ulang'),
@@ -307,18 +302,7 @@ class _ReminderCard extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFEAE7F5)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x100F172A),
-            blurRadius: 16,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
+      decoration: reminderCardDecoration(context, radius: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -328,13 +312,17 @@ class _ReminderCard extends StatelessWidget {
             children: [
               _chip(
                 item.targetLabel,
-                const Color(0xFFEAE8FF),
-                const Color(0xFF4E44F2),
+                context.appPrimarySoft,
+                context.appOnPrimarySoft,
               ),
               _chip(
                 item.active ? 'Aktif' : 'Nonaktif',
-                item.active ? const Color(0xFFE8FFF2) : const Color(0xFFF3F4F6),
-                item.active ? const Color(0xFF15803D) : const Color(0xFF6B7280),
+                item.active ? context.appSuccessSoft : context.appSubtle,
+                item.active
+                    ? (context.isDarkMode
+                          ? context.appSuccess
+                          : const Color(0xFF15803D))
+                    : context.appMuted,
               ),
             ],
           ),
@@ -348,8 +336,8 @@ class _ReminderCard extends StatelessWidget {
                 width: 9,
                 decoration: BoxDecoration(
                   color: isUpcoming
-                      ? const Color(0xFF5A50E8)
-                      : const Color(0xFFF97316),
+                      ? context.appOnPrimarySoft
+                      : context.appWarning,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -363,7 +351,7 @@ class _ReminderCard extends StatelessWidget {
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF211C31),
+                        color: context.appText,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -372,7 +360,7 @@ class _ReminderCard extends StatelessWidget {
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: const Color(0xFF79809B),
+                        color: context.appMuted,
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -381,7 +369,7 @@ class _ReminderCard extends StatelessWidget {
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: const Color(0xFF616985),
+                        color: context.appMuted,
                       ),
                     ),
                   ],
@@ -392,13 +380,16 @@ class _ReminderCard extends StatelessWidget {
                 children: [
                   OutlinedButton(
                     onPressed: onOpenTarget,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: context.appOnPrimarySoft,
+                    ),
                     child: const Text('Buka'),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
                     onPressed: onDelete,
                     style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFFEF4444),
+                      foregroundColor: context.appDanger,
                     ),
                     child: const Text('Hapus'),
                   ),
@@ -440,7 +431,7 @@ class _HeroStatsPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF7F6FF),
+        color: context.appSubtle,
         borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
@@ -467,7 +458,7 @@ class _HeroStatsPill extends StatelessWidget {
             child: Text(
               '$total reminder aktif di workspace kamu',
               style: GoogleFonts.plusJakartaSans(
-                color: const Color(0xFF241E35),
+                color: context.appText,
                 fontSize: 14.5,
                 fontWeight: FontWeight.w800,
                 height: 1.3,
@@ -515,9 +506,9 @@ class _ReminderEmptyState extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(18, 22, 18, 22),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.appSurface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFEAE7F5)),
+        border: Border.all(color: context.appBorder),
       ),
       child: Column(
         children: [
@@ -525,12 +516,12 @@ class _ReminderEmptyState extends StatelessWidget {
             height: 52,
             width: 52,
             decoration: BoxDecoration(
-              color: const Color(0xFFF0EEFF),
+              color: context.appPrimarySoft,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.notifications_off_outlined,
-              color: Color(0xFF4E44F2),
+              color: context.appOnPrimarySoft,
             ),
           ),
           const SizedBox(height: 12),
@@ -539,7 +530,7 @@ class _ReminderEmptyState extends StatelessWidget {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: const Color(0xFF221D33),
+              color: context.appText,
             ),
           ),
           const SizedBox(height: 6),
@@ -550,37 +541,10 @@ class _ReminderEmptyState extends StatelessWidget {
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
               height: 1.4,
-              color: const Color(0xFF81869C),
+              color: context.appMuted,
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ReminderErrorBanner extends StatelessWidget {
-  final String message;
-
-  const _ReminderErrorBanner({required this.message});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF1F2),
-        border: Border.all(color: const Color(0xFFFDA4AF)),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        message,
-        style: GoogleFonts.plusJakartaSans(
-          color: const Color(0xFFBE123C),
-          fontWeight: FontWeight.w700,
-          fontSize: 12.5,
-        ),
       ),
     );
   }
