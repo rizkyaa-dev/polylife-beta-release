@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Ai;
 use App\Http\Controllers\Controller;
 use App\Models\AiChatRun;
 use App\Services\Ai\AiChatResponseFactory;
+use App\Services\Ai\AiProposalPresenter;
 use App\Services\Ai\AiReplyPreview;
 use App\Services\Ai\AiRunErrorPresenter;
 use App\Services\Ai\AiRunStateManager;
@@ -21,7 +22,8 @@ class AiRunStatusController extends Controller
         private readonly AiChatResponseFactory $responseFactory,
         private readonly AiRunErrorPresenter $errorPresenter,
         private readonly AiRunStateManager $runStateManager,
-        private readonly ScienceExecutionBroker $scienceBroker
+        private readonly ScienceExecutionBroker $scienceBroker,
+        private readonly AiProposalPresenter $proposalPresenter
     ) {}
 
     public function events(Request $request, int $run): StreamedResponse
@@ -159,12 +161,16 @@ class AiRunStatusController extends Controller
             $assistantMessage = $chatRun->assistantMessage;
             if ($assistantMessage !== null) {
                 $user = $chatRun->session?->user;
+                $proposals = $chatRun->session !== null
+                    ? ($this->proposalPresenter->presentForMessages($chatRun->session, collect([$assistantMessage]))[$assistantMessage->id] ?? [])
+                    : [];
 
                 return response()->json([
                     'status' => 'success',
                     'run_id' => $chatRun->id,
                     'reply' => $assistantMessage->content,
                     'entitlement' => $user ? app(\App\Services\Ai\Subscription\AiEntitlementResolver::class)->summaryFor($user) : null,
+                    ...($proposals !== [] ? ['proposals' => $proposals] : []),
                     ...($includeProcess ? ['process' => self::presentProcess($chatRun)] : []),
                 ]);
             }

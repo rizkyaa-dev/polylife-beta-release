@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mobile_ver/core/theme/app_theme_tokens.dart';
 import 'package:mobile_ver/features/ai/services/ai_chat_service.dart';
 import 'package:mobile_ver/features/ai/widgets/ai_chat_widgets.dart';
@@ -12,9 +13,10 @@ import '../services/ai_thinking_sync.dart';
 import 'ai_assistant_settings_sheet.dart';
 
 class AiChatScreen extends StatefulWidget {
-  const AiChatScreen({super.key, this.service});
+  const AiChatScreen({super.key, this.service, this.onProposalConfirmed});
 
   final AiChatService? service;
+  final ValueChanged<String>? onProposalConfirmed;
 
   @override
   State<AiChatScreen> createState() => _AiChatScreenState();
@@ -354,6 +356,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                 result['reply']?.toString() ?? 'AI tidak memberikan jawaban.',
             createdAt: DateTime.now(),
             process: finalProcess,
+            proposals: AiActionProposal.parseList(result['proposals']),
           ),
         );
       });
@@ -387,6 +390,73 @@ class _AiChatScreenState extends State<AiChatScreen>
         });
       }
     }
+  }
+
+  void _updateProposal(int messageIndex, AiActionProposal updated) {
+    if (!mounted || messageIndex < 0 || messageIndex >= _messages.length) {
+      return;
+    }
+    final target = _messages[messageIndex];
+    setState(() {
+      _messages[messageIndex] = target.copyWith(
+        proposals: target.proposals
+            .map((item) => item.actionId == updated.actionId ? updated : item)
+            .toList(growable: false),
+      );
+    });
+  }
+
+  Future<void> _confirmProposal(
+    int messageIndex,
+    AiActionProposal proposal,
+  ) async {
+    final signature = proposal.signature;
+    if (signature == null || signature.isEmpty) {
+      throw const FormatException(
+        'Tanda tangan proposal tidak tersedia. Muat ulang percakapan.',
+      );
+    }
+    final response = await _service.confirmProposal(
+      actionId: proposal.actionId,
+      signature: signature,
+    );
+    final receipt =
+        AiActionReceipt.tryParse(
+          response['receipt'],
+          toolName: proposal.toolName,
+        ) ??
+        AiActionReceipt(
+          message:
+              response['message']?.toString() ??
+              'Perubahan berhasil disimpan ke workspace.',
+          destinationRoute: AiActionProposal.mobileRouteForTool(
+            proposal.toolName,
+          ),
+        );
+    final updated = proposal.copyWith(
+      status: 'confirmed',
+      receipt: receipt,
+      clearSignature: true,
+    );
+    _updateProposal(messageIndex, updated);
+    if (receipt.destinationRoute case final route?) {
+      widget.onProposalConfirmed?.call(route);
+    }
+  }
+
+  Future<void> _rejectProposal(
+    int messageIndex,
+    AiActionProposal proposal,
+  ) async {
+    await _service.rejectProposal(actionId: proposal.actionId);
+    _updateProposal(
+      messageIndex,
+      proposal.copyWith(status: 'rejected', clearSignature: true),
+    );
+  }
+
+  void _openProposalDestination(String route) {
+    GoRouter.maybeOf(context)?.go(route);
   }
 
   String _messageFor(Object error) => error is TimeoutException
@@ -624,6 +694,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                                 return AiChatReply(
                                   text: message.content,
                                   process: message.process,
+                                  proposals: message.proposals,
                                   assistantName: _assistantName,
                                   processInitiallyExpanded: _expandedProcessKeys
                                       .contains(index),
@@ -637,6 +708,12 @@ class _AiChatScreenState extends State<AiChatScreen>
                                       }
                                     });
                                   },
+                                  onConfirmProposal: (proposal) =>
+                                      _confirmProposal(index, proposal),
+                                  onRejectProposal: (proposal) =>
+                                      _rejectProposal(index, proposal),
+                                  onOpenProposalDestination:
+                                      _openProposalDestination,
                                 );
                               },
                             ),

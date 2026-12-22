@@ -92,6 +92,14 @@ Route::prefix('v1')->group(function () use ($userWriteMiddleware) {
             Route::post('chat', [AiChatController::class, 'sendMobileMessage'])
                 ->middleware(['throttle:api-write', 'throttle:ai-chat'])
                 ->name('chat');
+
+            Route::post('action/confirm', [AiChatController::class, 'confirmAction'])
+                ->middleware($userWriteMiddleware)
+                ->name('action.confirm');
+
+            Route::post('action/reject', [AiChatController::class, 'rejectAction'])
+                ->middleware($userWriteMiddleware)
+                ->name('action.reject');
         });
 
         Route::get('catatan', [CatatanController::class, 'index'])->name('api.v1.catatan.index');

@@ -6,6 +6,7 @@ use App\Http\Controllers\Ai\AiRunStatusController;
 use App\Http\Controllers\Controller;
 use App\Models\AiChatMessage;
 use App\Services\Ai\AiConversationBranchService;
+use App\Services\Ai\AiProposalPresenter;
 use App\Services\Ai\AiWelcomeGreetingService;
 use App\Services\Ai\Subscription\AiEntitlementResolver;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -44,7 +45,7 @@ class AiConversationController extends Controller
         return response()->json($payload);
     }
 
-    public function show(Request $request, int $session, AiConversationBranchService $branches): JsonResponse
+    public function show(Request $request, int $session, AiConversationBranchService $branches, AiProposalPresenter $proposalPresenter): JsonResponse
     {
         $conversation = $request->user()->aiChatSessions()->findOrFail($session);
         $includeProcess = AiRunStatusController::requestIncludes($request, 'process');
@@ -71,8 +72,10 @@ class AiConversationController extends Controller
             }
         }
 
+        $proposalsByMessage = $proposalPresenter->presentForMessages($conversation, $messages);
+
         return response()->json([
-            'messages' => $messages->map(function (AiChatMessage $message) use ($includeProcess): array {
+            'messages' => $messages->map(function (AiChatMessage $message) use ($includeProcess, $proposalsByMessage): array {
                 $item = [
                     'role' => $message->role,
                     'content' => $message->content,
@@ -80,6 +83,10 @@ class AiConversationController extends Controller
 
                 if ($includeProcess && $message->role === 'assistant' && $message->run !== null && $message->run->steps->isNotEmpty()) {
                     $item['process'] = AiRunStatusController::presentProcess($message->run);
+                }
+
+                if ($message->role === 'assistant' && isset($proposalsByMessage[$message->id])) {
+                    $item['proposals'] = $proposalsByMessage[$message->id];
                 }
 
                 return $item;

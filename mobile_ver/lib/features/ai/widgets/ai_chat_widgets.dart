@@ -9,6 +9,7 @@ import '../models/ai_chat_models.dart';
 import '../services/ai_chat_service.dart';
 import '../services/ai_thinking_sync.dart';
 import 'ai_process_accordion.dart';
+import 'ai_proposal_card.dart';
 import 'ai_reply_markdown.dart';
 
 class PolyBotMark extends StatelessWidget {
@@ -222,16 +223,24 @@ class AiChatReply extends StatelessWidget {
     super.key,
     this.text,
     this.process,
+    this.proposals = const [],
     this.assistantName = 'PolyBot',
     this.processInitiallyExpanded = false,
     this.onProcessExpandedChanged,
+    this.onConfirmProposal,
+    this.onRejectProposal,
+    this.onOpenProposalDestination,
   });
 
   final String? text;
   final AiRunProcess? process;
+  final List<AiActionProposal> proposals;
   final String assistantName;
   final bool processInitiallyExpanded;
   final ValueChanged<bool>? onProcessExpandedChanged;
+  final AiProposalActionCallback? onConfirmProposal;
+  final AiProposalActionCallback? onRejectProposal;
+  final ValueChanged<String>? onOpenProposalDestination;
 
   @override
   Widget build(BuildContext context) {
@@ -291,6 +300,16 @@ class AiChatReply extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          if (proposals.isNotEmpty)
+            ...proposals.map(
+              (proposal) => AiProposalCard(
+                key: ValueKey(proposal.actionId),
+                proposal: proposal,
+                onConfirm: onConfirmProposal,
+                onReject: onRejectProposal,
+                onOpenDestination: onOpenProposalDestination,
+              ),
             ),
         ],
       ),

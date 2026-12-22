@@ -19,19 +19,24 @@ import 'features/dashboard/views/main_layout.dart';
 import 'features/dashboard/views/home_screen.dart';
 import 'features/ai/views/ai_chat_screen.dart';
 import 'features/ai/views/ai_settings_screen.dart';
+import 'features/catatan/providers/catatan_provider.dart';
 import 'features/catatan/views/catatan_list_screen.dart';
 import 'features/pengumuman/views/pengumuman_list_screen.dart';
 import 'features/pengumuman/views/announcement_from_push.dart';
 import 'features/pengumuman/providers/pengumuman_provider.dart';
 import 'features/pengumuman/services/campus_push.dart';
+import 'features/keuangan/providers/keuangan_provider.dart';
 import 'features/keuangan/views/keuangan_screen.dart';
 import 'features/keuangan/views/keuangan_statistics_screen.dart';
 import 'features/keuangan/views/keuangan_budget_screen.dart';
+import 'features/jadwal/providers/jadwal_provider.dart';
 import 'features/jadwal/views/jadwal_screen.dart';
 import 'features/profile/views/profile_edit_screen.dart';
 import 'features/profile/views/profile_screen.dart';
+import 'features/reminder/providers/upcoming_reminder_provider.dart';
 import 'features/reminder/views/reminder_create_screen.dart';
 import 'features/reminder/views/reminder_screen.dart';
+import 'features/todo/providers/todo_provider.dart';
 import 'features/todo/views/todo_screen.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:sqflite/sqflite.dart' show databaseFactory;
@@ -161,6 +166,36 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     );
   }
 
+  void _refreshAfterProposalConfirmed(String route) {
+    switch (route) {
+      case '/catatan':
+        unawaited(
+          ref.read(catatanProvider.notifier).fetchCatatan(showLoader: false),
+        );
+      case '/todo':
+        unawaited(ref.read(todoProvider.notifier).load());
+      case '/jadwal':
+        unawaited(ref.read(jadwalProvider.notifier).load());
+      case '/keuangan':
+      case '/keuangan/anggaran':
+        unawaited(
+          ref.read(keuanganProvider.notifier).fetchKeuangan(showLoader: false),
+        );
+      case '/reminder':
+        unawaited(
+          ref
+              .read(upcomingReminderProvider.notifier)
+              .fetchReminder(showLoader: false, force: true),
+        );
+      case '/pengumuman':
+        unawaited(
+          ref
+              .read(pengumumanProvider.notifier)
+              .fetchPengumuman(showLoader: false, force: true),
+        );
+    }
+  }
+
   GoRouter _buildRouter() {
     return GoRouter(
       initialLocation: '/',
@@ -218,7 +253,9 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
             ),
             GoRoute(
               path: '/ai',
-              builder: (context, state) => const AiChatScreen(),
+              builder: (context, state) => AiChatScreen(
+                onProposalConfirmed: _refreshAfterProposalConfirmed,
+              ),
             ),
             GoRoute(
               path: '/keuangan',

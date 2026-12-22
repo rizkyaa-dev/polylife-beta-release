@@ -172,6 +172,26 @@ class AiChatService {
     return _decode(response.body, response.statusCode);
   }
 
+  Future<Map<String, dynamic>> confirmProposal({
+    required String actionId,
+    required String signature,
+  }) async {
+    final response = await ApiClient.post('/ai/action/confirm', {
+      'action_id': actionId,
+      'signature': signature,
+    });
+    return _decode(response.body, response.statusCode);
+  }
+
+  Future<Map<String, dynamic>> rejectProposal({
+    required String actionId,
+  }) async {
+    final response = await ApiClient.post('/ai/action/reject', {
+      'action_id': actionId,
+    });
+    return _decode(response.body, response.statusCode);
+  }
+
   Future<void> deleteSession(int sessionId) async {
     final response = await ApiClient.delete('/ai/sessions/$sessionId');
     if (response.statusCode == 404) {
